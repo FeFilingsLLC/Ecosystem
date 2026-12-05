@@ -1,0 +1,6 @@
+# Approvals: a pull request needs one approval from an owner listed here.
+#
+# GitHub counts an approval only from someone with write access, so this file plus
+# "require code owner reviews" is what makes an outside contributor's approval not count.
+# Add a maintainer here — and as a collaborator — before they are expected to approve.
+*  @FeFilingsLLC @FeFilings
