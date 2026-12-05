@@ -17,11 +17,11 @@
             <Label Text="host:port — the TLS port where the service answers (engine 9798, board 59896, KB 8713)"
                    FontSize="11" TextColor="Gray" />
 
-            <Entry x:Name="EngineEnd" Placeholder="engine  192.168.1.109:9798" Keyboard="Url" />
+            <Entry x:Name="EngineEnd" Placeholder="engine  engine-host:9798" Keyboard="Url" />
             <Entry x:Name="RoutineEnd" Placeholder="routine  (optional)" Keyboard="Url" />
             <Entry x:Name="ProxyEnd" Placeholder="proxy    (optional)" Keyboard="Url" />
-            <Entry x:Name="BoardEnd" Placeholder="board    192.168.1.73:59896" Keyboard="Url" />
-            <Entry x:Name="KbEnd" Placeholder="kb       192.168.1.72:8713" Keyboard="Url" />
+            <Entry x:Name="BoardEnd" Placeholder="board   board-host:59896" Keyboard="Url" />
+            <Entry x:Name="KbEnd" Placeholder="kb      kb-host:8713" Keyboard="Url" />
 
             <Label Text="Trust" FontAttributes="Bold" FontSize="18" Margin="0,14,0,0" />
             <Label Text="Estate CA root (PEM). A server is accepted only if it chains to this."

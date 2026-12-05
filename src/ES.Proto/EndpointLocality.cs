@@ -43,7 +43,7 @@ namespace ES.Proto
         /// Whether a host name or address is on this network.
         ///
         /// A locally hosted connection is the LAN — RFC1918, loopback, link-local, a `.local`/`.lan` name,
-        /// or a bare single-label host name like `evo-x2` (which cannot resolve off this network).
+        /// or a bare single-label host name like `the inference host` (which cannot resolve off this network).
         /// </summary>
         public static bool IsLocalHost(string host)
         {

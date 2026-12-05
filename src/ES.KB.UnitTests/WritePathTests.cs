@@ -13,7 +13,7 @@ namespace ES.KB.UnitTests;
 /// This is the test that matters: it proves a document is written, committed with the
 /// acting user's name, and made searchable — and that a stale write is refused rather
 /// than clobbering the other writer. It runs offline because a fresh index records no
-/// embed model, so the reindex takes the keyword path and never calls the Orin.
+/// embed model, so the reindex takes the keyword path and never calls the embedding host.
 /// </summary>
 public class WritePathTests : IDisposable
 {

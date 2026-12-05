@@ -264,7 +264,7 @@ namespace ES.Routine.Clients
                     Logging.Warn($"Failed to connect to the service, registry does not contain key {AttributeIDs.ROUTINE_MANAGER_SERVICE_IP}");
 
                     // Put default value
-                    registry.TrySetValue(AttributeIDs.ROUTINE_MANAGER_SERVICE_IP, "192.168.1.71");
+                    registry.TrySetValue(AttributeIDs.ROUTINE_MANAGER_SERVICE_IP, "127.0.0.1");
 
                     return false;
                 }

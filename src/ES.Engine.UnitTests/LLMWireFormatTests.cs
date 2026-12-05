@@ -201,7 +201,7 @@ namespace ES.Engine.UnitTests
             message.Parts.Add(new ContentPart()
             {
                 Type = "image",
-                Path = "/home/fefilings/repos/shot.png",
+                Path = "/home/user/repos/shot.png",
                 Mime = "image/png",
                 Size = 3,
                 Content = Google.Protobuf.ByteString.CopyFrom(new byte[] { 1, 2, 3 })

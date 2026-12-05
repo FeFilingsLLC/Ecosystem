@@ -45,7 +45,7 @@ namespace ES.Routine.TaskHandlers.LLMQuery
                     TaskParameter.In(PROMPT_PARAM, "The question. A one-shot call, not an agent run — it cannot "
                                      + "use tools.", "Summarise these commit messages in one line each."),
                     // ⚠️ The default is the model THIS handler's endpoint serves. It posts straight to an
-                    // OpenAI-compatible URL (LLMQueryHandlerConfig.cfg → the EVO-X2 chat tenant on :11435),
+                    // OpenAI-compatible URL (LLMQueryHandlerConfig.cfg → the inference host chat tenant on :11435),
                     // so a name from the estate's LLM-proxy catalogue — the old default here was
                     // `deepseek/deepseek-v4.1-flash` — arrives as an unknown model and the task fails.
                     TaskParameter.In(MODEL_NAME_PARAM, "Which model answers.",

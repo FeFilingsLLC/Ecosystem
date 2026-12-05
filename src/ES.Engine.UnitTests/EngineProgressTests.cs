@@ -6,7 +6,7 @@ namespace ES.Engine.UnitTests
     /// <summary>
     /// The no-progress guard — the ceiling that stops a run whose model keeps producing the SAME turn.
     ///
-    /// Seen live on 2026-10-08: `Qwen3.6-35B-A3B`, a MoE on the EVO-X2, running Software I, II and III.
+    /// Seen live on 2026-10-08: `Qwen3.6-35B-A3B`, a MoE on the inference host, running Software I, II and III.
     /// Each agent's WORK was correct, and then the loop would not end. One re-issued the identical
     /// `git status` 40+ times — same command, same output, nothing changed; the other two repeated their
     /// final sentence verbatim, because the model does not emit the `Success` marker the loop's only

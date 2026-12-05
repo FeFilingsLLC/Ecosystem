@@ -10,12 +10,12 @@ namespace ES.KB.Llm;
 /// The ask path, straight into the Ecosystem's LLMProxy over gRPC.
 ///
 /// This replaces the Python tier shim (kb_ask_proxy.py — an Ollama-shaped HTTP shim
-/// that walked EVO vLLM -> Orin CPU -> OpenRouter with a circuit breaker). It now
+/// that walked EVO vLLM -> the KB host's CPU -> OpenRouter with a circuit breaker). It now
 /// walks LLMProxy CONNECTIONS in preference order instead, which is why the ordering
 /// is a setting and the model names are not: the proxy resolves the model from the
 /// connection id and ignores whatever the caller names.
 ///
-/// Ordering: the free EVO-X2 Qwen3.8-27B first, then the OpenRouter models. Two
+/// Ordering: the free the inference host Qwen3.8-27B first, then the OpenRouter models. Two
 /// measured rules are preserved from the shim, because both were learned the hard way:
 ///
 ///   * a TIMEOUT must not open the circuit breaker. It means the tier is up but slow,

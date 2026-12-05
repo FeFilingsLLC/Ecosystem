@@ -322,7 +322,7 @@ namespace ES.Engine.UnitTests
             {
                 "exit 1 — 2.1s in /tmp",
                 "exit 2 — 0s in /tmp",
-                "exit 1 — 1.0s in /home/fefilings/repos/FeFilings/CFDStudio",
+                "exit 1 — 1.0s in /home/user/repos/FeFilings/CFDStudio",
             }));
         }
 

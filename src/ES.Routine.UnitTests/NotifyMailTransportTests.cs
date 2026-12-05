@@ -19,11 +19,11 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void The_first_line_becomes_the_subject()
         {
-            NotifyTaskHandler.SplitSubject("Knowledge Base verification - home boxes\n\n## OptiplexTwo\nALL GOOD",
+            NotifyTaskHandler.SplitSubject("Knowledge Base verification - hosts\n\n## the front-door host\nALL GOOD",
                                            out string subject, out string body);
 
-            Assert.Equal("Knowledge Base verification - home boxes", subject);
-            Assert.StartsWith("## OptiplexTwo", body);
+            Assert.Equal("Knowledge Base verification - hosts", subject);
+            Assert.StartsWith("## the front-door host", body);
         }
 
         [Fact]

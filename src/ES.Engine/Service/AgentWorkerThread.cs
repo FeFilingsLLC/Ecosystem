@@ -1384,7 +1384,7 @@ namespace ES.Engine.Service
             // concatenate them silently, which is why this was three messages for so long. A self-hosted
             // model does not: Qwen3's chat template raises "System message must be at the beginning." for
             // ANY system message that is not first, so every local agent run failed on its opening call
-            // while the same traffic passed through OpenRouter (proved against the EVO-X2's vLLM,
+            // while the same traffic passed through OpenRouter (proved against the inference host's vLLM,
             // 2026-10-14). Nothing the model could see was lost by joining them — each part keeps its own
             // heading, and the parts stay in the order they were previously sent in.
             StringBuilder preface = new StringBuilder();

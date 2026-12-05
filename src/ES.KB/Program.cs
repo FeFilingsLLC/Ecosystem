@@ -89,7 +89,7 @@ builder.Services.AddSingleton<LlmConnectionMap>();
 
 // Blazor Server: the UI is interactive-server, so the browser talks to the process over
 // a SignalR circuit. That means whatever fronts this app must forward WebSocket
-// upgrades (the nginx vhost on OptiplexTwo does; see the deployment notes).
+// upgrades (the nginx vhost on the front-door host does; see the deployment notes).
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
 var app = builder.Build();

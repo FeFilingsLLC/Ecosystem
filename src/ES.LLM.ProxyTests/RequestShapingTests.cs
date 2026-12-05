@@ -218,7 +218,7 @@ namespace ES.LLM.ProxyTests
             Assert.True(LlmRequestOptions.IsAzureHost("https://r.cognitiveservices.azure.us/openai/v1/chat/completions"));
             Assert.True(LlmRequestOptions.IsAzureHost("https://r.services.ai.azure.com/models/chat/completions"));
 
-            Assert.False(LlmRequestOptions.IsAzureHost("http://192.168.1.111:11434/v1/chat/completions"));
+            Assert.False(LlmRequestOptions.IsAzureHost("http://192.0.2.111:11434/v1/chat/completions"));
             Assert.False(LlmRequestOptions.IsAzureHost("https://openrouter.ai/api/v1/chat/completions"));
             Assert.False(LlmRequestOptions.IsAzureHost("https://notopenai.azure.us.evil.test/v1/chat/completions"));
         }

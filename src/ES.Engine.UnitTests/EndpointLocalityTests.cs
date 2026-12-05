@@ -23,7 +23,7 @@ namespace ES.Engine.UnitTests
         [InlineData("10.0.0.5")]              // 10/8
         [InlineData("172.16.4.4")]            // 172.16/12 — the low edge
         [InlineData("172.31.255.254")]        // …and the high edge
-        [InlineData("192.168.1.111")]         // the EVO-X2, where the LAN model runs
+        [InlineData("192.0.2.111")]         // the inference host, where the LAN model runs
         [InlineData("169.254.10.10")]         // link-local
         [InlineData("127.0.0.1")]             // loopback
         [InlineData("::1")]                   // v6 loopback
@@ -51,7 +51,7 @@ namespace ES.Engine.UnitTests
 
         [Theory]
         [InlineData("localhost")]
-        [InlineData("evo-x2")]                // a bare single-label name cannot resolve off this network
+        [InlineData("inference-host")]                // a bare single-label name cannot resolve off this network
         [InlineData("orin-nano")]
         [InlineData("whatever.local")]
         [InlineData("whatever.lan")]
@@ -77,7 +77,7 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void The_lan_model_on_the_EVO_X2_is_local()
         {
-            Assert.True(EndpointLocality.IsLocalEndpoint("http://192.168.1.111:11434/v1/chat/completions"));
+            Assert.True(EndpointLocality.IsLocalEndpoint("http://192.0.2.111:11434/v1/chat/completions"));
         }
 
         [Fact]

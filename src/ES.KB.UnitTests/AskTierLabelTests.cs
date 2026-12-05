@@ -7,7 +7,7 @@ namespace ES.KB.UnitTests;
 
 /// <summary>
 /// Naming the rung that answered. These exist because the old label was INFERRED from a
-/// tier's position — the first connection was called "the primary (EVO-X2)" whatever it
+/// tier's position — the first connection was called "the primary (the inference host)" whatever it
 /// was — so reordering the ladder, or repointing a connection, mislabelled every answer
 /// while nothing failed. The name now comes from the proxy's registry; the rank comes
 /// from the configured order; and neither is guessed.
@@ -38,7 +38,7 @@ public class AskTierLabelTests
     public void Describe_names_each_rung_from_the_proxy_record()
     {
         var map = Map(
-            (Tiers[0], "Qwen3.8-27B", "http://192.168.1.111:11434/v1/chat/completions"),
+            (Tiers[0], "Qwen3.8-27B", "http://192.0.2.111:11434/v1/chat/completions"),
             (Tiers[1], "deepseek/deepseek-v4.1-flash", "https://openrouter.ai/api/v1/chat/completions"));
 
         var tiers = LlmConnectionMap.Describe(Tiers, map);
@@ -73,7 +73,7 @@ public class AskTierLabelTests
         var map = Map(
             ("9bd13ea7-9494-4032-8a9c-b09f086a0d14", "nvidia/nemotron-3-super-120b-a12b:free", "https://openrouter.ai"),
             (Tiers[1], "deepseek/deepseek-v4.1-flash", "https://openrouter.ai"),
-            (Tiers[0], "Qwen3.8-27B", "http://192.168.1.111:11434/v1/chat/completions"));
+            (Tiers[0], "Qwen3.8-27B", "http://192.0.2.111:11434/v1/chat/completions"));
 
         var tiers = LlmConnectionMap.Describe(Tiers, map);
 
@@ -88,8 +88,8 @@ public class AskTierLabelTests
     {
         Assert.Equal("(unresolved)", LlmConnectionMap.Table(new Dictionary<string, LlmConnectionInfo>()));
 
-        var text = LlmConnectionMap.Table(Map((Tiers[0], "Qwen3.8-27B", "http://192.168.1.111:11434/v1")));
+        var text = LlmConnectionMap.Table(Map((Tiers[0], "Qwen3.8-27B", "http://192.0.2.111:11434/v1")));
         Assert.Contains("Qwen3.8-27B", text);
-        Assert.Contains("192.168.1.111", text);
+        Assert.Contains("192.0.2.111", text);
     }
 }

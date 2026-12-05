@@ -25,7 +25,7 @@ public sealed class KbOptions
 
     /// <summary>
     /// Base URL serving Ollama's /api/embed. MUST point at the box that actually
-    /// holds the embedding model — the Orin. Never at the LLMProxy: a chat-only
+    /// holds the embedding model — the KB host. Never at the LLMProxy: a chat-only
     /// endpoint answers 404 here and semantic search dies quietly.
     /// </summary>
     public string EmbedUrl { get; set; } = "http://127.0.0.1:11434";
@@ -125,7 +125,7 @@ public sealed class KbOptions
     /// <summary>The LLMProxy connection that can SEE — a vision model. One connection, never the
     /// ask ladder: a text-only tier would silently ignore the image rather than fail, and the
     /// caller would be handed a description of nothing. Empty falls back to the primary ask
-    /// connection, which on this estate IS the vision model (Qwen3.8-27B on EVO-X2).</summary>
+    /// connection, which on this estate IS the vision model (Qwen3.8-27B on the inference host).</summary>
     public string VisionConnectionId { get; set; } = "";
 
     /// <summary>How long one vision call may take. Generous: a local 27B model reading an image

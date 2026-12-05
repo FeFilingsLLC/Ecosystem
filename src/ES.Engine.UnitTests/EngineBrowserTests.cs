@@ -15,7 +15,7 @@ namespace ES.Engine.UnitTests
     /// </summary>
     public class EngineBrowserTests
     {
-        static readonly List<string> Roots = new List<string>() { "/home/fefilings/repos", "/tmp" };
+        static readonly List<string> Roots = new List<string>() { "/home/user/repos", "/tmp" };
 
         // ---- where a deleted file goes --------------------------------------
 
@@ -23,11 +23,11 @@ namespace ES.Engine.UnitTests
         public void A_deleted_file_goes_to_the_trash_under_its_date_with_its_path_kept()
         {
             string trash = EngineBrowser.TrashPath(
-                "/home/fefilings/repos/FeFilings/SB/notes.txt",
+                "/home/user/repos/FeFilings/SB/notes.txt",
                 "/rt/appData/trash",
                 new DateTime(2026, 9, 29));
 
-            Assert.Equal("/rt/appData/trash/2026-09-29/home/fefilings/repos/FeFilings/SB/notes.txt", trash);
+            Assert.Equal("/rt/appData/trash/2026-09-29/home/user/repos/FeFilings/SB/notes.txt", trash);
         }
 
         [Fact]
@@ -57,7 +57,7 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void A_root_has_no_parent_to_go_up_to()
         {
-            Assert.Equal(string.Empty, EngineBrowser.ParentWithinRoots("/home/fefilings/repos", Roots));
+            Assert.Equal(string.Empty, EngineBrowser.ParentWithinRoots("/home/user/repos", Roots));
             Assert.Equal(string.Empty, EngineBrowser.ParentWithinRoots("/tmp", Roots));
         }
 
@@ -67,8 +67,8 @@ namespace ES.Engine.UnitTests
             Assert.Equal("/tmp/engine-work",
                 EngineBrowser.ParentWithinRoots("/tmp/engine-work/inner", Roots));
 
-            Assert.Equal("/home/fefilings/repos",
-                EngineBrowser.ParentWithinRoots("/home/fefilings/repos/FeFilings", Roots));
+            Assert.Equal("/home/user/repos",
+                EngineBrowser.ParentWithinRoots("/home/user/repos/FeFilings", Roots));
         }
 
         [Fact]
@@ -134,21 +134,21 @@ namespace ES.Engine.UnitTests
         public void A_path_that_is_not_under_any_root_escapes_by_definition()
         {
             Assert.True(EngineBrowser.EscapesRoots("/etc/passwd", Roots));
-            Assert.True(EngineBrowser.EscapesRoots("/home/fefilings/.secrets/signing/key.snk", Roots));
+            Assert.True(EngineBrowser.EscapesRoots("/home/user/.secrets/signing/key.snk", Roots));
         }
 
         [Fact]
         public void A_path_under_a_root_with_no_links_along_it_does_not_escape()
         {
             Assert.False(EngineBrowser.EscapesRoots("/tmp/engine-work/inner", Roots));
-            Assert.False(EngineBrowser.EscapesRoots("/home/fefilings/repos/FeFilings/SB", Roots));
+            Assert.False(EngineBrowser.EscapesRoots("/home/user/repos/FeFilings/SB", Roots));
         }
 
         [Fact]
         public void A_root_is_never_itself_an_escape()
         {
             Assert.False(EngineBrowser.EscapesRoots("/tmp", Roots));
-            Assert.False(EngineBrowser.EscapesRoots("/home/fefilings/repos", Roots));
+            Assert.False(EngineBrowser.EscapesRoots("/home/user/repos", Roots));
         }
 
         // ---- what the operations refuse before touching anything -------------
@@ -197,7 +197,7 @@ namespace ES.Engine.UnitTests
         {
             // ⚠️ The one path a browser must never delete: "delete ~/repos" is a typo with no undo worth
             // risking. A path merely UNDER a root is allowed; the root itself is not.
-            Assert.NotNull(EngineBrowser.DeleteRefusal("/home/fefilings/repos", Roots));
+            Assert.NotNull(EngineBrowser.DeleteRefusal("/home/user/repos", Roots));
             Assert.NotNull(EngineBrowser.DeleteRefusal("/tmp", Roots));
             Assert.Contains("root", EngineBrowser.DeleteRefusal("/tmp", Roots), StringComparison.OrdinalIgnoreCase);
 
@@ -206,7 +206,7 @@ namespace ES.Engine.UnitTests
 
             // Anything under a root passes this rule (the filesystem checks come later).
             Assert.Null(EngineBrowser.DeleteRefusal("/tmp/engine-work", Roots));
-            Assert.Null(EngineBrowser.DeleteRefusal("/home/fefilings/repos/FeFilings/SB", Roots));
+            Assert.Null(EngineBrowser.DeleteRefusal("/home/user/repos/FeFilings/SB", Roots));
         }
 
         [Fact]
@@ -214,7 +214,7 @@ namespace ES.Engine.UnitTests
         {
             // ⚠️ A prefix is not a root: "/tmpfoo" must not read as "/tmp".
             Assert.True(EngineBrowser.IsRoot("/tmp", Roots));
-            Assert.True(EngineBrowser.IsRoot("/home/fefilings/repos/", Roots));
+            Assert.True(EngineBrowser.IsRoot("/home/user/repos/", Roots));
             Assert.False(EngineBrowser.IsRoot("/tmp/engine-work", Roots));
             Assert.False(EngineBrowser.IsRoot("/tmpfoo", Roots));
         }

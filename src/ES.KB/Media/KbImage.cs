@@ -27,7 +27,7 @@ public sealed record ImageRender(byte[] Bytes, string Mime, int Width, int Heigh
 /// drift from its caller) and calls Pillow.
 ///
 /// ⚠️ Pillow is still a third-party package, and it is ONE THIS FEATURE CHOSE. It was already
-/// installed on the Orin as an Ubuntu package (python3-pil, permissively licensed), so there is no
+/// installed on the KB host as an Ubuntu package (python3-pil, permissively licensed), so there is no
 /// install step and nothing added to this repository — but NOTHING ELSE ON THE ESTATE USES IT, so
 /// the reliance is ours and not an existing fact of the box. It is OPTIONAL by construction: without
 /// it the image is stored unresized and the caller is told, because losing the file would be worse

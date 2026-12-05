@@ -91,7 +91,7 @@ namespace ES.Engine.UnitTests
         [Theory]
         [InlineData("cat /etc/shadow")]
         [InlineData("sudo cat /etc/gshadow")]
-        [InlineData("cat /home/fefilings/.secrets/discord.env")]
+        [InlineData("cat /home/user/.secrets/discord.env")]
         public void Exec_does_not_become_a_way_round_the_secret_refusals(string command)
         {
             // Probe refuses these; exec must not quietly allow what probe calls a credential.
@@ -107,7 +107,7 @@ namespace ES.Engine.UnitTests
         [InlineData("sudo apt-get install -y jq")]
         [InlineData("echo hello > /tmp/x")]
         [InlineData("sudo tee /etc/estate-test.conf")]
-        [InlineData("rm -rf /home/fefilings/estate-test")]
+        [InlineData("rm -rf /home/user/estate-test")]
         [InlineData("df -h /")]
         [InlineData("journalctl -u liquidsteel -n 50")]
         [InlineData("docker system prune")]

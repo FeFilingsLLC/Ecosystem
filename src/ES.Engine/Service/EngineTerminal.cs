@@ -65,7 +65,7 @@ namespace ES.Engine.Service
         const int DEFAULT_TIMEOUT_SECONDS = 300;
 
         /// <summary>
-        /// Where git's askpass helper lives, e.g. /home/fefilings/.secrets/git-askpass.sh.
+        /// Where git's askpass helper lives, e.g. ~/.secrets/git-askpass.sh.
         ///
         /// A shell with no credentials cannot fetch, which leaves an agent that can read a
         /// repository unable to update it — and a plan built on a stale checkout is worse than no
@@ -564,7 +564,7 @@ namespace ES.Engine.Service
         /// Expand a leading <c>~</c> to the home directory.
         ///
         /// `~` is not a rooted path on Unix, so it used to be appended to the first root and became
-        /// `/home/fefilings/repos/~/repos/FeFilings/SB` — a real run hit exactly that, and "the
+        /// `~/repos/~/repos/FeFilings/SB` — a real run hit exactly that, and "the
         /// checkout" is how anyone would name it. `HOME` is read rather than assumed because this
         /// host's service user is not always the one that owns the roots.
         /// </summary>

@@ -15,7 +15,7 @@ public sealed record GitCommitWithFiles(
 /// <summary>
 /// Git, spoken the way the existing service speaks it: one commit per write, the
 /// acting user named in the message, and the repository's own configured identity as
-/// the author (the repo on the Orin is configured for the business, so the author is
+/// the author (the repo on the KB host is configured for the business, so the author is
 /// the estate and the MESSAGE says who acted — which is the honest split).
 ///
 /// Output is parsed on the \x1f unit separator, exactly like the Python, so a subject

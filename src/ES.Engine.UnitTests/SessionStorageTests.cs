@@ -43,7 +43,7 @@ namespace ES.Engine.UnitTests
                 ask.Parts.Add(new ContentPart()
                 {
                     Type = "image",
-                    Path = "/home/fefilings/repos/shot.png",
+                    Path = "/home/user/repos/shot.png",
                     Mime = "image/png",
                     Size = 99042,
                     Sha256 = "abc123",
@@ -58,7 +58,7 @@ namespace ES.Engine.UnitTests
                 string json = File.ReadAllText(Path.Combine(directory, sessionId + ".json"));
 
                 // The reference survives …
-                Assert.Contains("/home/fefilings/repos/shot.png", json);
+                Assert.Contains("/home/user/repos/shot.png", json);
                 Assert.Contains("image/png", json);
                 Assert.Contains("99042", json);
 

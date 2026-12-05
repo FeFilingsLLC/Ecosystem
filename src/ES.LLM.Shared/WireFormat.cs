@@ -128,7 +128,7 @@ namespace ES.LLM.Shared
         /// already last when that turn cannot legally be followed by another user turn.
         ///
         /// ⚠️ Two shapes are legal on OpenAI and FATAL on a strict chat template, and each one was a live
-        /// failure against llama.cpp serving `mistralai/ministral-3-3b` (LM Studio, 192.168.1.71:11434):
+        /// failure against a local llama.cpp endpoint serving `mistralai/ministral-3-3b`:
         ///
         /// 1. **user after user.** The history already ends with the user's ask (`BuildHistory` + the ask) and
         ///    the per-step prompt used to be appended after it, so a fresh thread sent user,user before the

@@ -16,7 +16,7 @@ namespace ES.Engine.UnitTests
     ///     (SessionStore.Trim, field-by-field rebuild, fixed 2026-11-13);
     ///   * "An assistant message with 'tool_calls' must be followed by tool messages responding to each
     ///     'tool_call_id'" — a call that was never answered, which is every run that ended on `finish`,
-    ///     because the terminator ends the run instead of being answered. Measured on PiTwo 2026-11-16:
+    ///     because the terminator ends the run instead of being answered. Measured on the engine host 2026-11-16:
     ///     249 of 273 stored sessions, so EVERY finished thread refused to continue.
     ///
     /// These pin the repair, and just as importantly pin what it must NOT touch: a well-formed conversation,

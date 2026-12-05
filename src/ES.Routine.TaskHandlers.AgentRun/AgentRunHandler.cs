@@ -148,13 +148,13 @@ namespace ES.Routine.TaskHandlers.AgentRun
                                      + "engine knows, with the tools the work needs.",
                                      "kb-verifier", TaskParameterKind.Reference, "agents"),
                     TaskParameter.In(PROMPT_PARAM, "What to ask it. A prompt, so anything goes.",
-                                     "Verify the KB's claims about OptiplexTwo against that host..."),
+                                     "Verify the KB's claims about the front-door host against that host..."),
                     TaskParameter.Optional(THREAD_ID_PARAM, "Continue an existing session instead of starting a "
                                            + "new one. Name it only when this step MEANS to continue one, e.g. "
                                            + "ThreadId={LastThreadId} from an earlier step."),
                     TaskParameter.Optional(TAGS_PARAM, "Tags for the session, comma separated.", "kb,daily"),
                     TaskParameter.Optional(ENGINE_URL_PARAM, "Which engine runs this step, e.g. "
-                                           + "http://192.168.1.114:9797. Leave it blank to use this routine "
+                                           + "http://engine-host:9797. Leave it blank to use this routine "
                                            + "manager's configured engine."),
                     TaskParameter.Optional(OUTPUT_PARAM_KEY, "The name the answer is also saved onto the run's "
                                            + "tape under.", "KbVerifyResult"),

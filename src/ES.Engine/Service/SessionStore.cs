@@ -806,7 +806,7 @@ namespace ES.Engine.Service
         /// <summary>
         /// One file's summary, re-read only when the file changed.
         ///
-        /// ⚠️ The list used to deserialise EVERY session file on every call — 238 files, 132 MB on PiTwo —
+        /// ⚠️ The list used to deserialise EVERY session file on every call — 238 files, 132 MB on the engine host —
         /// which is what made the Sessions page slow to open and slow again on every refresh. A summary is
         /// a pure function of the file, so the file's length and write time are enough to know whether the
         /// cached one is still true. A RUNNING session is rewritten on every event, so its timestamp moves
@@ -904,7 +904,7 @@ namespace ES.Engine.Service
                 Logging.Error("Failed to list sessions", exc);
             }
 
-            // A cold scan of every session file is the slow case (238 files took 2.8 s on PiTwo's SD card);
+            // A cold scan of every session file is the slow case (238 files took 2.8 s on the engine host's SD card);
             // a warm one is milliseconds, so it stays out of the log.
             if (clock.ElapsedMilliseconds > 50)
                 Logging.Info($"Listed {summaries.Count} session(s) in {clock.ElapsedMilliseconds} ms (cold summary cache)");

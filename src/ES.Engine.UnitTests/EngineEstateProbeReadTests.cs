@@ -17,8 +17,8 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void A_probe_may_read_with_grep_and_rg()
         {
-            Assert.Null(EngineEstate.Refuse("grep -n 446 /home/fefilings/business-kb/infrastructure/home-network.md"));
-            Assert.Null(EngineEstate.Refuse("rg -n deprecated /home/fefilings/repos"));
+            Assert.Null(EngineEstate.Refuse("grep -n 446 /home/user/notes/infrastructure/home-network.md"));
+            Assert.Null(EngineEstate.Refuse("rg -n deprecated /home/user/repos"));
             Assert.Null(EngineEstate.Refuse("stat /etc/nginx/nginx.conf"));
             Assert.Null(EngineEstate.Refuse("file /var/www/homelab/index.html"));
         }
@@ -30,7 +30,7 @@ namespace ES.Engine.UnitTests
             // characters, so `grep -n "two words" file` is refused where `grep -n word file` is not. The
             // refusal message says so. Simplifying that rule means reasoning about every character again,
             // which is the trade the rule was chosen over.
-            Assert.NotNull(EngineEstate.Refuse("rg -n \"deprecated calls\" /home/fefilings/repos"));
+            Assert.NotNull(EngineEstate.Refuse("rg -n \"deprecated calls\" /home/user/repos"));
         }
 
         [Fact]

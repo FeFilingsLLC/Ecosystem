@@ -16,7 +16,7 @@ namespace ES.Routine.TaskHandlers.ForEachTask
     /// missing loop. Adding a sixth host should be one comma, not a sixth task.
     ///
     /// <code>
-    /// ForEach Over   EachItems=optiplex-two,orin,pi-two,pi-one,evo-x2
+    /// ForEach Over   EachItems=optiplex-two,orin,pi-two,pi-one,the inference host
     ///                EachRoutine=KB Verify One Host
     ///                EachCarry=HostName
     ///                EachResultKey=KbVerifyResult
@@ -82,7 +82,7 @@ namespace ES.Routine.TaskHandlers.ForEachTask
                 {
                     TaskParameter.In(ITEMS_PARAM, "The items, comma-separated. One child run is started per item, "
                                      + "so adding a host is one comma — not another task.",
-                                     "optiplex-two,orin,pi-two,pi-one,evo-x2", TaskParameterKind.Text),
+                                     "host-a,host-b,host-c,host-d", TaskParameterKind.Text),
                     TaskParameter.In(ROUTINE_PARAM, "The routine to run once per item. It has to exist — a name "
                                      + "that matches nothing starts nothing.",
                                      "KB Verify One Host", TaskParameterKind.Reference, "routines"),

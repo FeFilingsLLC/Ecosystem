@@ -122,11 +122,11 @@ namespace ES.LLM.RpcWrapper.Service
         ///
         /// ⚠️ **`max_model_len` COUNTS, and so does llama.cpp's `n_ctx`.** vLLM reports its window only under
         /// `max_model_len` — it never emits `context_length` — so a probe that looked for `context_length`
-        /// alone answered "the endpoint did not report a context window" for the estate's own EVO-X2
+        /// alone answered "the endpoint did not report a context window" for the estate's own the inference host
         /// (measured 2026-10-14), even though `GET /v1/models` plainly carried `"max_model_len": 32768`.
         /// llama.cpp does the same in its own dialect: `/v1/models` carries `"meta": { …, "n_ctx": 262144 }`
         /// and `/props` carries `default_generation_settings.n_ctx`, neither of which is either of the other
-        /// two names (measured 2026-11-16 on the EVO-X2, which is why its own model's refresh failed).
+        /// two names (measured 2026-11-16 on the inference host, which is why its own model's refresh failed).
         /// Three names, one meaning.
         ///
         /// ⚠️ Each window is paired with the model's name by looking **around it**, not by splitting

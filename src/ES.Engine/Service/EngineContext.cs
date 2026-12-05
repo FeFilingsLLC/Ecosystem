@@ -46,7 +46,7 @@ namespace ES.Engine.Service
         /// A byte budget rather than a pixel cap because pixels are the wrong unit for it — a 3000x2000 PNG
         /// of flat colour is tiny while a 1200x800 photo is large. Shrinking always keeps the aspect ratio.
         /// 1 MiB is generous for a screenshot and costs about a thousand tokens (≈1,000 px per token,
-        /// measured against the EVO-X2's Qwen3.8-27B on 2026-10-14).
+        /// measured against the inference host's Qwen3.8-27B on 2026-10-14).
         /// </summary>
         public const int DEFAULT_IMAGE_MAX_BYTES = 1048576;
 

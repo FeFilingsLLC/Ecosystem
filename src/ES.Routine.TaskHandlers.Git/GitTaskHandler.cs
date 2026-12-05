@@ -20,8 +20,8 @@ namespace ES.Routine.TaskHandlers.Git
     /// answer for free. This is a rebuild, not a patch.
     ///
     /// <code>
-    /// Git Status   RepoRoot=/home/fefilings/repos/FeFilings
-    /// Git Sync     RepoRoot=/home/fefilings/repos/FeFilings
+    /// Git Status   RepoRoot=~/repos/FeFilings
+    /// Git Sync     RepoRoot=~/repos/FeFilings
     /// Git Reset    Repos=SB        Force=Yes
     /// Git History  Repo=SB         HistoryCount=5
     /// </code>
@@ -45,7 +45,7 @@ namespace ES.Routine.TaskHandlers.Git
     /// <c>skipped</c>, with a sentence saying what it pulled — not <c>done</c>, and not a model call
     /// rediscovering that everything was fine.
     ///
-    /// ⚠️ Run as the routine manager's own user, so the credential it needs is that user's: on PiTwo,
+    /// ⚠️ Run as the routine manager's own user, so the credential it needs is that user's: on the engine host,
     /// <c>~/.secrets/git-askpass.sh</c>, named in this handler's config by PATH (a path is not a secret).
     /// <c>GIT_TERMINAL_PROMPT=0</c> is set on every call so a missing credential fails the step instead of
     /// hanging a run until somebody notices.

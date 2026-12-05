@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <!-- net8.0 to match the harness services (engine/LLMProxy/routine are all
-         net8.0) and so the Orin deployment can be published self-contained for
+         net8.0) and so the small-host deployment can be published self-contained for
          linux-arm64 from the same SDK. -->
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>

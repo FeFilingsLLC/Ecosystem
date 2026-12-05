@@ -117,7 +117,7 @@ namespace ES.Web.Central.Harness
             }
         }
 
-        /// <summary>"2026-11-30T04:30:00-0600 PiTwo ES.Routine.Manager.Linux[1478]: " → "ES.Routine.Manager.Linux | INFO | ..."</summary>
+        /// <summary>"2026-11-30T04:30:00-0600 the engine host ES.Routine.Manager.Linux[1478]: " → "ES.Routine.Manager.Linux | INFO | ..."</summary>
         static string Strip(string line)
         {
             int colon = line.IndexOf("]: ", StringComparison.Ordinal);

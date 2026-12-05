@@ -75,14 +75,14 @@ namespace ES.Engine.UnitTests
         }
 
         [Theory]
-        [InlineData("~/repos/FeFilings/SB", "/home/fefilings", "/home/fefilings/repos/FeFilings/SB")]
-        [InlineData("~", "/home/fefilings", "/home/fefilings")]
-        [InlineData("/home/fefilings/repos", "/home/fefilings", "/home/fefilings/repos")]
-        [InlineData("FeFilings/SB", "/home/fefilings", "FeFilings/SB")]
+        [InlineData("~/repos/FeFilings/SB", "/home/user", "/home/user/repos/FeFilings/SB")]
+        [InlineData("~", "/home/user", "/home/user")]
+        [InlineData("/home/user/repos", "/home/user", "/home/user/repos")]
+        [InlineData("FeFilings/SB", "/home/user", "FeFilings/SB")]
         public void A_leading_tilde_is_expanded_and_everything_else_is_left_alone(string path, string home, string expected)
         {
             // `~` is not a rooted path on Unix, so before this it was appended to the first root and
-            // became /home/fefilings/repos/~/repos/FeFilings/SB. A real run hit exactly that.
+            // became /home/user/repos/~/repos/FeFilings/SB. A real run hit exactly that.
             Assert.Equal(expected, EngineTerminal.ExpandHome(path, home));
         }
 
@@ -93,7 +93,7 @@ namespace ES.Engine.UnitTests
         public void A_blank_path_is_returned_unchanged(string path)
         {
             // The caller decides what a blank cwd means (the first root); this must not invent one.
-            Assert.Equal(path ?? string.Empty, EngineTerminal.ExpandHome(path, "/home/fefilings"));
+            Assert.Equal(path ?? string.Empty, EngineTerminal.ExpandHome(path, "/home/user"));
         }
 
         [Fact]

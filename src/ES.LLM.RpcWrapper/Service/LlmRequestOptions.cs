@@ -91,7 +91,7 @@ namespace ES.LLM.RpcWrapper.Service
         /// How long ONE attempt may take, when the connection knows better than the service default.
         ///
         /// ⚠️ A self-hosted model can be an order of magnitude slower per token than a hosted one
-        /// (measured: 2 tokens/s on the estate's EVO-X2 under load, against ~10 warm). At the service
+        /// (measured: 2 tokens/s on the estate's the inference host under load, against ~10 warm). At the service
         /// default of 120 s, any answer longer than ~240 tokens times out, is retried, and the run dies
         /// with "the LLM proxy returned no response" — which reads like a broken model rather than a
         /// short deadline. Null means "use the service's setting".

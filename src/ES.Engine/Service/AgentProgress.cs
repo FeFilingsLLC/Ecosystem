@@ -12,7 +12,7 @@ namespace ES.Engine.Service
     /// work. A weak or aggressively greedy model does exactly this, and without a guard the run grinds
     /// to the step limit or the wall clock reporting nothing useful.
     ///
-    /// Seen live on 2026-10-08, `Qwen3.6-35B-A3B` (a MoE serving on the EVO-X2) running Software I, II
+    /// Seen live on 2026-10-08, `Qwen3.6-35B-A3B` (a MoE serving on the inference host) running Software I, II
     /// and III. The work each agent did was correct; the loop then failed to end on its own. One agent
     /// re-issued the identical `git status` 40+ times (same command, same output, no progress); the other
     /// two repeated their final sentence verbatim — the model does not emit the `Success` marker that is

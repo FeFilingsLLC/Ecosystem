@@ -46,14 +46,14 @@ would then be a different token.
 ## First run
 
 ```bash
-bash scripts/bootstrap-host.sh --address 192.168.0.50 --from-bundle
+bash scripts/bootstrap-host.sh --address <this-host-ip> --from-bundle
 ```
 
 The console login is generated once and printed once (it lives only as a hash in `tls/htpasswd`).
 To choose it instead — a readable password is easier to hand to someone than a random one:
 
 ```bash
-GATE_PASSWORD='something-readable' bash scripts/bootstrap-host.sh --address 192.168.0.50 \
+GATE_PASSWORD='something-readable' bash scripts/bootstrap-host.sh --address <this-host-ip> \
     --from-bundle --gate-user roger
 ```
 

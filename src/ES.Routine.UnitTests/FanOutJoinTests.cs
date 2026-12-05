@@ -48,13 +48,13 @@ namespace ES.Routine.UnitTests
             List<ChildOutcome> children = new List<ChildOutcome>()
             {
                 Clean("orin", "CONFIRMED"),
-                Failed("evo-x2", "the host did not answer")
+                Failed("the inference host", "the host did not answer")
             };
 
             string block = FanOutJoin.Build(children, out int failed);
 
             Assert.Equal(1, failed);
-            Assert.Contains("evo-x2 | failed | ⚠️ FAILED — the host did not answer", block);
+            Assert.Contains("the inference host | failed | ⚠️ FAILED — the host did not answer", block);
         }
 
         [Fact]

@@ -86,7 +86,7 @@ namespace ES.LLM.ProxyTests
         [Fact]
         public void llama_cpp_reports_its_window_as_n_ctx_inside_meta()
         {
-            // llm-server's /v1/models, verbatim from the EVO-X2 (2026-11-16), including the nested `meta`
+            // llm-server's /v1/models, verbatim from the inference host (2026-11-16), including the nested `meta`
             // object that also carries n_vocab — the nearest `n_ctx` after that field must still be ours.
             const string body = @"{""models"":[{""name"":""Qwen3.8-27B"",""model"":""Qwen3.8-27B"",""type"":""model"",""details"":{""format"":""gguf""}}],""object"":""list"",""data"":[{""id"":""Qwen3.8-27B"",""aliases"":[""Qwen3.8-27B""],""tags"":[],""object"":""model"",""architecture"":{""input_modalities"":[""text"",""image"",""video""],""output_modalities"":[""text""]},""created"":1794884336,""owned_by"":""llamacpp"",""meta"":{""vocab_type"":2,""n_vocab"":248320,""n_ctx"":262144,""n_embd"":5120}}]}";
 

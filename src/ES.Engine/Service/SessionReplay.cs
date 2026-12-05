@@ -22,7 +22,7 @@ namespace ES.Engine.Service
     ///   * a CALL was never answered — which is what <c>finish</c> does BY DESIGN: the terminator ends the
     ///     run, so it never gets a tool result, and the assistant message carrying it is the last message of
     ///     the conversation. Replaying that session answers "An assistant message with 'tool_calls' must be
-    ///     followed by tool messages responding to each 'tool_call_id' …". Measured on PiTwo 2026-11-16:
+    ///     followed by tool messages responding to each 'tool_call_id' …". Measured on the engine host 2026-11-16:
     ///     249 of 273 stored sessions carry an unpaired call, so every finished thread was uncontinuable.
     ///
     /// The rule belongs HERE, at the seam where the stored copy becomes a request, because it has to hold

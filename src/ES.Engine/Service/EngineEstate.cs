@@ -110,7 +110,13 @@ namespace ES.Engine.Service
         /// 2026-09-28: it lives on this host and nowhere else.</summary>
         const string KEY_PATH = "~/.ssh/id_rsa_master";
 
-        const string SSH_USER = "fefilings";
+        /// <summary>
+        /// The account an estate SSH call runs as. A SETTING, not a constant: this harness is deployed
+        /// by more than one operator, and a compiled-in user name is one deployment's identity shipped to
+        /// everyone. The default is the account the service itself runs under, which is right for a
+        /// single-user install and is overridden where it is not.
+        /// </summary>
+        const string SSH_USER_SETTING = "ESTATESSHUSER";
         const int CONNECT_TIMEOUT_SECONDS = 8;
 
         const int MAX_OUTPUT_LINES = 200;
@@ -182,7 +188,7 @@ namespace ES.Engine.Service
         /// </summary>
         static readonly (Regex Pattern, string Why)[] REFUSED_EXEC =
         {
-            // The exposed surface: Nginx on OptiplexTwo is what the internet reaches.
+            // The exposed surface: Nginx on the front-door host is what the internet reaches.
             (new Regex(@"/etc/(nginx/)?ssl|/etc/letsencrypt|\.htpasswd", RegexOptions.IgnoreCase),
              "that is TLS/authentication material for the exposed surface"),
             (new Regex(@"/var/www/homelab|services\.json", RegexOptions.IgnoreCase),
@@ -640,7 +646,7 @@ namespace ES.Engine.Service
 
         /// <summary>
         /// Take a snapshot of one host, now, with the same script the owner can run by hand.
-        /// It runs on this host (where the master key lives) and writes to the stick in OptiplexTwo.
+        /// It runs on this host (where the master key lives) and writes to the stick in the front-door host.
         /// </summary>
         private static bool TrySnapshot(string name, out string note)
         {
@@ -935,7 +941,7 @@ namespace ES.Engine.Service
         /// </summary>
         private static string SshLine(string keyPath, string address) =>
             $"ssh -i \"{keyPath}\" -o BatchMode=yes -o StrictHostKeyChecking=yes "
-            + $"-o ConnectTimeout={CONNECT_TIMEOUT_SECONDS} {SSH_USER}@{address} bash -s";
+            + $"-o ConnectTimeout={CONNECT_TIMEOUT_SECONDS} {SshUser}@{address} bash -s";
 
         /// <summary>
         /// Run a script on a host and hand back what it said, unfurnished. `Execute` is the
@@ -1470,6 +1476,33 @@ namespace ES.Engine.Service
             string flat = Regex.Replace(command ?? string.Empty, @"\s+", " ").Trim();
 
             return flat.Length <= 160 ? flat : flat.Substring(0, 160) + "…";
+        }
+
+        /// <summary>The account estate calls run as: the setting, else the account we run under.</summary>
+        private static string SshUser
+        {
+            get
+            {
+                string configured = ReadStringSetting(SSH_USER_SETTING);
+
+                return string.IsNullOrWhiteSpace(configured) ? Environment.UserName : configured.Trim();
+            }
+        }
+
+        private static string ReadStringSetting(string key)
+        {
+            try
+            {
+                string raw = ESEngineImpl.ConfigurationValue(key, string.Empty);
+
+                return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+            }
+            catch (Exception exc)
+            {
+                Logging.Warn($"Failed to read the [{key}] setting", exc);
+
+                return null;
+            }
         }
 
         private static int ReadSetting(string key, int fallback)

@@ -21,7 +21,7 @@ namespace ES.Engine.UnitTests
             "After=network.target\n" +
             "\n" +
             "[Service]\n" +
-            "WorkingDirectory=/home/fefilings/liquidsteel-server\n" +
+            "WorkingDirectory=/home/user/liquidsteel-server\n" +
             "ExecStart=/usr/bin/dotnet LiquidSteel.dll\n" +
             "Restart=always\n";
 
@@ -88,7 +88,7 @@ namespace ES.Engine.UnitTests
             Assert.True(EngineEstate.TryPatchPath("/etc/systemd/system/liquidsteel.service", out string cleaned, out _));
             Assert.Equal("/etc/systemd/system/liquidsteel.service", cleaned);
 
-            Assert.True(EngineEstate.TryPatchPath("/home/fefilings/dropper/appsettings.json", out _, out _));
+            Assert.True(EngineEstate.TryPatchPath("/home/user/dropper/appsettings.json", out _, out _));
         }
 
         [Theory]
@@ -109,7 +109,7 @@ namespace ES.Engine.UnitTests
         [InlineData("/etc/nginx/sites-enabled/kb-web")]
         [InlineData("/etc/ssl/certs/hermes.crt")]
         [InlineData("/var/www/homelab/services.json")]
-        [InlineData("/home/fefilings/ops/ca/fe-ca.py")]
+        [InlineData("/home/user/ops/ca/fe-ca.py")]
         public void A_patch_cannot_land_on_the_surface_or_the_pki(string path)
         {
             // Same line as exec: the exposed surface and the PKI are the owner's, whether the change
@@ -120,7 +120,7 @@ namespace ES.Engine.UnitTests
 
         [Theory]
         [InlineData("/etc/shadow")]
-        [InlineData("/home/fefilings/.secrets/discord.env")]
+        [InlineData("/home/user/.secrets/discord.env")]
         public void A_patch_cannot_land_on_a_credential(string path)
         {
             Assert.False(EngineEstate.TryPatchPath(path, out _, out string error));
@@ -145,7 +145,7 @@ namespace ES.Engine.UnitTests
 
             Assert.Contains("- Restart=always", diff);
             Assert.Contains("+ Restart=on-failure", diff);
-            Assert.Contains("WorkingDirectory=/home/fefilings/liquidsteel-server", diff);   // context
+            Assert.Contains("WorkingDirectory=/home/user/liquidsteel-server", diff);   // context
             Assert.DoesNotContain("Description=LiquidSteel", diff);                          // not the whole file
         }
 

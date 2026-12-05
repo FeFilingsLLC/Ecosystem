@@ -26,17 +26,17 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void It_gathers_the_named_values_into_one_document()
         {
-            Configuration tape = Tape("KbVerifyOrin", "CONFIRMED", "KbVerifyPiTwo", "CONFIRMED",
-                                      "KbVerifyOptiplexTwo", "STALE",
-                                      "CollectFrom", "KbVerifyOrin,KbVerifyPiTwo,KbVerifyOptiplexTwo");
+            Configuration tape = Tape("KbVerifyOrin", "CONFIRMED", "KbVerifyEngineHost", "CONFIRMED",
+                                      "KbVerifyFrontDoor", "STALE",
+                                      "CollectFrom", "KbVerifyOrin,KbVerifyEngineHost,KbVerifyFrontDoor");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
 
             string document = Value(tape, "Collected");
 
             Assert.Contains("## KbVerifyOrin", document);
-            Assert.Contains("## KbVerifyPiTwo", document);
-            Assert.Contains("## KbVerifyOptiplexTwo", document);
+            Assert.Contains("## KbVerifyEngineHost", document);
+            Assert.Contains("## KbVerifyFrontDoor", document);
             Assert.Contains("STALE", document);
 
             Assert.Equal("3", Value(tape, "CollectCount"));
@@ -66,12 +66,12 @@ namespace ES.Routine.UnitTests
         {
             // The use case this exists for: five steps, five DISTINCT result names, one thing to read.
             Configuration tape = Tape(
-                "KbVerifyOptiplexTwo", "CONFIRMED — 3 claims checked",
+                "KbVerifyFrontDoor", "CONFIRMED — 3 claims checked",
                 "KbVerifyOrin", "CONFIRMED — 5 claims checked",
-                "KbVerifyPiTwo", "CONFIRMED — 2 claims checked",
-                "KbVerifyPiOne", "CONFIRMED — 1 claim checked",
+                "KbVerifyEngineHost", "CONFIRMED — 2 claims checked",
+                "KbVerifyChecker", "CONFIRMED — 1 claim checked",
                 "KbVerifyEvoX2", "NOT CHECKED — host unreachable",
-                "CollectFrom", "KbVerifyOptiplexTwo,KbVerifyOrin,KbVerifyPiTwo,KbVerifyPiOne,KbVerifyEvoX2");
+                "CollectFrom", "KbVerifyFrontDoor,KbVerifyOrin,KbVerifyEngineHost,KbVerifyChecker,KbVerifyEvoX2");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
 
@@ -79,7 +79,7 @@ namespace ES.Routine.UnitTests
 
             Assert.Equal("5", Value(tape, "CollectCount"));
 
-            foreach (string host in new[] { "OptiplexTwo", "Orin", "PiTwo", "PiOne", "EvoX2" })
+            foreach (string host in new[] { "host-a", "host-b", "host-c", "host-d", "EvoX2" })
                 Assert.Contains("## KbVerify" + host, document);
         }
 
@@ -245,7 +245,7 @@ namespace ES.Routine.UnitTests
             Configuration tape = Tape(
                 "EachResults",
                 "optiplex-two | done | CONFIRMED - 3 claims checked\n"
-                + "evo-x2 | failed | ⚠️ FAILED — the host did not answer",
+                + "the inference host | failed | ⚠️ FAILED — the host did not answer",
                 "CollectFrom", "children");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
@@ -256,7 +256,7 @@ namespace ES.Routine.UnitTests
             Assert.Contains("CONFIRMED - 3 claims checked", document);
 
             // ⚠️ The child that failed keeps its own heading AND its reason.
-            Assert.Contains("## evo-x2 (failed)", document);
+            Assert.Contains("## the inference host (failed)", document);
             Assert.Contains("the host did not answer", document);
 
             Assert.Equal("2", Value(tape, "CollectCount"));
