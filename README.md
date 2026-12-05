@@ -31,7 +31,7 @@ today.
 | Design docs | [`docs/tiered-deployment.md`](docs/tiered-deployment.md) — company / team / workstation tiers |
 | Planned layout | `src/` (the .NET projects and solution), `docker/` (images, compose, bootstrap), `docs/` |
 | Shared libraries | [`FeFilingsLLC/FeCore`](https://github.com/FeFilingsLLC/FeCore) — the `Fe.*` packages this builds on |
-| Licence | **not chosen yet** — deliberately absent until the dependency question below is settled |
+| Licence | **Apache-2.0** — see [`LICENSE`](LICENSE); contributions are accepted under it |
 
 ## What a deployment looks like
 
