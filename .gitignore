@@ -1,0 +1,46 @@
+# --- .NET -------------------------------------------------------------------
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.trx
+*.coverage
+*.nupkg
+*.snupkg
+
+# Strong-name keys are per-build and must never be committed
+*.snk
+*.pfx
+*.p12
+
+# --- containers and runtime state -------------------------------------------
+# The state directory is the deployment's, not the repository's
+state/
+secrets/
+tls/
+kb/
+repos/
+config/*.cfg
+
+# A compose file that carries a real environment belongs to the operator
+.env
+.env.*
+!.env.example
+
+# --- secrets and certificates -----------------------------------------------
+*.key
+*.pem
+*.crt
+*.cer
+!docs/**/*.crt
+
+# --- editors and OS ----------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
