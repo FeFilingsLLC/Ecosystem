@@ -1,0 +1,208 @@
+syntax = "proto3";
+
+import "attributes.proto";
+import "clients.proto";
+import "config.proto";
+import "timekeeping.proto";
+
+option csharp_namespace = "ES.Proto.Skills";
+option java_package = "es.proto.skills";
+
+/* Skills
+ *
+ * A skill is a written procedure an agent can be given: markdown, optionally
+ * with scripts and reference files beside it on disk.
+ *
+ *   <engine app data>/skills/<skill id>/SKILL.md
+ *   <engine app data>/skills/<skill id>/scripts/     (shipped, executable)
+ *   <engine app data>/skills/<skill id>/references/  (further reading)
+ *
+ * That layout is deliberate: it is the same shape as the agent harness skills
+ * the owner already writes, so an existing skill can be dropped into an engine
+ * image as a directory and needs no conversion.
+ *
+ * Skills are PER ENGINE. Engines are internal tooling: only the business writes
+ * skills, and only the business talks to an engine directly. Clients never
+ * reach an engine, so skill content is trusted input by construction.
+ */
+
+// A script shipped with a skill
+message SkillScript {
+	string name = 1;      // file name, e.g. "report.sh"
+	string path = 2;      // path relative to the skill directory
+	string language = 3;  // derived from the extension: sh, py, ps1, ...
+	int64 size = 4;
+	string content = 5;   // only populated when the caller asks for it
+	bool executable = 6;  // set to runnable on the host
+}
+
+// A skill, with its body and inventory
+message Skill {
+	string id = 1;         // directory name; validated before use as a path
+	string name = 2;       // from SKILL.md frontmatter, falling back to the id
+	string description = 3;
+	string body = 4;       // SKILL.md with the frontmatter removed
+	string directory = 5;  // where it lives on the engine host
+	repeated string tags = 6;
+	repeated SkillScript scripts = 7;
+	repeated string references = 8;  // paths relative to the skill directory
+	bool valid = 9;
+	string error = 10;     // why it is not usable, when valid is false
+}
+
+// Summary row for a skill list
+message SkillSummary {
+	string id = 1;
+	string name = 2;
+	string description = 3;
+	repeated string tags = 4;
+	int32 scriptcount = 5;
+	int32 referencecount = 6;
+	string directory = 7;
+	bool valid = 8;
+	string error = 9;
+}
+
+// Skill list request
+message SkillListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+// Skill list response
+message SkillListReply {
+	Status status = 1;
+	repeated SkillSummary skills = 2;
+	string skilldirectory = 3;
+}
+
+// Skill request. includecontent asks for script bodies as well.
+message SkillRequest {
+	ClientId clientid = 1;
+	string skillid = 2;
+	TimeStamp timestamp = 3;
+	bool includecontent = 4;
+}
+
+// Skill response
+message SkillReply {
+	Status status = 1;
+	Skill skill = 2;
+}
+
+/* Skill configuration
+ *
+ * A skill that needs an endpoint or a credential reads it from a file the engine
+ * owns, not from its own arguments and not from the caller. The file is
+ *
+ *   <secrets root>/<skill id>.env      KEY=value lines, mode 0600
+ *
+ * and the engine tells the script where it is by setting ES_SKILL_SECRETS in the
+ * script's environment. Only the PATH travels that way: a value never enters the
+ * engine's environment, never reaches the model, and never appears in a session
+ * log, which is the whole point — a run stores everything the model sees.
+ *
+ * VALUES ARE WRITE-ONLY OVER THIS API. A request may carry one; a reply never
+ * returns one. The engine has no authentication, so anything that could read a
+ * value back over the wire would be a secret-disclosure surface for whatever else
+ * is on the network. Reading a value is an SSH-and-cat operation, deliberately.
+ */
+message SkillConfigEntry {
+	ClientId clientid = 1;
+	string skillid = 2;
+	string key = 3;
+	string value = 4;      // ignored in a reply; never populated
+	TimeStamp timestamp = 5;
+}
+
+// A key that exists, without its value
+message SkillConfigKey {
+	string key = 1;
+	bool isset = 2;
+}
+
+message SkillConfigRequest {
+	ClientId clientid = 1;
+	string skillid = 2;
+	TimeStamp timestamp = 3;
+}
+
+message SkillConfigReply {
+	Status status = 1;
+	string skillid = 2;
+	string path = 3;        // so an operator can find the file to edit it by hand
+	string filemode = 4;    // "0600", or what is wrong with it
+	repeated SkillConfigKey keys = 5;
+	string searchenvironment = 6;  // the variable the script reads: ES_SKILL_SECRETS
+	repeated SkillFileInfo files = 7;
+}
+
+/* Skill files — key and certificate material
+ *
+ * Some credentials are not a string: a .pem private key for ssh, a certificate, a
+ * kubeconfig. They live beside the skill's env file as a real file, because ssh and
+ * kubectl want a PATH, not a value, and because a 4096-character value cap and shell
+ * quoting are the wrong shape for multi-line material.
+ *
+ *   <secrets root>/<skill id>/<name>      the material, mode 0600
+ *
+ * The script still receives only a PATH — the console sets an ordinary key (e.g.
+ * EC2_PROD_KEY=/…/ec2-prod.pem) through SetSkillConfig, so nothing about how a skill
+ * consumes a credential changes. THE BYTES ARE WRITE-ONLY for the same reason values
+ * are: a reply carries a size, a sha and the path, never the material.
+ */
+message SkillFileEntry {
+	ClientId clientid = 1;
+	string skillid = 2;
+	string name = 3;       // file name: lower case, digits, dot, dash, underscore
+	bytes content = 4;     // write-only; ignored in a reply
+	TimeStamp timestamp = 5;
+}
+
+message SkillFileInfo {
+	string name = 1;
+	int64 bytes = 2;
+	string sha = 3;        // sha256, first 16 hex characters
+	string path = 4;       // absolute path on the engine's box
+	string mode = 5;       // "0600", or what is wrong with it
+	string kind = 6;       // "certificate", "private key", "public key" or "file"
+}
+
+/* Short-lived SSH certificates, issued by the engine's own CA
+ *
+ * A long-lived private key on the engine's box is the thing this replaces: the operator
+ * stores or generates a PUBLIC key, the engine signs it with an SSH user CA that only it
+ * holds, and the certificate expires in minutes. The host trusts the CA once
+ * (TrustedUserCAKeys), and rotating access becomes "issue another certificate" instead of
+ * "copy another .pem".
+ *
+ * The CA key never leaves <secrets>/ca/. Nothing here returns a private key: the reply
+ * carries the certificate's path, serial, principals and validity window.
+ */
+message SkillCertificateRequest {
+	ClientId clientid = 1;
+	string skillid = 2;
+	string keyname = 3;            // the stored public key file, e.g. probe-ssh.pub
+	repeated string principals = 4; // the unix users the certificate is good for
+	int32 ttlminutes = 5;          // default 30, capped by the engine
+	TimeStamp timestamp = 6;
+}
+
+message CertificateAuthorityInfo {
+	bool available = 1;
+	string publickey = 2;   // the line to put in TrustedUserCAKeys
+	string fingerprint = 3;
+	string path = 4;        // where the CA key lives on the engine's box
+	string detail = 5;      // why it is unavailable, when it is
+}
+
+message SkillCertificateReply {
+	Status status = 1;
+	CertificateAuthorityInfo authority = 2;
+	string path = 3;        // the certificate file the script points at
+	string serial = 4;
+	string principals = 5;
+	string validfrom = 6;
+	string validto = 7;
+	string keyid = 8;
+}

@@ -1,0 +1,675 @@
+syntax = "proto3";
+
+import "attributes.proto";
+import "config.proto";
+import "timekeeping.proto";
+import "clients.proto";
+import "agents.proto";
+import "skills.proto";
+import "tools.proto";
+import "chat.proto";
+import "llm_proxy.proto";
+
+option csharp_namespace = "ES.Proto.Engine";
+option java_package = "es.proto.engine";
+
+/* The target of this service is to 
+ *  provide the entry point for Agentic
+ *  operations
+ */
+service esengine {
+
+  // Send ping to service
+  rpc Ping (PingRequest) returns (PingReply);
+
+  // Get configuration
+  rpc GetConfig (ConfigRequest) returns (ConfigReply);
+
+  // Set configuration
+  rpc SetConfig (ConfigRequest) returns (ConfigReply);
+
+  // Get agent info
+  rpc GetAgentInfo (AgentRequest) returns (AgentResponse);
+
+  // Get the list of known agent ids
+  rpc GetAgentList (AgentListRequest) returns (AgentListReply);
+
+  // Update an agent
+  rpc UpdateAgentInfo (AgentInfo) returns (AgentResponse);
+
+  // Delete an agent
+  rpc DeleteAgent (AgentRequest) returns (AgentResponse);
+
+  // Start agent operations
+  rpc StartAgent (StartAgentRequest) returns (stream OperationStatusUpdate);
+
+  // Stop agent operations
+  rpc StopOperation (StopOperationRequest) returns (StopOperationReply);
+
+  // Operation status request
+  rpc OperationStatus (StatusRequest) returns (StatusReply);
+
+  // List stored agent sessions (thread logs), newest first
+  rpc GetSessionList (SessionListRequest) returns (SessionListReply);
+
+  // Get one stored session, including its full event log
+  rpc GetSession (SessionRequest) returns (SessionReply);
+
+  // Delete a stored session
+  rpc DeleteSession (SessionRequest) returns (SessionReply);
+
+  // Replace the tags on one session (grouping labels for the list)
+  rpc SetSessionTags (SessionTagsRequest) returns (SessionReply);
+
+  // Delete every session carrying a tag. Running threads are skipped.
+  rpc DeleteSessionsByTag (TagRequest) returns (TagDeleteReply);
+
+  // Number of stored sessions and which tags exist, so a client can offer a filter
+  rpc GetSessionTags (SessionListRequest) returns (SessionTagsReply);
+
+  // ---- The file browser ----------------------------------------------------
+  //
+  // One directory at a time, rather than a whole tree: a client asks for a
+  // directory, draws it, and asks again when the user opens a subdirectory. The
+  // engine never walks a tree it was not asked to draw, and the answer stays the
+  // same size whether the checkout is one file or a hundred thousand.
+  //
+  // Everything here is bounded by the same roots the shell and the file tools
+  // use, resolved by the same code, so a path cannot mean one thing to an agent
+  // and another to the console.
+
+  // List one directory inside the roots
+  rpc ListDirectory (FileListRequest) returns (FileListReply);
+
+  // Write a file into a directory inside the roots. Refuses to silently replace.
+  rpc UploadFile (FileUploadRequest) returns (FileOperationReply);
+
+  // Read a file inside the roots, to hand it to a browser
+  rpc DownloadFile (FileRequest) returns (FileDownloadReply);
+
+  // Move a file inside the roots to the trash. Never an erase, never a directory.
+  rpc DeleteFile (FileRequest) returns (FileOperationReply);
+
+  // The LLM proxy services this engine is allowed to use. An agent picks from
+  // this list rather than naming an endpoint of its own, so one place decides
+  // what this engine can reach.
+  rpc GetLLMProxyList (LLMProxyListRequest) returns (LLMProxyListReply);
+
+  // Add a proxy service to this engine's list
+  rpc AddLLMProxy (SaveLLMProxyRequest) returns (LLMProxyReply);
+
+  // Change one entry (matched by id)
+  rpc UpdateLLMProxy (SaveLLMProxyRequest) returns (LLMProxyReply);
+
+  // Remove one entry. Refused while an agent still uses it.
+  rpc DeleteLLMProxy (DeleteLLMProxyRequest) returns (LLMProxyReply);
+
+  // List the skills this engine carries
+  // Issue a long-lived client certificate from this engine's TLS CA, for one device. The private key is
+  // generated here, signed here, and handed back exactly once — nothing keeps a retrievable copy.
+  rpc IssueDeviceCertificate (DeviceCertRequest) returns (DeviceCertReply);
+
+  // ---- TLS identity of this engine's own gRPC listener ----
+  //
+  // These four exist so a client can be handed the engine's PUBLIC certificate as a .pem file instead of
+  // an operator copying base64 out of a terminal. The private key is never returned by any of them.
+
+  // This engine's own server certificate, and the TLS CA that signed it. Public material only.
+  rpc GetTlsCertificate (TlsCertRequest) returns (TlsCertReply);
+
+  // The peers this engine's TLS listener accepts — the contents of its .authorized file.
+  rpc ListTrustedClients (TlsCertRequest) returns (TlsTrustListReply);
+
+  // Add one client certificate or CA to this engine's .authorized file. Takes effect on the next engine
+  // start: the TLS server builds its trust store at start-up.
+  rpc AddTrustedClient (TlsTrustEntry) returns (TlsTrustListReply);
+
+  // Remove one peer, by fingerprint, from this engine's .authorized file.
+  rpc RemoveTrustedClient (TlsTrustEntry) returns (TlsTrustListReply);
+
+  rpc GetSkillList (SkillListRequest) returns (SkillListReply);
+
+  // List the configuration keys a skill has. Values are never returned.
+  rpc GetSkillConfig (SkillConfigRequest) returns (SkillConfigReply);
+
+  // Set or replace one configuration value for a skill
+  rpc SetSkillConfig (SkillConfigEntry) returns (SkillConfigReply);
+
+  // Remove one configuration value from a skill
+  rpc DeleteSkillConfig (SkillConfigEntry) returns (SkillConfigReply);
+
+  // Store key or certificate material for a skill as a 0600 file the script can point
+  // at. The bytes are write-only: the reply carries size, sha and path.
+  rpc SetSkillFile (SkillFileEntry) returns (SkillConfigReply);
+
+  // Remove one file from a skill
+  rpc DeleteSkillFile (SkillFileEntry) returns (SkillConfigReply);
+
+  // The SSH certificate authority this engine holds, if it has one
+  rpc GetCertificateAuthority (SkillConfigRequest) returns (SkillCertificateReply);
+
+  // Create the SSH certificate authority if the engine has none
+  rpc CreateCertificateAuthority (SkillConfigRequest) returns (SkillCertificateReply);
+
+  // Sign a stored public key into a short-lived SSH user certificate
+  rpc IssueSshCertificate (SkillCertificateRequest) returns (SkillCertificateReply);
+
+  // List the tools this agent could be given (the engine's own, plus its
+  // proxy's MCP tools)
+  rpc GetToolList (ToolListRequest) returns (ToolListReply);
+
+  // Get one skill, optionally with its script bodies
+  rpc GetSkill (SkillRequest) returns (SkillReply);
+
+  // Create or replace a skill
+  rpc UpdateSkill (Skill) returns (SkillReply);
+
+  // Delete a skill
+  rpc DeleteSkill (SkillRequest) returns (SkillReply);
+}
+
+// Operation info
+message OperationInfo {
+	string operationid = 1;
+	string agentid = 2;
+	TimeStamp starttime = 3;
+	Prompt originalprompt = 4;
+}
+
+// Operation progress
+message OperationProgress {
+	OperationInfo info = 1;
+	TimeStamp timestamp = 2;
+	string state = 3;
+	string agentmsg = 4;
+	string agentcontext = 5;
+
+	// The step in flight, 1-based; 0 for anything thread-level. The live view groups by this the same way the
+	// stored log does, so a run watched live and the same run read afterwards look the same.
+	int32 step = 6;
+
+	// What this event IS — the live half of the same contract `SessionEvent.kind` carries in the stored log.
+	// ⚠️ Both must be set from the same place or a run watched live can disagree with the same run read back.
+	EventKind kind = 7;
+
+	// The tool a tool event is about — the name the card shows and the key a call is paired to its result by.
+	// ⚠️ Data, not prose: it used to be read back off the `state` line, so a reworded sentence silently
+	// emptied every tool card. Empty for an event that is not about a tool.
+	string toolname = 8;
+}
+
+// Attribute request
+message ConfigRequest {
+	ClientId clientid = 1;
+	Configuration config = 2;
+	TimeStamp timestamp = 3;
+	string platform = 4;
+}
+
+// Attribute response
+message ConfigReply {
+	Status status = 1;
+	Configuration config = 2;
+}
+
+// Agent request
+message AgentRequest {
+	ClientId clientid = 1;
+	string agentid = 2;
+	TimeStamp timestamp = 3;
+}
+
+// Agent list request
+message AgentListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+// Agent list reply
+message AgentListReply {
+	Status status = 1;
+	repeated string agentids = 2;
+}
+
+message AgentResponse {
+	Status status = 1;
+	AgentInfo info = 2;
+
+}
+
+// Agent response
+message AgentInfo {
+	Agent agentDefinition = 1;
+}
+
+// Start agent request
+message StartAgentRequest {
+	ClientId clientid = 1;
+	string agentid = 2;
+	Prompt prompt = 3;
+	TimeStamp timestamp = 4;
+
+	// Continue an existing thread when set: the prompt is appended to that
+	// thread's conversation and the agent resumes with everything said so far.
+	// Empty starts a new thread.
+	string threadid = 5;
+
+	// Optional grouping labels for a new thread (ignored when continuing).
+	repeated string tags = 6;
+}
+
+// Start agent response
+message OperationStatusUpdate {
+	Status status = 1;
+	OperationProgress progress = 2;
+}
+
+// Stop operation request
+message StopOperationRequest {
+	ClientId clientid = 1;
+	string operationid = 2;
+	TimeStamp timestamp = 3;
+}
+
+// Stop operation response
+message StopOperationReply {
+	Status status = 1;
+	OperationInfo operationInfo = 2;
+}
+
+// Operation status request
+message StatusRequest {
+	ClientId clientid = 1;
+	string operationid = 2;
+	TimeStamp timestamp = 3;
+}
+
+// Operation status response
+message StatusReply {
+	Status status = 1;
+	OperationInfo operationInfo = 2;
+}
+
+/* ---------------------------------------------------------------
+ * Sessions
+ *
+ * A session IS an agent thread: the stored log of one StartAgent
+ * run.  The session id is deliberately the same value as the
+ * operation id, so a single identifier is used to start, stop,
+ * list and re-open a thread.
+ * ------------------------------------------------------------- */
+
+// One recorded event of a session
+message SessionEvent {
+	TimeStamp timestamp = 1;
+	string state = 2;      // short state line (what happened)
+	string role = 3;       // user | agent | tool | plan | system
+	string context = 4;    // step context, when the event belongs to a step
+	string message = 5;    // payload / agent message
+	bool success = 6;
+
+	// Which prompt of the thread this event belongs to, 1-based. A resumed
+	// thread keeps adding events, so without this the log reads as one
+	// undifferentiated run.
+	int32 turn = 7;
+
+	// Which STEP of the run this event belongs to, 1-based; 0 means thread-level (the prompt, the startup
+	// lines, the run's ending). ⚠️ Distinct from `turn`, which counts how many times the thread has been
+	// STARTED — a run's steps all sit inside one turn. The console groups a step's tool calls, their results
+	// and the notes about them under this, so a reader sees one tree per step instead of a flat stream.
+	int32 step = 8;
+
+	// What this event IS. ⚠️ See EventKind: UNSPECIFIED means the reader must fall back to inferring from
+	// `state`, which is what every event recorded before 2026-10-09 needs.
+	EventKind kind = 9;
+
+	// The tool a tool event is about — the name the card shows, and the key a call is paired to its result by.
+	// ⚠️ Data, not prose: it used to be read back off the `state` line, so a reworded sentence silently
+	// emptied every tool card. Empty for an event that is not about a tool.
+	string toolname = 10;
+}
+
+// Summary row for a session list
+message SessionSummary {
+	string sessionid = 1;
+	string agentid = 2;
+	string agentname = 3;
+	TimeStamp starttime = 4;
+	TimeStamp endtime = 5;
+	string state = 6;      // Running | Completed | Capped | Failed | Stopped | Interrupted
+	string title = 7;
+	int32 eventcount = 8;
+	string lastmessage = 9;
+	repeated string tags = 10;
+	int32 turns = 11;
+
+	// Which ceiling ended a capped run (see RunCap), so the list can say which limit without the
+	// full session. NONE for every other end.
+	RunCap run_cap = 12;
+}
+
+// Session list request. agentid and tags are optional filters.
+message SessionListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string agentid = 3;
+
+	// Kept when the session carries ANY of these tags. Empty keeps every tag.
+	repeated string tags = 4;
+
+	// Sessions tagged "hidden" are left out unless this is set.
+	bool includehidden = 5;
+}
+
+// Session list response
+message SessionListReply {
+	Status status = 1;
+	repeated SessionSummary sessions = 2;
+	string sessiondirectory = 3;
+}
+
+// Session request
+message SessionRequest {
+	ClientId clientid = 1;
+	string sessionid = 2;
+	TimeStamp timestamp = 3;
+}
+
+// Session response. session is unset when the id is unknown.
+message SessionReply {
+	Status status = 1;
+	Session session = 2;
+}
+
+// Replace a session's tags
+message SessionTagsRequest {
+	ClientId clientid = 1;
+	string sessionid = 2;
+	repeated string tags = 3;
+	TimeStamp timestamp = 4;
+}
+
+// Delete every session carrying a tag
+message TagRequest {
+	ClientId clientid = 1;
+	string tag = 2;
+	TimeStamp timestamp = 3;
+}
+
+message TagDeleteReply {
+	Status status = 1;
+	int32 deleted = 2;
+
+	// Sessions that carry the tag but were left alone because they are running.
+	repeated string skipped = 3;
+}
+
+// The tags in use, with a count each
+message SessionTagsReply {
+	Status status = 1;
+	repeated TagCount tags = 2;
+	int32 total = 3;
+}
+
+message TagCount {
+	string tag = 1;
+	int32 count = 2;
+}
+
+// The engine's list of LLM proxy services
+message LLMProxyListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+message LLMProxyListReply {
+	Status status = 1;
+
+	// Reuses the LLMConnection shape: id, url, apikey, model. One shape for "a
+	// proxy service" whether it is held by the proxy or by the engine that
+	// talks to it.
+	repeated LLMConnection proxies = 2;
+}
+
+// Add or change one entry. The id is the key: it is what an agent stores, so it
+// must be present and stable.
+message SaveLLMProxyRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	LLMConnection proxy = 3;
+}
+
+message DeleteLLMProxyRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string id = 3;
+}
+
+message LLMProxyReply {
+	Status status = 1;
+	string id = 2;
+
+	// Agents that still reference the entry when a delete was refused, so the
+	// caller can say which ones rather than just "no".
+	repeated string usedbyagents = 3;
+}
+
+// Which ceiling ended a run. One value per ceiling, so a capped run says WHICH limit stopped it (the
+// console shows the phrase: "step limit", "wall clock", …) rather than one opaque "capped". NONE means
+// no ceiling ended it — the run finished, the user stopped it, or it failed on something else.
+enum RunCap {
+	RUNCAP_NONE = 0;                 // not a ceiling: completed, stopped, or a genuine failure
+	RUNCAP_RUN_STEPS = 1;            // the per-run step limit (MaxSteps)
+	RUNCAP_THREAD_STEPS = 2;         // the thread's total step budget (MaxTotalSteps) spent
+	RUNCAP_DEADLINE = 3;             // the run deadline (run_deadline_seconds)
+	RUNCAP_WALL_CAP = 4;             // the hard wall-clock cap (run_wall_cap_seconds)
+	RUNCAP_EMPTY_TURNS = 5;          // the empty-turn ceiling
+	RUNCAP_CONSECUTIVE_FAILURES = 6; // the consecutive-failure guard
+	RUNCAP_REPEATED_TURNS = 7;       // the no-progress guard (the model repeated a turn)
+}
+
+// What an event IS, so nothing has to infer it from the wording of `state`.
+//
+// ⚠️ WHY THIS EXISTS. The engine and the console each classified events by matching prefixes of `state`
+// ("Tool call detected -> ", "Result of tool '"), and when the tool channel changed the strings changed with
+// it while both matchers did not — so every NATIVE tool call, in every session, silently became a plain note
+// with no name, no arguments and no result pill. An interface carried in prose is an interface nobody can see
+// change; the classification is data now.
+//
+// ⚠️ UNSPECIFIED is 0 and MEANS "infer it from `state`, the old way". Every event recorded before this field
+// existed carries it, so both renderers MUST keep the prefix fallback or history stops rendering.
+enum EventKind {
+	EVENTKIND_UNSPECIFIED = 0;  // infer from `state` — the old events
+	EVENTKIND_PROMPT = 1;       // the task, from the owner
+	EVENTKIND_SYSTEM = 2;       // a fact about the run (startup, skills, ceilings)
+	EVENTKIND_AGENT = 3;        // the model's own words
+	EVENTKIND_PLAN = 4;         // a plan the model produced
+	EVENTKIND_TOOL_CALL = 5;    // a tool was called
+	EVENTKIND_TOOL_RESULT = 6;  // the call came back
+	EVENTKIND_TOOL_REFUSAL = 7; // the call was NOT run: bad arguments, or the tool threw
+}
+
+message Session {
+	string sessionid = 1;
+	string agentid = 2;
+	string agentname = 3;
+	TimeStamp starttime = 4;
+	TimeStamp endtime = 5;
+	string state = 6;
+	Prompt originalprompt = 7;
+	repeated SessionEvent events = 8;
+	string title = 9;
+	string lastmessage = 10;
+
+	// Grouping labels. Reserved: "hidden" (kept out of the default list),
+	// "keep" (never removed by retention pruning).
+	repeated string tags = 11;
+
+	// How many prompts this thread has taken. 1 for a thread never continued.
+	int32 turns = 12;
+
+	// What the model last said the prompt cost, and how much of it the server served from a cached
+	// prefix. Written as the run goes, so a console can show a live count without reading a log file.
+	//
+	// They are the LAST step's numbers, not a sum: the question a person asks is "how full is this
+	// conversation", and the latest prompt size answers exactly that.
+	int32 prompttokens = 16;
+	int32 cachedtokens = 17;
+
+	// The agent's own message list, which is what makes a thread resumable.
+	// This is machine state, not the human log above: it holds the tool results
+	// and the model's turns exactly as the model saw them.
+	repeated ChatMessage conversation = 13;
+
+	// WHICH ceiling ended the run, when one did (state "Capped"). NONE for a run that finished, was
+	// stopped, or failed on something other than a ceiling — so a capped run shows as a limit doing
+	// its job, and says which limit, rather than reading like a fault.
+	RunCap run_cap = 14;
+}
+
+// ---- The file browser ------------------------------------------------------
+
+// One entry in a directory listing.
+message FileEntry {
+	string name = 1;
+
+	// The path to ask for this entry by — relative to the root it was listed
+	// under, so a client never has to build a path itself.
+	string path = 2;
+
+	bool isdirectory = 3;
+
+	// Bytes for a file, 0 for a directory.
+	int64 size = 4;
+
+	// Local time, already formatted: the console shows it, nothing computes on it.
+	string modified = 5;
+
+	// A symbolic link. Listed rather than hidden, so a client can see that the
+	// link is there — but never followed out of the roots.
+	bool islink = 6;
+
+	// The link points outside the roots: visible, not openable, not downloadable.
+	// The signing key linked into a checkout is exactly this case.
+	bool blocked = 7;
+
+	// Why it is blocked, in the engine's words.
+	string blockedreason = 8;
+}
+
+// List one directory. An empty path means the first root.
+message FileListRequest {
+	string path = 1;
+
+	// The client's cap on how many entries it wants. The engine applies its own
+	// as well, and never returns more than that.
+	int32 maxentries = 2;
+}
+
+message FileListReply {
+	Status status = 1;
+
+	// The directory that was listed, and the one above it. Parent is empty at a root.
+	string path = 2;
+	string parent = 3;
+
+	// The roots a client may browse, so a console can offer them without
+	// hard-coding a path the engine owns.
+	repeated string roots = 4;
+
+	repeated FileEntry entries = 5;
+
+	// True when the directory holds more entries than were returned.
+	bool truncated = 6;
+
+	// How many it actually holds, so a client can say so rather than imply the rest away.
+	int32 totalentries = 7;
+}
+
+// One file, by path: relative to a root, or absolute inside one.
+message FileRequest {
+	string path = 1;
+}
+
+message FileUploadRequest {
+	// The directory to write into, or the file to write.
+	string path = 1;
+
+	bytes content = 2;
+
+	// Off by default, and a name that already exists is refused rather than
+	// replaced: a browser that overwrites silently is a browser that loses work.
+	bool overwrite = 3;
+}
+
+message FileOperationReply {
+	Status status = 1;
+
+	// What happened, in the engine's words — including where a deleted file went.
+	string message = 2;
+}
+
+message FileDownloadReply {
+	Status status = 1;
+
+	// The file's own name, for the browser's save dialog.
+	string name = 2;
+
+	bytes content = 3;
+
+	int64 size = 4;
+}
+
+// One device asking for a client certificate. `days` is capped by the engine; the default is ten years.
+message DeviceCertRequest {
+  ClientId clientid = 1;
+  string name = 2;
+  int32 days = 3;
+}
+
+// The certificate, returned ONCE. p12base64 is a PKCS#12 holding key + certificate + chain, protected by
+// `password`; the console offers it as a download and never stores it.
+message DeviceCertReply {
+  Status status = 1;
+  string p12base64 = 2;
+  string password = 3;
+  string fingerprint = 4;
+  string subject = 5;
+  int64 notafterunix = 6;
+}
+
+// ---- TLS certificate import/export ----
+
+message TlsCertRequest {
+  ClientId clientid = 1;
+}
+
+// One certificate, as a browser or an operator needs to see it. PUBLIC MATERIAL ONLY — no key, ever.
+message TlsCertificate {
+  string subject = 1;
+  string commonname = 2;
+  string fingerprint = 3;   // SHA256: + base64, the form the keyring and the deny list print
+  int64 notafterunix = 4;
+  bool isca = 5;
+  string pem = 6;           // the certificate in PEM form, ready to save as a .pem file
+}
+
+message TlsCertReply {
+  Status status = 1;
+  TlsCertificate server = 2;     // this engine's own listener certificate
+  TlsCertificate authority = 3;  // the estate TLS CA that signed it, when one is present
+  bool restartrequired = 4;
+}
+
+// Add: one or more PEM certificates in `pem`. Remove: `fingerprint` names the peer to drop.
+message TlsTrustEntry {
+  ClientId clientid = 1;
+  string pem = 2;
+  string fingerprint = 3;
+}
+
+message TlsTrustListReply {
+  Status status = 1;
+  repeated TlsCertificate peers = 2;
+  bool restartrequired = 3;   // true after a change: the TLS server reads this list at start-up only
+}

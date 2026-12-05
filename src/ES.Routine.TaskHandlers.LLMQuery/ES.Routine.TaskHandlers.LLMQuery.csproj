@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.LLM.Client\ES.LLM.Client.csproj" />
+    <ProjectReference Include="..\ES.LLM.Shared\ES.LLM.Shared.csproj" />
+    <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
+    <ProjectReference Include="..\ES.Routine.Interfaces\ES.Routine.Interfaces.csproj" />
+  </ItemGroup>
+
+</Project>

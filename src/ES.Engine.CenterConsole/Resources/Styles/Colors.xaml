@@ -1,0 +1,92 @@
+﻿<?xml version="1.0" encoding="UTF-8" ?>
+<?xaml-comp compile="true" ?>
+<ResourceDictionary 
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+
+
+    <!--Color Palette 220-->
+    <Color x:Key="ColorOne">#7D7A1B</Color>
+    <Color x:Key="ColorTwo">#D7B71B</Color>
+    <Color x:Key="ColorThree">#B8550B</Color>
+    <Color x:Key="ColorFour">#813B2C</Color>
+    <Color x:Key="ColorFive">#CE8638</Color>
+    
+    <!--Forrest theme-->
+    <Color x:Key="DEEP_PINE_GREEN">#255D3A</Color>
+    <Color x:Key="EMERALD_CANOPY">#3A7D44</Color>
+    <Color x:Key="MOSSY_GREEN">#6A994E</Color>
+    <Color x:Key="FERN_LEAF">#A7C957</Color>
+    <Color x:Key="GOLDEN_BIRCH">#F2C14E</Color>
+    <Color x:Key="AUTUMN_MAPLE">#D88C3C</Color>
+    <Color x:Key="EARTHY_BARK">#8B5E3C</Color>
+    <Color x:Key="RIVER_ROCK_GRAY">#5E6472</Color>
+    <Color x:Key="TWILIGHT_BLUE">#3C486B</Color>
+    <Color x:Key="MISTY_FOG_WHITE">#E8EAE3</Color>
+    
+    <!--Ocean Theme-->
+    <Color x:Key="DEPP_ABYSS_BLUE">#042A2B</Color>
+    <Color x:Key="MIDNIGHT_OCEAN">#074F57</Color>
+    <Color x:Key="TROPICAL_TEAL">#1B998B</Color>
+    <Color x:Key="SEAFOAM_GREEN">#56C596</Color>
+    <Color x:Key="TURQUOISE_WAVE">#70E0B5</Color>
+    <Color x:Key="CORAL_REEF">#FF7F51</Color>
+    <Color x:Key="GOLDEN_SAND">#F4A261</Color>
+    <Color x:Key="SUNSET_GLOW">#FFB347</Color>
+    <Color x:Key="FOAMY_WHITE">#EAF2EF</Color>
+    <Color x:Key="STORMY_SKY_GRAY">#6C757D</Color>
+
+    <!--Urban Theme-->
+    <Color x:Key="ASPHALT_BLACK">#1C1C1C</Color>
+    <Color x:Key="CONCRETE_GRAY">#6D7275</Color>
+    <Color x:Key="STEEL_BLUE">#4A6572</Color>
+    <Color x:Key="GLASS_REFLECTION">#8AA1B1</Color>
+    <Color x:Key="NEON_CYAN">#00B4D8</Color>
+    <Color x:Key="NEON_MAGENTA">#FF0054</Color>
+    <Color x:Key="STREELIGHT_AMBER">#FFBA08</Color>
+    <Color x:Key="BRICK_RED">#A93226</Color>
+    <Color x:Key="GRAFFITI_PURLE">#7D3C98</Color>
+    <Color x:Key="FOGGY_WHITE">#EDEDED</Color>
+
+    <!--Base Colors-->
+    <Color x:Key="Primary">#512BD4</Color>
+    <Color x:Key="Secondary">#DFD8F7</Color>
+    <Color x:Key="Tertiary">#2B0B98</Color>
+    <Color x:Key="White">White</Color>
+    <Color x:Key="Black">Black</Color>
+    <Color x:Key="Gray100">#E1E1E1</Color>
+    <Color x:Key="Gray200">#C8C8C8</Color>
+    <Color x:Key="Gray300">#ACACAC</Color>
+    <Color x:Key="Gray400">#919191</Color>
+    <Color x:Key="Gray500">#6E6E6E</Color>
+    <Color x:Key="Gray600">#404040</Color>
+    <Color x:Key="Gray900">#212121</Color>
+    <Color x:Key="Gray950">#141414</Color>
+    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource ColorOne}"/> <!--Primary-->
+    <SolidColorBrush x:Key="SecondaryBrush" Color="{StaticResource ColorTwo}"/> <!--Secondary-->
+    <SolidColorBrush x:Key="TertiaryBrush" Color="{StaticResource ColorThree}"/> <!--Tertiary-->
+    <SolidColorBrush x:Key="QuadraryBrush" Color="{StaticResource ColorFour}"/> <!--Quadrary-->
+    <SolidColorBrush x:Key="PentaryBrush" Color="{StaticResource ColorFive}"/> <!--Pentary-->
+    <SolidColorBrush x:Key="WhiteBrush" Color="{StaticResource White}"/> <!--White-->
+    <SolidColorBrush x:Key="BlackBrush" Color="{StaticResource Black}"/> <!--Black-->
+    <SolidColorBrush x:Key="Gray100Brush" Color="{StaticResource Gray100}"/>
+    <SolidColorBrush x:Key="Gray200Brush" Color="{StaticResource Gray200}"/>
+    <SolidColorBrush x:Key="Gray300Brush" Color="{StaticResource Gray300}"/>
+    <SolidColorBrush x:Key="Gray400Brush" Color="{StaticResource Gray400}"/>
+    <SolidColorBrush x:Key="Gray500Brush" Color="{StaticResource Gray500}"/>
+    <SolidColorBrush x:Key="Gray600Brush" Color="{StaticResource Gray600}"/>
+    <SolidColorBrush x:Key="Gray900Brush" Color="{StaticResource Gray900}"/>
+    <SolidColorBrush x:Key="Gray950Brush" Color="{StaticResource Gray950}"/>
+
+    <Color x:Key="Yellow100Accent">#F7B548</Color>
+    <Color x:Key="Yellow200Accent">#FFD590</Color>
+    <Color x:Key="Yellow300Accent">#FFE5B9</Color>
+    <Color x:Key="Cyan100Accent">#28C2D1</Color>
+    <Color x:Key="Cyan200Accent">#7BDDEF</Color>
+    <Color x:Key="Cyan300Accent">#C3F2F4</Color>
+    <Color x:Key="Blue100Accent">#3E8EED</Color>
+    <Color x:Key="Blue200Accent">#72ACF1</Color>
+    <Color x:Key="Blue300Accent">#A7CBF6</Color>
+    
+
+</ResourceDictionary>

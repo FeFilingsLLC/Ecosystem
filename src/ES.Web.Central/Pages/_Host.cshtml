@@ -1,0 +1,37 @@
+﻿@page "/"
+@using Microsoft.AspNetCore.Components.Web
+@namespace ES.Web.Central.Pages
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+@inject ES.Web.Central.Services.ThemeState Themes
+
+<!DOCTYPE html>
+<!-- data-theme is decided HERE, on the server, from one stored choice: a theme that is in the shipped
+     HTML cannot flash, cannot reset on navigation, and needs no JavaScript to survive a reload. -->
+<html lang="en" data-theme="@Themes.Current">
+<head>
+    <meta charset="utf-8" />
+    <base href="~/" />
+    <!-- asp-append-version: the file hash becomes the query string, so a changed stylesheet is a
+         different URL. Without it a tablet keeps the old sheet until the cache happens to expire,
+         and a new rule looks like it was never deployed. -->
+    <link href="_content/ES.Central.Ui/css/site.css" rel="stylesheet" asp-append-version="true" />
+    <component type="typeof(HeadOutlet)" render-mode="ServerPrerendered" />
+</head>
+<body>
+    <component type="typeof(App)" render-mode="ServerPrerendered" />
+
+    <div id="blazor-error-ui">
+        <environment include="Staging,Production">
+            An error has occurred. This application may no longer respond until reloaded.
+        </environment>
+        <environment include="Development">
+            An unhandled exception has occurred. See browser dev tools for details.
+        </environment>
+        <a href="" class="reload">Reload</a>
+        <a class="dismiss">🗙</a>
+    </div>
+
+    <script src="_content/ES.Central.Ui/js/ui.js" asp-append-version="true"></script>
+    <script src="_framework/blazor.server.js"></script>
+</body>
+</html>

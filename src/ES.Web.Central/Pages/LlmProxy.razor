@@ -1,0 +1,1168 @@
+@page "/llmproxy/legacy"
+@using ES.Web.Central.Harness
+@using ES.Proto.LLM
+@using ES.Proto.Chat
+@using Fe.Proto.Clients
+@using Fe.Proto.Config
+@using Fe.Proto.TimeKeeping
+@using System.Globalization
+@inject HarnessClients Clients
+@inject IJSRuntime JS
+
+@*
+    ⚠️ KEPT FOR THE SECTIONS THE SPLIT HAS NOT REBUILT: call behaviour, MCP tool servers, and the chat playground
+    (which is console-only — mobile chat was retired). The connections list is ES.Central.Ui's /llmproxy now.
+*@
+
+<PageTitle>LLM Proxy — Ecosystem Central</PageTitle>
+
+<ServicePicker Kind="ServiceKind.LlmProxy" Label="LlmProxy" Tip="Which LLM proxy this page configures. Proxies hold the model connections and MCP tool servers." />
+
+<h1>LLM Proxy</h1>
+<p class="lede">
+    The proxy is what the engine talks to. It holds the LLM connections (OpenAI-compatible
+    endpoints) and the MCP tool servers, so changing a model or a tool is a change here,
+    not in the engine.
+</p>
+
+@if (_error != null)
+{
+    <div class="notice bad">@_error</div>
+}
+@if (_message != null)
+{
+    <div class="notice">@_message</div>
+}
+
+<h2>LLM connections</h2>
+<table class="grid">
+    <thead><tr><th>Endpoint</th><th>Model</th><th>Key</th><th>Context window</th><th class="has-tip" title="What has been CONFIRMED about this model by a person or by its provider: its abilities, and whether it is free or paid. 'unknown' means nobody has said — which is not the same as 'cannot do it' or as 'free', and nothing will select the connection on those points while it reads that way. Importing from a provider fills this in; press Edit to state it yourself.">Declared</th><th>Id</th><th></th></tr></thead>
+    <tbody>
+        @foreach (var c in _connections)
+        {
+            <tr>
+                <td class="mono">@c.Url</td>
+                <td class="mono">@c.Model</td>
+                <td>@(string.IsNullOrEmpty(c.Apikey) ? "—" : "set")</td>
+                <td>
+                    @if (c.Contextwindow > 0)
+                    {
+                        <span class="mono">@c.Contextwindow.ToString("N0")</span>
+                        <span class="muted small">tokens</span>
+                    }
+                    else
+                    {
+                        <span class="muted small">not reported</span>
+                    }
+                    <button class="btn small ghost" @onclick="() => RefreshWindowAsync(c.Id)" disabled="@_connecting">
+                        Ask the model
+                    </button>
+                </td>
+                <td class="small">@DescribeStoredCapabilities(c)</td>
+                <td class="mono small">@c.Id</td>
+                <td class="actions">
+                    @if (_confirmRemove == ConnKey(c.Id))
+                    {
+                        <button class="btn small danger" @onclick="() => RemoveConnectionAsync(c.Id)">Confirm</button>
+                        <button class="btn small ghost" @onclick="() => _confirmRemove = string.Empty">Cancel</button>
+                        <div class="muted small">
+                            @(_connections.Count == 1
+                                ? "This is the only connection. Without one, every agent run fails immediately."
+                                : "Remove this endpoint?")
+                        </div>
+                    }
+                    else
+                    {
+                        <button class="btn small ghost" @onclick="() => StartEditConnection(c)" disabled="@_connecting"
+                                title="Change this connection's endpoint, model, key, window, or what its model can do. Editing keeps the same id, so nothing that already points at it is orphaned.">Edit</button>
+                        <button class="btn small ghost" @onclick="() => _confirmRemove = ConnKey(c.Id)">Remove</button>
+                    }
+                </td>
+            </tr>
+        }
+        @if (_connections.Count == 0)
+        {
+            <tr><td colspan="6" class="muted">No connections configured.</td></tr>
+        }
+    </tbody>
+</table>
+
+<div class="panel form">
+    <h2 class="has-tip" title="Ask a provider what models it offers, tick the ones you want, and add them as connections in one go — instead of typing one row per model. Nothing is added until you press Add. What the provider publishes about each model (context window, whether it can see, what it costs) is carried onto the connection; a provider that publishes none of it leaves those UNDETERMINED rather than guessing.">Import models from a provider</h2>
+    <p class="lede">
+        Fetch a provider's whole catalogue at once, tick the models you want, and add them together.
+    </p>
+
+    <div class="row">
+        <input class="grow" placeholder="https://openrouter.ai/api/v1/chat/completions" @bind="_importUrl"
+               title="The provider's chat-completions endpoint — the same address you would type below. A bare host, or one ending /v1 or /models, is accepted and completed for you; what gets STORED is the completed chat endpoint." />
+        <input placeholder="API key (optional)" @bind="_importKey"
+               title="Sent as a bearer token, and only to the address above. Left blank for a provider that needs no key, which is the ordinary case for the estate's own model servers." />
+        <button class="btn" @onclick="FetchModelsAsync" disabled="@(_importing || string.IsNullOrWhiteSpace(_importUrl))">
+            @(_importing ? "Fetching…" : "Fetch models")
+        </button>
+    </div>
+
+    @if (_importSource != null)
+    {
+        <div class="muted small">
+            @_importModels.Count model(s) from <span class="mono">@_importSource</span> — @_importPicked.Count ticked
+        </div>
+
+        <table class="grid">
+            <thead>
+                <tr>
+                    <th style="width:34px"><input type="checkbox" checked="@_allTicked" @onchange="ToggleAll" title="Tick or untick every model in this list." /></th>
+                    <th>Model</th>
+                    <th>Context</th>
+                    <th class="has-tip" title="Only what the provider PUBLISHED. 'not published' means it said nothing about this model — which is not the same as 'cannot do it', so it is stored as undetermined rather than as a no.">Capabilities</th>
+                    <th class="has-tip" title="Per million tokens, from the provider's own price list. A provider that publishes no price is shown as unknown rather than as free — the estate's free-before-paid rule must not read silence as zero.">Price / 1M tokens</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var model in _importModels)
+                {
+                    <tr>
+                        <td><input type="checkbox" checked="@_importPicked.Contains(model.Id)" @onchange="e => TogglePick(model.Id, e)" /></td>
+                        <td class="mono small">@model.Id</td>
+                        <td class="small">@(model.Contextwindow > 0 ? model.Contextwindow.ToString("N0") : "—")</td>
+                        <td class="small">@DescribeCapabilities(model)</td>
+                        <td class="small">@DescribePrice(model)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div class="row" style="margin-top:8px">
+            <button class="btn" @onclick="ImportModelsAsync" disabled="@(_importing || _importPicked.Count == 0)">
+                @(_importing ? "Adding…" : $"Add {_importPicked.Count} selected")
+            </button>
+            <button class="btn ghost" @onclick="ClearImport" disabled="@_importing">Cancel</button>
+        </div>
+    }
+</div>
+
+<div class="row">
+    @if (_draftOpen)
+    {
+        <span class="muted small">The connection form is open below — Cancel at its foot closes it.</span>
+    }
+    else
+    {
+        <button class="btn" @onclick="StartNewConnection" disabled="@_connecting">Add connection</button>
+        <span class="muted small">…or fetch a provider's whole catalogue above.</span>
+    }
+</div>
+
+@if (_draftOpen)
+{
+    <div class="panel form" id="conn-draft">
+        <h2>@(_draftIsNew ? "Add a connection" : $"Editing {_draftModel}")</h2>
+
+        <div class="row">
+            <label class="lbl has-tip" title="The full chat-completions endpoint. The proxy POSTs to it exactly as given.">Endpoint</label>
+            <input class="grow mono" placeholder="https://api.example.com/v1/chat/completions" @bind="_draftUrl" />
+        </div>
+
+        <div class="row">
+            <label class="lbl">Model</label>
+            <input class="grow mono" placeholder="your-model-name" @bind="_draftModel" />
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="A stored key is never rendered back into this form, so leaving this blank KEEPS it. Type a value only to replace it — clearing it here cannot remove one.">API key</label>
+            <input class="grow" placeholder="@(_draftIsNew ? "optional" : "leave blank to keep the stored key")" @bind="_draftKey" />
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="How this endpoint wants the credential. Azure (openai.azure.us and the other Azure hosts) reads a key from the `api-key` header — a Bearer header beside it is IGNORED there, which is why a wrong scheme looks exactly like a wrong key. Azure hosts default to api-key. none is for a model behind a proxy that authenticates the caller itself.">Auth</label>
+            <select @bind="_draftAuth">
+                <option value="">bearer (default)</option>
+                <option value="api-key">api-key header</option>
+                <option value="none">none</option>
+            </select>
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="⚠️ ON gpt-5.6 AND LATER THIS IS A COMPATIBILITY FIELD, NOT A TUNING KNOB. A Chat Completions request that carries function tools is REFUSED unless this is `none` — and this harness sends tools on every step of every run. Leave it blank for models that do not take the field.">Reasoning effort</label>
+            <select @bind="_draftReasoning">
+                <option value="">not sent</option>
+                <option value="none">none — tools on gpt-5.6+ need this</option>
+                <option value="minimal">minimal</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+            </select>
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="Appended to the endpoint as a query parameter. Azure requires one; its deployment routes look like /openai/deployments/&lt;deployment&gt;/chat/completions?api-version=…. The console cannot guess it — put the version this resource answers.">API version</label>
+            <input class="grow mono" placeholder="e.g. 2024-10-21 (Azure only)" @bind="_draftApiVersion" />
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="Any further header the endpoint needs, one `Name: value` per line. An APIM gateway in front of Azure wants Ocp-Apim-Subscription-Key here. Nothing typed here is disguised: headers are not secrets, and a secret belongs in the API key field.">Extra headers</label>
+            <textarea class="grow mono" rows="2" placeholder="Ocp-Apim-Subscription-Key: …" @bind="_draftHeaders"></textarea>
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="0 = the endpoint never said, which is an honest state — a run is measured against this number, so a hopeful one is worse than none. On a new connection, leave it 0 and the endpoint is asked for you.">Context window</label>
+            <input placeholder="tokens, 0 = not reported" @bind="_draftContext" />
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="Off = UNDETERMINED: nobody has confirmed what this model can do, so nothing will select it for a demanding job on its own. On = the ticks beside it ARE the answer, including all of them empty, which says 'text only'.">Declared</label>
+            <input type="checkbox" @bind="_draftCapabilities.Declared" />
+            <label class="lbl" title="Accepts image input. This is what the knowledge base reads when it needs a model to look at a picture — and the estate's own vLLM publishes nothing about itself, so its vision has to be declared here."><input type="checkbox" @bind="_draftCapabilities.Vision" /> vision</label>
+            <label class="lbl" title="Emits a chain of thought. ⚠️ Keep the estate's fallback tiers on a plain chat model: reasoning restores the latency a fallback exists to avoid, and a token cap can make it answer nothing at all."><input type="checkbox" @bind="_draftCapabilities.Reasoning" /> reasoning</label>
+            <label class="lbl" title="Function / tool calling."><input type="checkbox" @bind="_draftCapabilities.Tools" /> tools</label>
+            <label class="lbl" title="Structured output (response_format / a JSON schema)."><input type="checkbox" @bind="_draftCapabilities.JsonSchema" /> json</label>
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="Per TOKEN, in USD, as the provider quotes it. Declared with 0 and 0 means genuinely free. Left undeclared it means nobody said — which must NOT be read as free, or a paid model could be picked ahead of a free one.">Price</label>
+            <input type="checkbox" @bind="_draftPricing.Declared" title="Tick to state a price. Unticked = unknown." />
+            <input placeholder="prompt / token, e.g. 0.000000048" @bind="_draftPromptPrice" />
+            <input placeholder="completion / token" @bind="_draftCompletionPrice" />
+        </div>
+
+        <div class="row" style="margin-top:12px">
+            <button class="btn" @onclick="SaveConnectionAsync" disabled="@_connecting">
+                @(_connecting ? "Saving…" : (_draftIsNew ? "Add connection" : "Save changes"))
+            </button>
+            <button class="btn ghost" @onclick="CancelConnection" disabled="@_connecting">Cancel</button>
+        </div>
+    </div>
+}
+
+<h2 class="has-tip" title="A caller waits for the whole thing — the engine's call has no deadline of its own — so attempts × timeout + backoff is how long it hears nothing before it is told the call failed, and its own run deadline keeps ticking while it waits. Every attempt is logged with its number, so a slow call can be read afterwards.">Call behaviour</h2>
+<p class="lede">
+    How this service attempts a model call. A hung, dropped or empty answer is retried this many times before
+    the caller is told it failed — the alternative is what one 600-second attempt produced: a run dying with
+    <span class="mono">the LLM proxy returned no response</span> and nothing in either log to act on.
+</p>
+
+<div class="row">
+    <label class="lbl">Attempts</label>
+    <input placeholder="3" @bind="_attempts" />
+    <label class="lbl">Per-attempt timeout (s)</label>
+    <input placeholder="120" @bind="_timeoutSeconds" />
+    <label class="lbl">Backoff (s)</label>
+    <input placeholder="2" @bind="_backoffSeconds" />
+    <button class="btn" @onclick="SaveCallSettingsAsync" disabled="@_connecting">@(_connecting ? "Saving…" : "Save")</button>
+</div>
+
+<h2>MCP tool servers</h2>
+<table class="grid">
+    <thead><tr><th>Name</th><th>URL</th><th>Tools</th><th>Id</th><th></th></tr></thead>
+    <tbody>
+        @foreach (var m in _mcps)
+        {
+            <tr>
+                <td><b>@m.Name</b></td>
+                <td class="mono">@m.Url</td>
+                <td class="small">
+                    @if (m.Tools.Count == 0)
+                    {
+                        <span class="muted">none reported</span>
+                    }
+                    else
+                    {
+                        @string.Join(", ", m.Tools.Select(t => t.Name))
+                    }
+                </td>
+                <td class="mono small">@m.Id</td>
+                <td class="actions">
+                    @if (_confirmRemove == McpKey(m.Id))
+                    {
+                        <button class="btn small danger" @onclick="() => RemoveMcpAsync(m.Id)">Confirm</button>
+                        <button class="btn small ghost" @onclick="() => _confirmRemove = string.Empty">Cancel</button>
+                        <div class="muted small">Remove this server? Its tools disappear from every agent's list.</div>
+                    }
+                    else
+                    {
+                        <button class="btn small ghost" @onclick="() => _confirmRemove = McpKey(m.Id)">Remove</button>
+                    }
+                </td>
+            </tr>
+        }
+        @if (_mcps.Count == 0)
+        {
+            <tr><td colspan="5" class="muted">No MCP servers configured. With none, the engine runs without tools.</td></tr>
+        }
+    </tbody>
+</table>
+
+<div class="panel form">
+    <div class="row">
+        <input class="grow" placeholder="MCP name" @bind="_newMcpName" />
+        <input class="grow" placeholder="MCP URL" @bind="_newMcpUrl" />
+        <button class="btn" @onclick="AddMcpAsync">Add MCP server</button>
+    </div>
+</div>
+
+<h2>Chat playground</h2>
+<p class="muted">Sends one prompt with no history through a chosen connection — the quickest way to check a model is answering.</p>
+<div class="row">
+    <select value="@_chatConnectionId" @onchange="e => _chatConnectionId = e.Value?.ToString()">
+        @foreach (var c in _connections)
+        {
+            <option value="@c.Id">@c.Url · @c.Model</option>
+        }
+    </select>
+    <input class="grow" placeholder="Prompt" @bind="_chatPrompt" />
+    <button class="btn" @onclick="ChatAsync" disabled="@(_connecting || string.IsNullOrWhiteSpace(_chatPrompt) || _chatConnectionId == null)">Send</button>
+</div>
+
+@if (_chatResponse != null)
+{
+    <pre class="response">@_chatResponse</pre>
+}
+
+@code {
+    private string _error;
+    private string _message;
+
+    private List<LLMConnection> _connections = new();
+    private List<MCPInfo> _mcps = new();
+
+    // The connection form's working values. Deliberately a set of plain fields rather than an
+    // LLMConnection: the API key is NOT one of them, because a stored secret is never rendered
+    // back into a form, so a blank key field cannot be confused for "remove the key".
+    private bool _draftOpen;
+    private bool _draftIsNew;
+    private string _draftId = "";
+    private string _draftUrl = "";
+    private string _draftModel = "";
+    private string _draftKey = "";
+    private string _draftContext = "";
+    private string _draftPromptPrice = "";
+    private string _draftCompletionPrice = "";
+    private Capabilities _draftCapabilities = new Capabilities();
+    private Pricing _draftPricing = new Pricing();
+
+    // How the request is SHAPED, not what it says. Kept as strings because a blank has to mean "unset"
+    // and reach the proxy as an absent field rather than as an empty one.
+    private string _draftAuth = "";
+    private string _draftReasoning = "";
+    private string _draftApiVersion = "";
+    private string _draftHeaders = "";
+
+    private string _newMcpName = "";
+    private string _newMcpUrl = "";
+
+    private string _chatConnectionId;
+    private string _chatPrompt = "";
+    private string _chatResponse;
+    private bool _connecting;
+
+    /// <summary>
+    /// The row whose Remove has been clicked once and is waiting for a confirming second
+    /// click. Empty means nothing is armed. These removals used to take effect on a single
+    /// click: one stray hit on the connections table emptied the proxy's list, and nothing
+    /// noticed until every agent run failed.
+    /// </summary>
+    private string _confirmRemove = string.Empty;
+
+    private static string ConnKey(string id) => "conn:" + id;
+
+    private static string McpKey(string id) => "mcp:" + id;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        await LoadCallSettingsAsync();
+
+        if (string.IsNullOrWhiteSpace(_chatPrompt))
+            _chatPrompt = "In one sentence, what can you help with?";
+    }
+
+    // ---- Call behaviour: the service's own settings ----------------------
+
+    private string _attempts = string.Empty;
+    private string _timeoutSeconds = string.Empty;
+    private string _backoffSeconds = string.Empty;
+
+    static readonly string[] CallKeys =
+        new[] { "LLMMAXATTEMPTS", "LLMQUERYTIMEOUTSECONDS", "LLMQUERYBACKOFFSECONDS" };
+
+    /// <summary>
+    /// How this service attempts a model call. Read back from the service, with the engine's own defaults
+    /// shown when a key has never been set — so an empty box never looks like a zero.
+    /// </summary>
+    private async Task LoadCallSettingsAsync()
+    {
+        try
+        {
+            var request = new ProxyConfigRequest
+            {
+                Clientid = NewClient(),
+                Timestamp = Now(),
+                Config = new Configuration()
+            };
+
+            foreach (string key in CallKeys)
+                request.Config.Pairs.Add(new ConfigPair() { Key = key });
+
+            var reply = await Task.Run(() => Clients.LlmProxy.GetConfig(request));
+
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (reply.Config != null)
+            {
+                foreach (var pair in reply.Config.Pairs)
+                    values[pair.Key] = pair.Value;
+            }
+
+            _attempts = Setting(values, "LLMMAXATTEMPTS", "3");
+            _timeoutSeconds = Setting(values, "LLMQUERYTIMEOUTSECONDS", "120");
+            _backoffSeconds = Setting(values, "LLMQUERYBACKOFFSECONDS", "2");
+        }
+        catch (Exception exc)
+        {
+            Console.Error.WriteLine($"LLM proxy page failed to load the call settings: {exc}");
+
+            _error = exc.Message;
+        }
+    }
+
+    private async Task SaveCallSettingsAsync()
+    {
+        _connecting = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            if (!int.TryParse(_attempts.Trim(), out int attempts) || attempts < 1
+                || !int.TryParse(_timeoutSeconds.Trim(), out int timeout) || timeout < 1
+                || !int.TryParse(_backoffSeconds.Trim(), out int backoff) || backoff < 0)
+            {
+                _error = "Attempts and the per-attempt timeout are whole numbers above zero; the backoff may be zero.";
+
+                return;
+            }
+
+            var request = new ProxyConfigRequest
+            {
+                Clientid = NewClient(),
+                Timestamp = Now(),
+                Config = new Configuration()
+            };
+
+            request.Config.Pairs.Add(new ConfigPair() { Key = "LLMMAXATTEMPTS", Value = attempts.ToString() });
+            request.Config.Pairs.Add(new ConfigPair() { Key = "LLMQUERYTIMEOUTSECONDS", Value = timeout.ToString() });
+            request.Config.Pairs.Add(new ConfigPair() { Key = "LLMQUERYBACKOFFSECONDS", Value = backoff.ToString() });
+
+            var reply = await Task.Run(() => Clients.LlmProxy.SetConfig(request));
+
+            _message = reply.Status != null && reply.Status.Success
+                ? $"Call behaviour saved. Worst case per call: {attempts * timeout + backoff * (attempts - 1)}s — a caller waits all of that, and its own run deadline keeps ticking."
+                : string.Join("; ", reply.Status?.Messages ?? new Google.Protobuf.Collections.RepeatedField<string>());
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+        finally
+        {
+            _connecting = false;
+        }
+    }
+
+    /// <summary>
+    /// Ask the model's own endpoint what its window is, and store it. The answer is what the engine measures
+    /// every run of that model against, so this is the button that keeps it true when a model is swapped.
+    /// </summary>
+    private async Task RefreshWindowAsync(string connectionId)
+    {
+        _connecting = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            var reply = await Task.Run(() => Clients.LlmProxy.RefreshContextWindow(
+                new LLMConnectionRequest { Clientid = NewClient(), Connectionid = connectionId, Timestamp = Now() }));
+
+            _message = reply.Status != null && reply.Status.Success
+                ? $"Context window for [{reply.Connection?.Model}]: {reply.Connection?.Contextwindow} tokens."
+                : string.Join("; ", reply.Status?.Messages ?? new Google.Protobuf.Collections.RepeatedField<string>());
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+        finally
+        {
+            _connecting = false;
+        }
+
+        await LoadAsync();
+    }
+
+    static string Setting(Dictionary<string, string> values, string key, string fallback) =>
+        values.TryGetValue(key, out string value) && !string.IsNullOrWhiteSpace(value) ? value : fallback;
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _connections = new List<LLMConnection>();
+        _mcps = new List<MCPInfo>();
+
+        try
+        {
+            var connIds = await Task.Run(() => Clients.LlmProxy.GetLLMConnectionList(new LLMConnectionListRequest { Clientid = NewClient(), Timestamp = Now() }));
+
+            foreach (var id in connIds.Ids)
+            {
+                var reply = await Task.Run(() => Clients.LlmProxy.GetLLMConnection(new LLMConnectionRequest { Clientid = NewClient(), Connectionid = id, Timestamp = Now() }));
+
+                if (reply.Status.Success && reply.Connection != null)
+                    _connections.Add(reply.Connection);
+            }
+
+            var mcpIds = await Task.Run(() => Clients.LlmProxy.GetMCPList(new MCPListRequest { Clientid = NewClient(), Timestamp = Now() }));
+
+            foreach (var id in mcpIds.Ids)
+            {
+                var reply = await Task.Run(() => Clients.LlmProxy.GetMCPInfo(new MCPInfoRequest { Clientid = NewClient(), Id = id, Timestamp = Now() }));
+
+                if (reply.Status.Success && reply.Info != null)
+                    _mcps.Add(reply.Info);
+            }
+
+            _chatConnectionId ??= _connections.FirstOrDefault()?.Id;
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+    }
+
+    // ---- importing a provider's catalogue ---------------------------------------------------
+
+    private string _importUrl = "";
+    private string _importKey = "";
+    private bool _importing;
+    private string _importSource;
+    private readonly List<RemoteModel> _importModels = new List<RemoteModel>();
+    private readonly HashSet<string> _importPicked = new HashSet<string>();
+
+    private bool _allTicked => _importModels.Count > 0 && _importPicked.Count == _importModels.Count;
+
+    /// <summary>
+    /// The chat endpoint for whatever was typed, so a bare host, or a pasted `/v1` or `/v1/models`,
+    /// works as well as the full path.
+    ///
+    /// ⚠️ **The SAME value is stored on every connection this adds.** A URL that is only good for
+    /// listing models would produce connections that cannot chat — and the failure would look like
+    /// a provider problem rather than a paste.
+    /// </summary>
+    private static string ChatEndpoint(string typed)
+    {
+        string url = (typed ?? "").Trim().TrimEnd('/');
+
+        if (url.Length == 0)
+            return url;
+
+        if (url.EndsWith("/models", StringComparison.OrdinalIgnoreCase))
+            url = url.Substring(0, url.Length - "/models".Length);
+
+        if (url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            return url;
+
+        if (url.EndsWith("/completions", StringComparison.OrdinalIgnoreCase))
+            return url.Substring(0, url.Length - "/completions".Length) + "/chat/completions";
+
+        if (url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ||
+            url.EndsWith("/v1beta", StringComparison.OrdinalIgnoreCase))
+            return url + "/chat/completions";
+
+        return url + "/v1/chat/completions";
+    }
+
+    private async Task FetchModelsAsync()
+    {
+        _importing = true;
+        _error = null;
+        _message = null;
+        _importSource = null;
+        _importModels.Clear();
+        _importPicked.Clear();
+
+        try
+        {
+            var reply = await Task.Run(() => Clients.LlmProxy.ListRemoteModels(new RemoteModelsRequest
+            {
+                Clientid = NewClient(),
+                Timestamp = Now(),
+                Url = ChatEndpoint(_importUrl),
+                Apikey = _importKey ?? ""
+            }));
+
+            if (!reply.Status.Success)
+            {
+                _error = string.Join("; ", reply.Status.Messages);
+                return;
+            }
+
+            foreach (var model in reply.Models)
+                _importModels.Add(model);
+
+            _importSource = reply.Source;
+
+            // Pre-ticked: importing a whole catalogue is the ordinary case, and unticking a few is
+            // less work than ticking many.
+            foreach (var model in _importModels)
+                _importPicked.Add(model.Id);
+
+            _message = $"{_importModels.Count} model(s) from {_importSource}.";
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    private void TogglePick(string id, ChangeEventArgs args)
+    {
+        if (args.Value is bool on && on)
+            _importPicked.Add(id);
+        else
+            _importPicked.Remove(id);
+    }
+
+    private void ToggleAll(ChangeEventArgs args)
+    {
+        bool on = args.Value is bool take && take;
+
+        _importPicked.Clear();
+
+        if (on)
+        {
+            foreach (var model in _importModels)
+                _importPicked.Add(model.Id);
+        }
+    }
+
+    private void ClearImport()
+    {
+        _importSource = null;
+        _importModels.Clear();
+        _importPicked.Clear();
+    }
+
+    private async Task ImportModelsAsync()
+    {
+        _importing = true;
+        _error = null;
+        _message = null;
+
+        string url = ChatEndpoint(_importUrl);
+        int added = 0;
+        List<string> failures = new List<string>();
+
+        try
+        {
+            foreach (var model in _importModels)
+            {
+                if (!_importPicked.Contains(model.Id))
+                    continue;
+
+                var reply = await Task.Run(() => Clients.LlmProxy.AddLLMConnection(new AddLLMConnectionRequest
+                {
+                    Clientid = NewClient(),
+                    Url = url,
+                    Model = model.Id,
+                    Apikey = _importKey ?? "",
+                    Config = new Configuration(),
+
+                    // Exactly what the provider published. An undeclared capability is stored as
+                    // undeclared, so a consumer can still tell "cannot see" from "never said" —
+                    // writing `false` here would destroy that distinction on the way in.
+                    Capabilities = model.Capabilities,
+                    Pricing = model.Pricing
+                }));
+
+                if (reply.Status.Success)
+                    added++;
+                else
+                    failures.Add($"{model.Id}: {string.Join("; ", reply.Status.Messages)}");
+            }
+        }
+        catch (Exception exc)
+        {
+            failures.Add(exc.Message);
+        }
+        finally
+        {
+            _importing = false;
+        }
+
+        _message = added > 0 ? $"Added {added} connection(s) to {url}." : null;
+        _error = failures.Count > 0 ? string.Join(" | ", failures) : null;
+
+        ClearImport();
+
+        await LoadAsync();
+    }
+
+    /// <summary>What the provider published, for the import table — never a guess.</summary>
+    private static string DescribeCapabilities(RemoteModel model)
+    {
+        if (model.Capabilities == null || !model.Capabilities.Declared)
+            return "not published";
+
+        List<string> found = new List<string>();
+
+        if (model.Capabilities.Vision) found.Add("vision");
+        if (model.Capabilities.Reasoning) found.Add("reasoning");
+        if (model.Capabilities.Tools) found.Add("tools");
+        if (model.Capabilities.JsonSchema) found.Add("json");
+
+        return found.Count == 0 ? "text only" : string.Join(", ", found);
+    }
+
+    private static string DescribePrice(RemoteModel model)
+    {
+        if (model.Pricing == null || !model.Pricing.Declared)
+            return "unknown";
+
+        if (model.Pricing.PromptPerToken <= 0 && model.Pricing.CompletionPerToken <= 0)
+            return "free";
+
+        return $"${model.Pricing.PromptPerToken * 1000000:0.####} / ${model.Pricing.CompletionPerToken * 1000000:0.####}";
+    }
+
+    // ---- the connection form (one form for both adding and editing) -------------------------
+
+    private async Task StartNewConnection()
+    {
+        _draftOpen = true;
+        _draftIsNew = true;
+        _draftId = "";
+        _draftUrl = "";
+        _draftModel = "";
+        _draftKey = "";
+        _draftContext = "";
+        _draftPromptPrice = "";
+        _draftCompletionPrice = "";
+        _draftCapabilities = new Capabilities();
+        _draftPricing = new Pricing();
+        _draftAuth = "";
+        _draftReasoning = "";
+        _draftApiVersion = "";
+        _draftHeaders = "";
+
+        _error = null;
+        _message = null;
+
+        // The form opens BELOW the button, and on a laptop that is under the fold. Without this the click
+        // looks like nothing happened: no form in sight, and the button greys itself because it is no
+        // longer needed. Scroll the form into view so the click has a visible consequence.
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            await JS.InvokeVoidAsync("feScrollTo", "conn-draft");
+        }
+        catch (Exception)
+        {
+            // JS interop is unavailable during prerender, and a missing scroll is not worth an error.
+        }
+    }
+
+    /// <summary>One transport pair out of a stored connection, or empty when it never said.</summary>
+    static string PairValue(LLMConnection connection, string key)
+    {
+        if (connection?.Config?.Pairs == null)
+            return string.Empty;
+
+        foreach (var pair in connection.Config.Pairs)
+        {
+            if (string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase))
+                return pair.Value ?? string.Empty;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>Every header.* pair as the `Name: value` lines the form shows.</summary>
+    static string HeaderText(LLMConnection connection)
+    {
+        if (connection?.Config?.Pairs == null)
+            return string.Empty;
+
+        List<string> lines = new List<string>();
+
+        foreach (var pair in connection.Config.Pairs)
+        {
+            if (pair.Key != null && pair.Key.StartsWith("header.", StringComparison.OrdinalIgnoreCase))
+                lines.Add($"{pair.Key.Substring("header.".Length)}: {pair.Value}");
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// The transport pairs this form is responsible for, in the shape the proxy reads.
+    ///
+    /// ⚠️ Only these keys are sent. The proxy MERGES them into the connection, so a description or
+    /// anything hand-written into the cache survives a Save from this page.
+    /// </summary>
+    static Configuration TransportConfig(string auth, string reasoning, string apiVersion, string headers, out string error)
+    {
+        error = null;
+
+        Configuration config = new Configuration();
+
+        if (!string.IsNullOrWhiteSpace(auth))
+            config.Pairs.Add(new ConfigPair() { Key = "auth", Value = auth.Trim() });
+
+        if (!string.IsNullOrWhiteSpace(reasoning))
+            config.Pairs.Add(new ConfigPair() { Key = "reasoning_effort", Value = reasoning.Trim() });
+
+        if (!string.IsNullOrWhiteSpace(apiVersion))
+            config.Pairs.Add(new ConfigPair() { Key = "query.api-version", Value = apiVersion.Trim() });
+
+        foreach (string raw in (headers ?? string.Empty).Split('\n'))
+        {
+            string line = raw.Trim();
+
+            if (line.Length == 0)
+                continue;
+
+            int colon = line.IndexOf(':');
+
+            if (colon <= 1)
+            {
+                error = $"Extra headers are one `Name: value` per line — could not read \"{line}\".";
+
+                return config;
+            }
+
+            // ⚠️ api-key is the Azure credential header: setting it here would put a second, different key
+            // on the request and the failure would read as an authentication problem with the right key.
+            string name = line.Substring(0, colon).Trim();
+
+            if (string.Equals(name, "api-key", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "authorization", StringComparison.OrdinalIgnoreCase))
+            {
+                error = $"\"{name}\" is set from the API key field, not from extra headers.";
+
+                return config;
+            }
+
+            config.Pairs.Add(new ConfigPair() { Key = "header." + name, Value = line.Substring(colon + 1).Trim() });
+        }
+
+        return config;
+    }
+
+    private void StartEditConnection(LLMConnection connection)
+    {
+        _draftOpen = true;
+        _draftIsNew = false;
+        _draftId = connection.Id;
+        _draftUrl = connection.Url;
+        _draftModel = connection.Model;
+
+        // Blank ON PURPOSE: the stored key is never sent to the browser, and blank means "keep it".
+        _draftKey = "";
+
+        _draftContext = connection.Contextwindow > 0 ? connection.Contextwindow.ToString() : "";
+
+        // ⚠️ An Azure host defaults to api-key in the proxy too; showing "" here means "whatever the host
+        // implies", so a connection saved before this form existed does not gain a setting it never had.
+        _draftAuth = PairValue(connection, "auth");
+        _draftReasoning = PairValue(connection, "reasoning_effort");
+        _draftApiVersion = PairValue(connection, "query.api-version");
+        _draftHeaders = HeaderText(connection);
+
+        _draftCapabilities = connection.Capabilities ?? new Capabilities();
+        _draftPricing = connection.Pricing ?? new Pricing();
+
+        _draftPromptPrice = _draftPricing.Declared
+            ? _draftPricing.PromptPerToken.ToString("G8", CultureInfo.InvariantCulture) : "";
+        _draftCompletionPrice = _draftPricing.Declared
+            ? _draftPricing.CompletionPerToken.ToString("G8", CultureInfo.InvariantCulture) : "";
+
+        _error = null;
+        _message = null;
+    }
+
+    private void CancelConnection()
+    {
+        _draftOpen = false;
+    }
+
+    private async Task SaveConnectionAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_draftUrl) || string.IsNullOrWhiteSpace(_draftModel))
+        {
+            _error = "Endpoint and model are both required.";
+            return;
+        }
+
+        _connecting = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            int context;
+
+            if (!int.TryParse(_draftContext, out context) || context < 0)
+                context = 0;
+
+            // Ticked but unparseable is a mistake worth naming rather than silently becoming 0,
+            // which would read as "free" for a pricing field.
+            double prompt = 0;
+            double completion = 0;
+
+            bool promptOk = string.IsNullOrWhiteSpace(_draftPromptPrice)
+                || double.TryParse(_draftPromptPrice, NumberStyles.Float, CultureInfo.InvariantCulture, out prompt);
+
+            bool completionOk = string.IsNullOrWhiteSpace(_draftCompletionPrice)
+                || double.TryParse(_draftCompletionPrice, NumberStyles.Float, CultureInfo.InvariantCulture, out completion);
+
+            if (!promptOk || !completionOk)
+            {
+                _error = "A price must be a number (e.g. 0.000000048), or left blank.";
+
+                return;
+            }
+
+            // ⚠️ Ticking a capability or naming a price IS a declaration, so it sets the flag itself.
+            // A form that let someone tick "vision" and then store the record as UNDETERMINED would
+            // look like the feature had failed — and the row would read "unknown" right after they
+            // said otherwise. The flag stays switchable on its own for the two cases that need it:
+            // declaring a model text-only (flag on, nothing ticked), and returning a record to unknown.
+            bool declaredCapabilities = _draftCapabilities.Declared
+                || _draftCapabilities.Vision || _draftCapabilities.Reasoning
+                || _draftCapabilities.Tools || _draftCapabilities.JsonSchema;
+
+            bool declaredPricing = _draftPricing.Declared
+                || !string.IsNullOrWhiteSpace(_draftPromptPrice)
+                || !string.IsNullOrWhiteSpace(_draftCompletionPrice);
+
+            Configuration transport = TransportConfig(_draftAuth, _draftReasoning, _draftApiVersion, _draftHeaders, out string transportError);
+
+            if (transportError != null)
+            {
+                _error = transportError;
+
+                return;
+            }
+
+            Capabilities capabilities = new Capabilities
+            {
+                Declared = declaredCapabilities,
+                Vision = _draftCapabilities.Vision,
+                Reasoning = _draftCapabilities.Reasoning,
+                Tools = _draftCapabilities.Tools,
+                JsonSchema = _draftCapabilities.JsonSchema
+            };
+
+            Pricing pricing = new Pricing
+            {
+                Declared = declaredPricing,
+                PromptPerToken = promptOk ? prompt : 0,
+                CompletionPerToken = completionOk ? completion : 0
+            };
+
+            if (_draftIsNew)
+            {
+                var reply = await Task.Run(() => Clients.LlmProxy.AddLLMConnection(new AddLLMConnectionRequest
+                {
+                    Clientid = NewClient(),
+                    Url = _draftUrl,
+                    Model = _draftModel,
+                    Apikey = _draftKey ?? "",
+                    Config = transport,
+                    Contextwindow = context,
+                    Capabilities = capabilities,
+                    Pricing = pricing
+                }));
+
+                _message = reply.Status.Success ? $"Added connection {reply.Id}" : null;
+                _error = reply.Status.Success ? null : string.Join("; ", reply.Status.Messages);
+            }
+            else
+            {
+                var reply = await Task.Run(() => Clients.LlmProxy.UpdateLLMConnection(new UpdateLLMConnectionRequest
+                {
+                    Clientid = NewClient(),
+                    Timestamp = Now(),
+                    Id = _draftId,
+                    Url = _draftUrl,
+                    Model = _draftModel,
+                    Apikey = _draftKey ?? "",
+                    Config = transport,
+                    Contextwindow = context,
+                    Capabilities = capabilities,
+                    Pricing = pricing
+                }));
+
+                _message = reply.Status.Success
+                    ? $"Saved {_draftModel} ({(string.IsNullOrWhiteSpace(_draftKey) ? "key kept" : "key replaced")})."
+                    : null;
+                _error = reply.Status.Success ? null : string.Join("; ", reply.Status.Messages);
+            }
+
+            if (_error == null)
+                _draftOpen = false;
+
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+        finally
+        {
+            _connecting = false;
+        }
+    }
+
+    /// <summary>
+    /// What a stored connection has DECLARED, for the list. "unknown" is a state in its own right,
+    /// not a blank — and the free/paid split rides along because the estate's ladder rule turns on it.
+    /// </summary>
+    private static string DescribeStoredCapabilities(LLMConnection connection)
+    {
+        if (connection.Capabilities == null || !connection.Capabilities.Declared)
+            return "unknown";
+
+        List<string> found = new List<string>();
+
+        if (connection.Capabilities.Vision) found.Add("vision");
+        if (connection.Capabilities.Reasoning) found.Add("reasoning");
+        if (connection.Capabilities.Tools) found.Add("tools");
+        if (connection.Capabilities.JsonSchema) found.Add("json");
+
+        if (found.Count == 0)
+            found.Add("text only");
+
+        if (connection.Pricing != null && connection.Pricing.Declared)
+        {
+            found.Add(connection.Pricing.PromptPerToken <= 0 && connection.Pricing.CompletionPerToken <= 0
+                ? "free" : "paid");
+        }
+
+        return string.Join(", ", found);
+    }
+
+    private async Task RemoveConnectionAsync(string id)
+    {
+        try
+        {
+            _connecting = true;
+            var reply = await Task.Run(() => Clients.LlmProxy.RemoveLLMConnection(new RemoveLLMConnectionRequest { Clientid = NewClient(), Id = id }));
+            _connecting = false;
+            _confirmRemove = string.Empty;
+
+            _error = reply.Status.Success ? null : string.Join("; ", reply.Status.Messages);
+            _message = reply.Status.Success ? "Connection removed." : null;
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _connecting = false;
+            _error = exc.Message;
+        }
+    }
+
+    private async Task AddMcpAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newMcpName) || string.IsNullOrWhiteSpace(_newMcpUrl))
+        {
+            _error = "Name and URL are both required.";
+            return;
+        }
+
+        try
+        {
+            var reply = await Task.Run(() => Clients.LlmProxy.AddMCPInfo(new AddMCPInfoRequest
+            {
+                Clientid = NewClient(),
+                Name = _newMcpName,
+                Url = _newMcpUrl
+            }));
+
+            _message = reply.Status.Success ? $"Added MCP server {reply.Id}" : null;
+            _error = reply.Status.Success ? null : string.Join("; ", reply.Status.Messages);
+
+            _newMcpName = _newMcpUrl = "";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+    }
+
+    private async Task RemoveMcpAsync(string id)
+    {
+        try
+        {
+            var reply = await Task.Run(() => Clients.LlmProxy.RemoveMCPInfo(new RemoveMCPInfoRequest { Clientid = NewClient(), Id = id }));
+            _confirmRemove = string.Empty;
+            _error = reply.Status.Success ? null : string.Join("; ", reply.Status.Messages);
+            _message = reply.Status.Success ? "MCP server removed." : null;
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+    }
+
+    private async Task ChatAsync()
+    {
+        _connecting = true;
+        _chatResponse = null;
+        _error = null;
+
+        try
+        {
+            var request = new ChatRequest
+            {
+                Clientid = NewClient(),
+                Connectionid = _chatConnectionId,
+                Timestamp = Now(),
+                ChatInput = new ChatHistory()
+            };
+
+            request.ChatInput.Messages.Add(new ChatMessage { Role = "user", Content = _chatPrompt });
+
+            var reply = await Task.Run(() => Clients.LlmProxy.Chat(request));
+
+            if (reply.Status.Success && reply.ChatResponse != null && reply.ChatResponse.Messages.Count > 0)
+            {
+                _chatResponse = reply.ChatResponse.Messages[reply.ChatResponse.Messages.Count - 1].Content;
+            }
+            else
+            {
+                _error = reply.Status.Messages.Count > 0 ? string.Join("; ", reply.Status.Messages) : "The proxy returned no answer.";
+            }
+        }
+        catch (Exception exc)
+        {
+            _error = exc.Message;
+        }
+        finally
+        {
+            _connecting = false;
+        }
+    }
+
+    private static ClientId NewClient() => new() { Id = "es-web-central" };
+
+    private static TimeStamp Now() => new() { Unixtime = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+}

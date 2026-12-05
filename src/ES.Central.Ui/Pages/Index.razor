@@ -1,0 +1,250 @@
+﻿@page "/"
+@inject ICentralHost Host
+
+<PageTitle>Ecosystem Central — Overview</PageTitle>
+
+<h1>Ecosystem Central</h1>
+
+<p class="lede">
+    Every service this console knows about, wherever it runs. The console is a mesh client: what it
+    drives comes from the services listed on the <a href="/services">Services</a> page, not from what
+    happens to be installed on this box. The pickers choose the <b>active</b> instance each page uses;
+    this table shows the whole estate either way.
+</p>
+
+<div class="svc-picker-row">
+    <ServicePicker Kind="ServiceKind.Engine" Label="Engine" Tip="The engine the engine pages drive." />
+    <ServicePicker Kind="ServiceKind.Routine" Label="Routines" Tip="The routine manager the routine pages drive." />
+    <ServicePicker Kind="ServiceKind.LlmProxy" Label="Proxy" Tip="The LLM proxy the proxy pages drive." />
+    <ServicePicker Kind="ServiceKind.ProjectBoard" Label="Board" Tip="The project board the board page drives." />
+    <ServicePicker Kind="ServiceKind.KnowledgeBase" Label="KB" Tip="The knowledge base the KB page drives." />
+</div>
+
+<div class="row">
+    <button class="btn" @onclick="RefreshAsync" disabled="@_busy">@(_busy ? "Checking…" : "Check all")</button>
+    <span class="muted small">
+        @_rows.Count service(s) across @Kinds.Length service kinds ·
+        @_rows.Count(r => r.CssClass == "ok") up
+    </span>
+</div>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+
+@foreach (ServiceKind kind in Kinds)
+{
+    List<ServiceRow> rows = _rows.Where(r => r.Kind == kind).ToList();
+
+    if (rows.Count == 0) { continue; }
+
+    <h2 class="kind-head">
+        @ServiceKinds.Title(kind)
+        <span class="muted small">@rows.Count(s => s.CssClass == "ok")/@rows.Count up</span>
+    </h2>
+
+    <table class="grid">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Endpoint</th>
+                <th title="The instance each page drives by default">Active</th>
+                <th>State</th>
+                <th>Detail</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (ServiceRow row in rows)
+            {
+                <tr>
+                    <td>
+                        @row.Service.Label
+                        @if (!row.Service.Enabled)
+                        {
+                            <span class="muted small" title="Hidden from the pickers on the Services page">· hidden</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(row.Service.Note))
+                        {
+                            <div class="muted small">@row.Service.Note</div>
+                        }
+                    </td>
+                    <td class="mono">@row.Service.Endpoint</td>
+                    <td>
+                        @if (row.IsActive)
+                        {
+                            <span class="pill ok" title="This is the instance the pages drive">active</span>
+                        }
+                    </td>
+                    <td><span class="pill @row.CssClass" title="@row.Detail">@row.State</span></td>
+                    <td class="muted small">@row.Detail</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="kind-head">
+    Secrets
+    <span class="muted small">held by each engine, not a service of its own</span>
+</h2>
+
+<table class="grid">
+    <thead>
+        <tr>
+            <th>Store</th>
+            <th>Where</th>
+            <th>State</th>
+            <th>Detail</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (ServiceRow engine in _rows.Where(r => r.Kind == ServiceKind.Engine))
+        {
+            <tr>
+                <td>Skill credentials — @engine.Service.Label</td>
+                <td class="mono">@engine.Service.Host · ~/.secrets/skills</td>
+                <td>
+                    <span class="pill @(engine.CssClass == "ok" ? "ok" : "off")" title="@engine.Detail">
+                        @(engine.CssClass == "ok" ? "reachable" : "unreachable")
+                    </span>
+                </td>
+                <td class="muted small">
+                    per-skill <span class="mono">.env</span> and key/certificate files, 0600, write-only over the API
+                    @if (engine.SkillSecrets is string count)
+                    {
+                        <text> · </text><span class="mono">@count</span>
+                    }
+                    · <a href="/credentials" title="Set, rotate and remove them">manage</a>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+<div class="cards">
+    <a class="card" href="/board">
+        <h3>Project Board</h3>
+        <p>Boards, columns and cards, and launching an agent from one.</p>
+    </a>
+    <a class="card" href="/kb">
+        <h3>Knowledge Base</h3>
+        <p>Browse, read, write and revert the corpus, with per-document history.</p>
+    </a>
+    <a class="card" href="/engine">
+        <h3>Engine</h3>
+        <p>Agents, and the plan → execute loop. Start an operation and watch the
+           progress stream as it runs.</p>
+    </a>
+    <a class="card" href="/routines">
+        <h3>Routine Manager</h3>
+        <p>Cron-style routines and their task handlers. Enable, disable and inspect
+           the last run.</p>
+    </a>
+    <a class="card" href="/llmproxy">
+        <h3>LLM Proxy</h3>
+        <p>The LLM connections and MCP tool servers the engine actually calls,
+           plus a chat playground.</p>
+    </a>
+    <a class="card" href="/credentials">
+        <h3>Credentials</h3>
+        <p>Tokens, passwords, keys and certificates per skill — write-only, with
+           short-lived SSH certificates from the engine's own CA.</p>
+    </a>
+</div>
+
+@code {
+    private static readonly ServiceKind[] Kinds =
+    {
+        ServiceKind.Engine, ServiceKind.Routine, ServiceKind.LlmProxy,
+        ServiceKind.ProjectBoard, ServiceKind.KnowledgeBase
+    };
+
+    private bool _busy;
+    private string _error;
+    private List<ServiceRow> _rows = new();
+
+    private sealed class ServiceRow
+    {
+        public ServiceKind? Kind { get; set; }
+        public ConsoleService Service { get; set; }
+        public bool IsActive { get; set; }
+        public string State { get; set; } = "—";
+        public string CssClass { get; set; } = "off";
+        public string Detail { get; set; } = "not tested";
+        public string SkillSecrets { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            // One row per service the directory holds, in every kind — the point of the page.
+            List<ServiceRow> rows = new();
+
+            foreach (ServiceKind kind in Kinds)
+            {
+                ConsoleService active = Host.Active(kind);
+
+                foreach (ConsoleService service in Host.Services(kind))
+                {
+                    rows.Add(new ServiceRow
+                    {
+                        Kind = kind,
+                        Service = service,
+                        IsActive = active != null && active.Id == service.Id
+                    });
+                }
+            }
+
+            _rows = rows;
+
+            // Probe them together: five services serially on a slow mesh is a page that feels
+            // broken, and each probe has its own deadline anyway.
+            await Task.WhenAll(_rows.Select(ProbeRowAsync));
+
+            _busy = false;
+            StateHasChanged();
+        }
+        catch (Exception exc)
+        {
+            _error = (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+            _busy = false;
+            return;
+        }
+
+        await CountSecretsAsync();
+    }
+
+    private async Task ProbeRowAsync(ServiceRow row)
+    {
+        ProbeResult probe = await Host.ProbeAsync(row.Kind.Value, row.Service);
+
+        row.State = probe.State;
+        row.CssClass = probe.CssClass;
+        row.Detail = probe.Detail;
+    }
+
+    /// <summary>
+    /// "n skills have credentials" for the ACTIVE engine only, and only after the table is on
+    /// screen: it costs one call per skill, which is fine behind a click but not for a first paint
+    /// on a Pi. Any failure leaves the count blank rather than claiming zero.
+    /// </summary>
+    private async Task CountSecretsAsync()
+    {
+        ServiceRow row = _rows.FirstOrDefault(r => r.Kind == ServiceKind.Engine && r.IsActive);
+
+        if (row == null || row.CssClass != "ok")
+            return;
+
+        SkillSecretsSummary summary = await Host.GetSkillSecretsSummaryAsync();
+
+        if (summary == null)
+            return;
+
+        row.SkillSecrets = $"{summary.Configured} of {summary.Total} skills configured";
+        StateHasChanged();
+    }
+}

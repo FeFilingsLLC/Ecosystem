@@ -1,0 +1,146 @@
+@page "/routines/from-spec"
+@inject IRoutineHost Manager
+@inject NavigationManager Nav
+
+@*
+    Write a routine from a SPEC, through the manager's own compiler.
+
+    ⚠️ This page is not a second spec parser. It posts the textarea to `CompileRoutine`, which runs the same
+    `RoutineCompiler` the `routine-authoring` skill drives over HTTP — so the page and the skill cannot produce
+    different stored shapes. What the page shows is what the compiler made, not what this page thinks it made.
+
+    ⚠️ Saving here produces a DRAFT. Enabling is a separate act with a separate button on /routines, and it is
+    the owner's. That is the whole point of the draft state: nothing written in a textarea starts running on a
+    schedule because someone pressed Save.
+*@
+
+<PageTitle>Ecosystem Central — New routine from a spec</PageTitle>
+
+<h1>New routine from a spec</h1>
+
+<p class="muted small">
+    The spec language is in the <code>routine-authoring</code> skill (SKILL.md). The four things this compiler
+    refuses are the four authoring mistakes that shipped this year: a <code>{Key}</code> a later step produces, a
+    prompt naming a different agent than the step runs as, a description that states its own timing, and — as a
+    warning — board talk before anything fetched the board.
+</p>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="row">
+    <button class="btn" @onclick="() => CompileAsync(false)" disabled="@_busy" title="Compile and validate; nothing is written">
+        Check
+    </button>
+    <button class="btn" @onclick="() => CompileAsync(true)" disabled="@_busy" title="Compile, validate and save as a DRAFT">
+        Save as draft
+    </button>
+    <NavLink href="/routines" class="btn ghost" style="text-decoration:none">Back to routines</NavLink>
+    <span class="muted small">@(_busy ? "Working…" : "")</span>
+</div>
+
+<textarea @bind="_spec" @bind:event="oninput" spellcheck="false"
+          style="width:100%;min-height:24rem;font-family:monospace;font-size:0.85rem;margin-top:0.8rem"></textarea>
+
+@if (_result != null)
+{
+    @if (!_result.Ok)
+    {
+        <div class="notice bad" style="margin-top:1rem">
+            <strong>The spec cannot work as written.</strong>
+
+            <ul>
+                @foreach (string error in _result.Errors)
+                {
+                    <li>@error</li>
+                }
+            </ul>
+        </div>
+    }
+    else
+    {
+        <div class="notice" style="margin-top:1rem">
+            <strong>@(_result.Saved ? (_result.Created ? "Saved as a draft" : "Draft updated") : "Compiles — nothing was written")</strong>
+            @if (!string.IsNullOrWhiteSpace(_result.Id)) { <text> · @_result.Id</text> }
+            <div class="muted small">@_result.Timing</div>
+        </div>
+
+        <div class="card">
+            <div class="muted small">What would be stored — @_result.Steps.Count step(s), in order:</div>
+            <ol class="small">
+                @foreach (string step in _result.Steps)
+                {
+                    <li><code>@step</code></li>
+                }
+            </ol>
+        </div>
+    }
+
+    @if (_result.Warnings.Count > 0)
+    {
+        <div class="notice" style="margin-top:0.6rem">
+            <strong>Warnings — not refusals, but unproved:</strong>
+            <ul>
+                @foreach (string warning in _result.Warnings)
+                {
+                    <li class="small">@warning</li>
+                }
+            </ul>
+        </div>
+    }
+
+    @if (_result.Saved)
+    {
+        <p class="small">
+            It is a <strong>draft</strong> and is not scheduled. <NavLink href="/routines">Enable it on the routines
+            page</NavLink> when you have read it.
+        </p>
+    }
+}
+
+@code {
+    private string _spec = Starter;
+    private SpecResult _result;
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    /// <summary>A spec that compiles, so the page opens with something to edit rather than a blank box.</summary>
+    private const string Starter = @"{
+  ""id"": ""new-routine"",
+  ""name"": ""New routine"",
+  ""description"": ""What it does, in one line"",
+  ""trigger"": { ""cron"": ""0 6 * * *"" },
+  ""notifyOnFail"": ""Owner"",
+  ""steps"": [
+    { ""agent"": ""frontDesk"", ""prompt"": ""Say what today needs."", ""produces"": ""Plan"" },
+    { ""guard"": ""Plan"", ""test"": ""nonempty"", ""onFail"": ""Stop"", ""notifyOn"": ""Owner"" },
+    { ""notify"": ""Owner"", ""message"": ""Here is today's plan."", ""keys"": ""Plan"" }
+  ]
+}";
+
+    private async Task CompileAsync(bool save)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+        _result = null;
+
+        try
+        {
+            _result = await Manager.CompileAsync(_spec, save);
+
+            if (save && _result.Saved)
+                _message = $"[{_result.Id}] saved as a draft. Enable it on the routines page.";
+        }
+        catch (Exception exc)
+        {
+            _error = (save ? "Could not save it: " : "Could not compile it: ")
+                     + (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

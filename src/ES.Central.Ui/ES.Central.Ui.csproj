@@ -1,0 +1,29 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <!-- The pages, and nothing that knows how to reach a service. Both hosts (the web console and the MAUI
+         app) reference this; the transport lives in the host, behind ICentralHost. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ES.Central.Ui</RootNamespace>
+    <AssemblyName>ES.Central.Ui</AssemblyName>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <!-- ⚠️ PACKAGES, not a FrameworkReference to Microsoft.AspNetCore.App. The phone is one of the two hosts,
+       and there is no AspNetCore.App runtime pack for android-x64: a framework reference here fails the Android
+       build with NETSDK1082 while the web console happily compiles. Components.Web + Forms is what an RCL needs
+       to render in both a Blazor Server circuit and a BlazorWebView. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="8.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Forms" Version="8.0.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Markdown rendering for the places a MODEL wrote the words. The pipeline runs with raw HTML disabled;
+         see MarkdownText for why that is not optional. -->
+    <PackageReference Include="Markdig" Version="0.37.0" />
+  </ItemGroup>
+
+</Project>

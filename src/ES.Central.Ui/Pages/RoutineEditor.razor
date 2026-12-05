@@ -1,0 +1,249 @@
+@page "/routines/new"
+@page "/routines/{Id}/edit"
+@inject IRoutineHost Manager
+@inject NavigationManager Nav
+
+@*
+    Create or edit a routine. One page for both, because they are the same form — a new routine is an empty draft,
+    just as a fresh one would be.
+
+    ⚠️ THE DRAFT IS LOADED FROM THE SERVICE, never built from the list row. The manager REPLACES the definition on
+    update, so a draft with a missing field deletes that field. The two fields this form does not show —
+    MaxConcurrent and NotifyOnFail — travel in the draft untouched for exactly that reason.
+*@
+
+<PageTitle>Ecosystem Central — @(_draft?.IsNew == false ? "Edit routine" : "New routine")</PageTitle>
+
+<div class="row">
+    <NavLink href="/routines" class="btn small ghost" style="text-decoration:none">← routines</NavLink>
+</div>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+@if (_draft == null)
+{
+    <p class="muted">@(_busy ? "Reading…" : "No such routine.")</p>
+}
+else
+{
+    <h1>@(_draft.IsNew ? "New routine" : "Edit " + _draft.Name)</h1>
+
+    <div class="panel form">
+        <div class="row">
+            <span class="lbl">Name</span>
+            <input class="grow" @bind="_draft.Name" placeholder="what it does, in a few words" />
+        </div>
+
+        <div class="row">
+            <span class="lbl">Description</span>
+            <input class="grow" @bind="_draft.Description" placeholder="optional" />
+        </div>
+
+        <div class="row">
+            <span class="lbl">Starts</span>
+            <select @bind="_draft.TriggerMode">
+                <option value="schedule">on its schedule</option>
+                <option value="triggered">only when triggered</option>
+                <option value="both">either</option>
+            </select>
+
+            <span class="lbl">Enabled</span>
+            <input type="checkbox" @bind="_draft.Enabled" />
+        </div>
+
+        @if (_draft.TriggerMode is "schedule" or "both")
+        {
+            <div class="row">
+                <span class="lbl">Cron</span>
+                <input class="grow mono" @bind="_draft.Cron" placeholder="0 3 * * *" />
+            </div>
+        }
+
+        <div class="row">
+            <span class="lbl">Overlap</span>
+            <input type="checkbox" @bind="_draft.AllowConcurrent" />
+            <span class="muted small">
+                allow runs to overlap@(_draft.AllowConcurrent && _draft.MaxConcurrent > 1
+                    ? $" · up to {_draft.MaxConcurrent} at once" : "")
+            </span>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_draft.NotifyOnFail))
+        {
+            <p class="muted small">Failures are reported to <span class="mono">@_draft.NotifyOnFail</span>.</p>
+        }
+    </div>
+
+    <h2>Steps</h2>
+
+    @if (_draft.Tasks.Count == 0)
+    {
+        <p class="muted small">No steps yet.</p>
+    }
+
+    @for (int i = 0; i < _draft.Tasks.Count; i++)
+    {
+        int index = i;
+        RoutineTaskDraft task = _draft.Tasks[i];
+
+        <div class="panel form">
+            <div class="row" style="margin-top:0">
+                <span class="lbl">Step @(index + 1)</span>
+                <button class="btn small ghost" style="margin-left:auto"
+                        @onclick="() => RemoveTask(index)" title="Remove this step">remove</button>
+            </div>
+
+            <div class="row">
+                <span class="lbl">Command</span>
+                <input class="grow mono" @bind="task.Command" placeholder="e.g. Agent Run" />
+            </div>
+
+            @foreach (RoutineParameter parameter in task.Parameters)
+            {
+                <div class="row">
+                    <input class="mono" style="width:30%" @bind="parameter.Key" placeholder="key" />
+                    <input class="grow mono" @bind="parameter.Value" placeholder="value" />
+                </div>
+            }
+
+            <button class="btn small ghost" @onclick="() => task.Parameters.Add(new RoutineParameter())">
+                + parameter
+            </button>
+        </div>
+    }
+
+    <div class="row">
+        <button class="btn ghost" @onclick="AddTask">Add a step</button>
+    </div>
+
+    <div class="row" style="margin-top:16px">
+        <button class="btn" @onclick="SaveAsync" disabled="@_busy">
+            @(_draft.IsNew ? "Create" : "Save")
+        </button>
+
+        @if (!_draft.IsNew)
+        {
+            <button class="btn ghost" @onclick="DeleteAsync" disabled="@_busy" style="margin-left:auto">
+                @(_confirmDelete ? "Really delete" : "Delete")
+            </button>
+        }
+    </div>
+
+    @if (!_draft.IsNew && _confirmDelete)
+    {
+        <p class="muted small">Deleting removes the routine and its definition. Its past runs stay in the run list.</p>
+    }
+}
+
+@code {
+    [Parameter] public string Id { get; set; }
+
+    private RoutineDraft _draft;
+    private bool _busy;
+    private bool _confirmDelete;
+    private string _error;
+    private string _message;
+
+    private bool IsNew => string.IsNullOrWhiteSpace(Id) || string.Equals(Id, "new", StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            // ⚠️ CreateRoutine refuses an empty id, so the client supplies one. The manager does not mint it.
+            _draft = IsNew
+                ? new RoutineDraft { Id = Guid.NewGuid().ToString(), IsNew = true, Enabled = false, Cron = "0 7 * * *" }
+                : await Manager.DraftAsync(Id);
+
+            if (_draft == null && !IsNew)
+                _error = $"No routine [{Id}].";
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the routine: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void AddTask() => _draft.Tasks.Add(new RoutineTaskDraft());
+
+    private void RemoveTask(int index)
+    {
+        if (index >= 0 && index < _draft.Tasks.Count)
+            _draft.Tasks.RemoveAt(index);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_draft.Name))
+        {
+            _error = "a routine needs a name";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            bool creating = _draft.IsNew;
+
+            await Manager.SaveAsync(_draft);
+
+            _message = creating ? "Created." : "Saved.";
+
+            // A created routine has an id only once the manager has it, so the page has to re-read to find out.
+            await OnParametersSetAsync();
+
+            if (!creating && !string.IsNullOrWhiteSpace(_draft?.Id))
+                Nav.NavigateTo($"/routines/{Uri.EscapeDataString(_draft.Id)}");
+        }
+        catch (Exception exc)
+        {
+            _error = "Save failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Two clicks, like the KB's delete: removing a routine is the one action here that a mis-tap cannot be read
+    /// back from anywhere.
+    /// </summary>
+    private async Task DeleteAsync()
+    {
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Manager.DeleteAsync(_draft.Id);
+            Nav.NavigateTo("/routines");
+        }
+        catch (Exception exc)
+        {
+            _error = "Delete failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

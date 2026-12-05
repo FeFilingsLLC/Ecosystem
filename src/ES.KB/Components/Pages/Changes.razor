@@ -1,0 +1,55 @@
+@page "/changes"
+@using ES.KB.Options
+@using ES.KB.Repo
+@inject KbWriteService Writes
+@inject KbOptions Options
+
+<PageTitle>Changes — FeFilings knowledge base</PageTitle>
+
+<h1>Recent changes</h1>
+
+@if (_error is not null)
+{
+    <p class="bad">@_error</p>
+}
+
+<p class="small dim">The last @_commits.Count commit(s) across the knowledge base. Every write from the browser, and every write over SSH, shows up here — git is the review trail.</p>
+
+@foreach (var c in _commits)
+{
+    <div class="panel">
+        <div class="spread">
+            <div>
+                <span class="mono">@c.Short</span>
+                <strong>@c.Subject</strong>
+            </div>
+            <span class="small dim">@c.Author · @Pretty(c.Date)</span>
+        </div>
+        @if (c.Files.Count > 0)
+        {
+            <div class="small">
+                @foreach (var f in c.Files)
+                {
+                    <div>
+                        <span class="mono dim">@f.Status</span>
+                        <a href="@($"/view?path={Uri.EscapeDataString(f.Path)}")">@f.Path</a>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<GitCommitWithFiles> _commits = new();
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        try { _commits = Writes.Git.Recent(40).ToList(); }
+        catch (Exception e) { _error = e.Message; }
+    }
+
+    private static string Pretty(string iso)
+        => DateTimeOffset.TryParse(iso, out var d) ? d.ToString("yyyy-MM-dd HH:mm") : iso;
+}

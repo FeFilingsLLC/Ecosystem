@@ -1,0 +1,213 @@
+﻿
+@*  One run, as a tree.
+    ⚠️ THIS IS THE POINT OF THE COMPONENT: the log used to be a flat list of lines, so a tool call, its result
+    and the note about it read as three unrelated paragraphs and the tool-call JSON appeared twice in the text.
+    Here a step owns its calls, each call owns its result and its notes, and the model's prose is folded away
+    behind a preview. The stored log and the live run view both render through this, so the two cannot drift.
+
+    Disclosure defaults: the LAST step is open (it is the one being read), earlier steps are closed, model
+    output and tool results are closed with a preview and an arrow. *@
+
+@if (Tree != null)
+{
+    <style>
+        .transcript .tl { display: flex; gap: .5rem; align-items: baseline; margin: .25rem 0; }
+        .transcript .tl-text { color: var(--muted); font-size: .92rem; }
+
+        .transcript details { margin: .3rem 0; }
+        .transcript summary { cursor: pointer; list-style: none; display: flex; gap: .5rem; align-items: baseline; }
+        .transcript summary::-webkit-details-marker { display: none; }
+        .transcript .caret::before { content: "▸"; color: var(--muted); font-size: .8rem; }
+        .transcript details[open] > summary .caret::before { content: "▾"; }
+
+        .transcript .step { border-left: 2px solid var(--line, var(--border)); padding-left: .75rem; margin: .6rem 0; }
+        .transcript .step-head { font-weight: 600; }
+        .transcript .step-body { margin: .35rem 0 .1rem .1rem; }
+
+        .transcript .tool { margin-left: .6rem; border-left: 2px solid var(--line-soft, var(--border)); padding-left: .6rem; }
+        .transcript .tool-name { font-weight: 600; }
+        .transcript .tool-body { margin: .3rem 0 .6rem .8rem; }
+
+        .transcript .model { margin-left: .6rem; }
+        .transcript .preview { color: var(--muted); font-size: .88rem; overflow: hidden;
+                               text-overflow: ellipsis; white-space: nowrap; }
+        .transcript .label { font-size: .72rem; letter-spacing: .06em; text-transform: uppercase;
+                             color: var(--muted); margin-top: .4rem; }
+
+        .transcript pre.mono { background: var(--panel-2); border: 1px solid var(--line-soft, var(--border)); border-radius: 4px;
+                               padding: .5rem .6rem; margin: .2rem 0; overflow-x: auto; font-size: .84rem; }
+        .transcript .note { color: var(--muted); font-size: .88rem; font-style: italic;
+                            margin: .25rem 0 .25rem .6rem; }
+
+        /* Markdown, distinct from log lines: real prose with real structure. */
+        .transcript .md { background: var(--panel-2); border-left: 3px solid var(--border); border-radius: 0 4px 4px 0;
+                          padding: .5rem .7rem; margin: .25rem 0; font-size: .95rem; line-height: 1.5; }
+        .transcript .md p { margin: .35rem 0; }
+        .transcript .md ul, .transcript .md ol { margin: .35rem 0 .35rem 1.1rem; }
+        .transcript .md li { margin: .15rem 0; }
+        .transcript .md h1, .transcript .md h2, .transcript .md h3 { margin: .5rem 0 .3rem; font-size: 1rem; }
+        .transcript .md code { background: var(--panel); padding: .05rem .25rem; border-radius: 3px; font-size: .88em; }
+        .transcript .md pre { background: var(--panel); padding: .5rem .6rem; border-radius: 4px; overflow-x: auto; }
+        .transcript .md table { border-collapse: collapse; margin: .4rem 0; font-size: .9rem; }
+        .transcript .md th, .transcript .md td { border: 1px solid var(--line-soft, var(--border)); padding: .2rem .5rem; }
+        .transcript .md blockquote { margin: .4rem 0; padding-left: .7rem; border-left: 3px solid var(--border);
+                                     color: var(--muted); }
+        .transcript .md-raw { white-space: pre-wrap; }
+    </style>
+
+    <div class="transcript">
+        @foreach (ThreadLine line in Tree.Before)
+        {
+            <div class="tl @line.Role">
+                <span class="pill @line.Role">@line.Role</span>
+                <span class="tl-text">@MarkdownText.Preview(line.Text, 200)</span>
+            </div>
+        }
+
+        @{
+            // ⚠️ A continued thread has more than one turn, and every turn's steps number from 1 — so the
+            // heading has to name the turn as well, or two "Step 1" rows read as one step counted twice.
+            bool manyTurns = Tree.Steps.Select(s => s.Turn).Distinct().Count() > 1;
+        }
+
+        @foreach (StepNode step in Tree.Steps)
+        {
+            bool isLast = Tree.Steps.Count > 0 && step == Tree.Steps[Tree.Steps.Count - 1];
+
+            <details class="step" open="@(isLast ? "open" : null)">
+                <summary class="step-head">
+                    <span class="caret"></span>
+                    <span>
+                        @if (step.Step <= 0)
+                        {
+                            @("Run (no step numbers)")
+                        }
+                        else if (manyTurns && step.Turn > 0)
+                        {
+                            @($"Turn {step.Turn} · Step {step.Step}")
+                        }
+                        else
+                        {
+                            @($"Step {step.Step}")
+                        }
+                    </span>
+                    <span class="muted small">@StepSummary(step)</span>
+                </summary>
+
+                <div class="step-body">
+                    @foreach (string model in step.Model)
+                    {
+                        <details class="model">
+                            <summary>
+                                <span class="caret"></span>
+                                <span class="muted small">model</span>
+                                <span class="preview">@MarkdownText.Preview(model)</span>
+                            </summary>
+                            <div class="md">@((MarkupString)MarkdownText.ToHtml(model))</div>
+                        </details>
+                    }
+
+                    @foreach (ToolNode tool in step.Tools)
+                    {
+                        <details class="tool">
+                            <summary class="tool-head">
+                                <span class="caret"></span>
+                                <span class="tool-name mono">@tool.Name</span>
+                                @if (tool.HasResult)
+                                {
+                                    <span class="pill @(tool.ResultOk ? "ok" : "bad")">@(tool.ResultOk ? "ok" : "failed")</span>
+                                }
+                                else
+                                {
+                                    <span class="pill bad">no result</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(tool.CallProse))
+                                {
+                                    <span class="preview">@MarkdownText.Preview(tool.CallProse, 80)</span>
+                                }
+                            </summary>
+
+                            <div class="tool-body">
+                                @if (!string.IsNullOrWhiteSpace(tool.CallJson))
+                                {
+                                    <div class="label">call</div>
+                                    <pre class="mono">@SessionTree.PrettyJson(tool.CallJson)</pre>
+                                }
+
+                                @if (tool.HasResult)
+                                {
+                                    <div class="label">result</div>
+                                    <div class="mono small">@tool.ResultState</div>
+
+                                    <details class="out">
+                                        <summary>
+                                            <span class="caret"></span>
+                                            <span class="preview">@MarkdownText.Preview(tool.ResultMessage)</span>
+                                        </summary>
+                                        <pre class="mono">@tool.ResultMessage</pre>
+                                    </details>
+                                }
+                            </div>
+                        </details>
+                    }
+
+                    @foreach (string note in step.Notes)
+                    {
+                        <div class="note"><span class="label">note</span> @note</div>
+                    }
+                </div>
+            </details>
+        }
+
+        @foreach (ThreadLine line in Tree.After)
+        {
+            @if (IsModel(line.Role))
+            {
+                // ⚠️ The run's FINAL ANSWER is a thread-level model line, and rendering it as a preview put raw
+                // markdown syntax on the page (a table arriving as "| Step | Command | ... |"). It gets the same
+                // treatment as model prose inside a step: folded, with a preview and the markdown behind it.
+                <details class="model thread">
+                    <summary>
+                        <span class="caret"></span>
+                        <span class="muted small">@line.Role</span>
+                        <span class="preview">@MarkdownText.Preview(line.Text)</span>
+                    </summary>
+                    @* ⚠️ THE MarkupString GOES BETWEEN THE TAGS. `<div class="md" @((MarkupString)html)>` reads to Razor as an
+                       ATTRIBUTE expression, not as content — the HTML is computed and thrown away, and the div renders
+                       empty. That is how a rendered table turned into a row of pipes: the pipes were the plain-text
+                       preview, and the block that should have held the table was blank. *@
+                    <div class="md">@((MarkupString)MarkdownText.ToHtml(line.Text))</div>
+                </details>
+            }
+            else
+            {
+                <div class="tl @line.Role">
+                    <span class="pill @line.Role">@line.Role</span>
+                    <span class="tl-text">@MarkdownText.Preview(line.Text, 200)</span>
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The tree to render. Built by <see cref="SessionTree"/> from either the stored log or the live stream.</summary>
+    [Parameter] public Transcript Tree { get; set; }
+
+    static string StepSummary(StepNode step)
+    {
+        string tools = step.Tools.Count == 1 ? "1 tool call" : $"{step.Tools.Count} tool calls";
+
+        if (step.Notes.Count == 0)
+            return tools;
+
+        return tools + (step.Notes.Count == 1 ? " · 1 note" : $" · {step.Notes.Count} notes");
+    }
+
+    /// <summary>Roles whose words are the model's, and therefore prose to render rather than a log line.</summary>
+    static bool IsModel(string role)
+    {
+        return string.Equals(role, "agent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(role, "plan", StringComparison.OrdinalIgnoreCase);
+    }
+}

@@ -1,0 +1,29 @@
+@* The HTML host.
+   There is no login UI here on purpose: Nginx is the gate above this process
+   (auth_basic + .htpasswd-kb) and it asserts the authenticated name in X-KB-User,
+   which this app reads for commit attribution. Adding a second login in here would
+   be the double-gate problem the existing service was just freed from. *@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FeFilings knowledge base</title>
+    <base href="/" />
+    <link rel="stylesheet" href="app.css" />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+
+<body>
+    @* Decorative only: the texture layers sit behind everything, take no pointer events,
+       and are hidden from assistive technology. The page is fully usable if they never
+       load. *@
+    <div class="paper-grain" aria-hidden="true"></div>
+
+    <Routes @rendermode="InteractiveServer" />
+    <script src="kb.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+
+</html>

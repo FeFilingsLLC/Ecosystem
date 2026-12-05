@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CenterConsole app icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#18263a"/>
+    </linearGradient>
+
+    <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#93a4bf"/>
+      <stop offset="35%" stop-color="#d5deea"/>
+      <stop offset="70%" stop-color="#73839e"/>
+      <stop offset="100%" stop-color="#c4cfdd"/>
+    </linearGradient>
+
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#132033"/>
+      <stop offset="100%" stop-color="#0a101a"/>
+    </linearGradient>
+
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2f5f8"/>
+      <stop offset="55%" stop-color="#9aa8bb"/>
+      <stop offset="100%" stop-color="#e0e7ef"/>
+    </linearGradient>
+
+    <linearGradient id="cloud" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#9ce8ff"/>
+      <stop offset="100%" stop-color="#1ca9ff"/>
+    </linearGradient>
+
+    <linearGradient id="server" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffdd7a"/>
+      <stop offset="100%" stop-color="#ff8a00"/>
+    </linearGradient>
+
+    <linearGradient id="storage" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cfd6df"/>
+      <stop offset="100%" stop-color="#7b8798"/>
+    </linearGradient>
+
+    <linearGradient id="accentBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#77f0ff"/>
+      <stop offset="100%" stop-color="#1d72ff"/>
+    </linearGradient>
+
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="smallGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <clipPath id="roundClip">
+      <rect x="72" y="72" width="880" height="880" rx="180"/>
+    </clipPath>
+  </defs>
+
+  <rect x="72" y="72" width="880" height="880" rx="180" fill="url(#frame)"/>
+  <rect x="102" y="102" width="820" height="820" rx="150" fill="url(#bg)"/>
+
+  <g clip-path="url(#roundClip)">
+    <g opacity="0.12">
+      <path d="M120 200H904M120 280H904M120 360H904M120 440H904M120 520H904M120 600H904M120 680H904M120 760H904"
+            stroke="#88a1c5" stroke-width="2"/>
+      <path d="M200 120V904M280 120V904M360 120V904M440 120V904M520 120V904M600 120V904M680 120V904M760 120V904"
+            stroke="#88a1c5" stroke-width="2"/>
+    </g>
+  </g>
+
+  <rect x="150" y="150" width="724" height="724" rx="120" fill="url(#panel)" stroke="#243247" stroke-width="6"/>
+
+  <!-- Central console ring -->
+  <circle cx="512" cy="452" r="246" fill="none" stroke="url(#ring)" stroke-width="34"/>
+  <circle cx="512" cy="452" r="204" fill="#08111c" stroke="#26364a" stroke-width="6"/>
+
+  <!-- Outer status arcs -->
+  <path d="M286 357 A246 246 0 0 1 347 279" fill="none" stroke="#7dff36" stroke-width="24" stroke-linecap="round"/>
+  <path d="M257 430 A246 246 0 0 1 275 372" fill="none" stroke="#5cfb22" stroke-width="24" stroke-linecap="round"/>
+  <path d="M733 285 A246 246 0 0 1 784 361" fill="none" stroke="#ffbf1f" stroke-width="24" stroke-linecap="round"/>
+  <path d="M756 372 A246 246 0 0 1 767 433" fill="none" stroke="#ff9800" stroke-width="24" stroke-linecap="round"/>
+
+  <!-- Cloud -->
+  <g filter="url(#softGlow)">
+    <path d="M428 430
+             C425 392 453 362 492 362
+             C518 322 569 311 606 338
+             C626 331 649 336 666 351
+             C689 372 694 406 681 430
+             H428Z"
+          fill="url(#cloud)"/>
+    <path d="M428 430
+             C425 392 453 362 492 362
+             C518 322 569 311 606 338
+             C626 331 649 336 666 351
+             C689 372 694 406 681 430"
+          fill="none" stroke="#c4fbff" stroke-width="8" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Server rack -->
+  <g transform="translate(336 520)">
+    <rect x="0" y="0" width="140" height="92" rx="12" fill="#2e1800" stroke="#ffb347" stroke-width="5"/>
+    <rect x="10" y="12" width="120" height="18" rx="6" fill="url(#server)"/>
+    <rect x="10" y="37" width="120" height="18" rx="6" fill="url(#server)"/>
+    <rect x="10" y="62" width="120" height="18" rx="6" fill="url(#server)"/>
+    <circle cx="24" cy="21" r="4" fill="#fff2a6"/>
+    <circle cx="24" cy="46" r="4" fill="#fff2a6"/>
+    <circle cx="24" cy="71" r="4" fill="#fff2a6"/>
+    <rect x="88" y="18" width="28" height="6" rx="3" fill="#fff2a6"/>
+    <rect x="88" y="43" width="28" height="6" rx="3" fill="#fff2a6"/>
+    <rect x="88" y="68" width="28" height="6" rx="3" fill="#fff2a6"/>
+  </g>
+
+  <!-- Storage box -->
+  <g transform="translate(538 520)">
+    <rect x="0" y="18" width="150" height="86" rx="14" fill="url(#storage)" stroke="#d5dde8" stroke-width="4"/>
+    <rect x="26" y="0" width="98" height="28" rx="10" fill="#afb9c8" stroke="#edf2f8" stroke-width="4"/>
+    <rect x="40" y="40" width="70" height="36" rx="8" fill="#68d43a"/>
+    <text x="75" y="66" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" fill="#ffffff">S3</text>
+    <circle cx="126" cy="52" r="6" fill="#19d66b"/>
+  </g>
+
+  <!-- Top-right mini rack -->
+  <g transform="translate(786 236)" opacity="0.9">
+    <rect x="0" y="0" width="78" height="120" rx="10" fill="#152132" stroke="#3f5169" stroke-width="3"/>
+    <rect x="12" y="18" width="30" height="4" rx="2" fill="#64e7ff"/>
+    <rect x="12" y="42" width="42" height="4" rx="2" fill="#ffd24d"/>
+    <rect x="12" y="66" width="34" height="4" rx="2" fill="#64e7ff"/>
+    <rect x="12" y="90" width="50" height="4" rx="2" fill="#ff9800"/>
+    <circle cx="62" cy="20" r="3" fill="#92b7ff"/>
+    <circle cx="62" cy="44" r="3" fill="#92b7ff"/>
+    <circle cx="62" cy="68" r="3" fill="#92b7ff"/>
+    <circle cx="62" cy="92" r="3" fill="#92b7ff"/>
+  </g>
+
+  <!-- Bottom status bars -->
+  <rect x="236" y="694" width="184" height="26" rx="13" fill="#72ef2f" filter="url(#smallGlow)"/>
+  <rect x="430" y="694" width="164" height="26" rx="13" fill="#e5edf7"/>
+  <rect x="604" y="694" width="184" height="26" rx="13" fill="#ff931e" filter="url(#smallGlow)"/>
+
+  <!-- Bottom control chevron -->
+  <g filter="url(#softGlow)">
+    <path d="M512 856 L436 782 H588 Z" fill="url(#accentBlue)"/>
+    <path d="M512 836 L466 792 H558 Z" fill="#d8fbff"/>
+  </g>
+
+  <!-- Subtle side brackets -->
+  <path d="M150 546 L112 516 V658 L150 628" fill="#8090a8" opacity="0.85"/>
+  <path d="M874 546 L912 516 V658 L874 628" fill="#8090a8" opacity="0.85"/>
+
+  <!-- Nameplate hint -->
+  <rect x="386" y="748" width="252" height="12" rx="6" fill="#162435"/>
+</svg>

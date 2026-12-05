@@ -1,0 +1,128 @@
+@page "/proxyservers/settings"
+@inject IEngineSettingsHost Settings
+
+@*
+    How the engine behaves when a run gets long or a proxy stops answering — the third question that used to share
+    one page with the proxy catalogue and the agent chains.
+
+    ⚠️ Only the eight keys described in EngineSettingCatalogue.All are written. Posting the whole bag back would let this
+    page erase a key it never showed.
+*@
+
+<PageTitle>Ecosystem Central — Engine behaviour</PageTitle>
+
+<div class="row">
+    <NavLink href="/proxyservers" class="btn small ghost" style="text-decoration:none">← proxy services</NavLink>
+</div>
+
+<h1>Engine behaviour</h1>
+
+<p class="lede">
+    What happens when a run gets long, and what an agent may be handed. These are the engine's own settings; the
+    proxies and which agent uses which are on their own pages.
+</p>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+@if (!_loaded)
+{
+    <p class="muted">@(_busy ? "Reading…" : "Nothing read.")</p>
+}
+else
+{
+    <div class="panel form">
+        @foreach (EngineSetting setting in EngineSettingCatalogue.All)
+        {
+            <div class="row" style="align-items:flex-start">
+                <span class="lbl" style="min-width:12em">@setting.Label</span>
+
+                @if (setting.Key == "AGENTLLMFALLBACK")
+                {
+                    <select @bind="Value[setting.Key]" style="width:8em">
+                        <option value="on">on</option>
+                        <option value="off">off</option>
+                    </select>
+                }
+                else
+                {
+                    <input class="mono" style="width:12em" @bind="Value[setting.Key]" placeholder="@setting.Default" />
+                    @if (!string.IsNullOrEmpty(setting.Unit))
+                    {
+                        <span class="muted small">@setting.Unit</span>
+                    }
+                }
+
+                <span class="muted small" style="flex:1">@setting.Hint</span>
+            </div>
+        }
+
+        <div class="row" style="margin-top:12px">
+            <button class="btn" @onclick="SaveAsync" disabled="@_busy">Save</button>
+            <button class="btn ghost" @onclick="LoadAsync" disabled="@_busy">Reload</button>
+        </div>
+    </div>
+}
+
+@code {
+    private readonly Dictionary<string, string> Value = new(StringComparer.OrdinalIgnoreCase);
+    private bool _loaded;
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            Dictionary<string, string> read = await Settings.GetAsync();
+
+            Value.Clear();
+
+            foreach (EngineSetting setting in EngineSettingCatalogue.All)
+                Value[setting.Key] = read.TryGetValue(setting.Key, out string found) && !string.IsNullOrEmpty(found)
+                    ? found
+                    : setting.Default;
+
+            _loaded = true;
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the engine's settings: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await Settings.SaveAsync(new Dictionary<string, string>(Value, StringComparer.OrdinalIgnoreCase));
+
+            _message = "Saved.";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Save failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

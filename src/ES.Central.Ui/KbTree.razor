@@ -1,0 +1,61 @@
+@*
+    The corpus as a file tree — one component, calling itself for each level.
+
+    Expansion state lives in the PAGE (a HashSet passed down), not in <details open>, because a bound
+    attribute is re-emitted on every re-render and silently re-opens folders the user just collapsed.
+    A folder's count is shown so a collapsed branch still says how much is inside it.
+*@
+
+@foreach (DocNode node in Nodes)
+{
+    if (node.IsFolder)
+    {
+        bool open = Expanded.Contains(node.Path);
+
+        <button class="tree-toggle" style="padding-left:@(Depth * 14 + 4)px"
+                title="@node.Path — @node.FileCount document(s)"
+                @onclick="() => OnToggle.InvokeAsync(node.Path)">
+            <span class="tree-chevron">@(open ? "▾" : "▸")</span>
+            <span class="tree-name">@node.Name</span>
+            <span class="tree-count">@node.FileCount</span>
+        </button>
+
+        @if (open && node.Children.Count > 0)
+        {
+            @* ⚠️ A STRING parameter must be written @Selected. Unprefixed, Razor treats it as the
+               literal text "Selected" — which is why the open document was never highlighted one
+               level down. (Non-string parameters — Nodes, Expanded, EventCallbacks — are expressions
+               either way, so only this one needed the @.) *@
+            <KbTree Nodes="node.Children" Depth="Depth + 1" Selected="@Selected"
+                    Expanded="Expanded" OnOpen="OnOpen" OnToggle="OnToggle" />
+        }
+    }
+    else
+    {
+        <button class="tree-file @(node.Path == Selected ? "active" : "")" style="padding-left:@(Depth * 14 + 22)px"
+                title="@Tip(node)"
+                @onclick="() => OnOpen.InvokeAsync(node.Path)">
+            <span class="tree-name">@node.Name</span>
+        </button>
+    }
+}
+
+@code {
+    [Parameter] public List<DocNode> Nodes { get; set; } = new();
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public string Selected { get; set; }
+    [Parameter] public HashSet<string> Expanded { get; set; } = new();
+    [Parameter] public EventCallback<string> OnOpen { get; set; }
+    [Parameter] public EventCallback<string> OnToggle { get; set; }
+
+    /// <summary>A three-line tooltip: the document's own title, then its path, then its size.</summary>
+    private static string Tip(DocNode node) =>
+        (string.IsNullOrWhiteSpace(node.Title) ? node.Path : node.Title)
+        + "\n" + node.Path + "\n" + Size(node.Bytes);
+
+    /// <summary>Same sentence the page uses for a file size, kept here so a node can describe itself.</summary>
+    private static string Size(long bytes) =>
+        bytes < 1024 ? $"{bytes} B"
+        : bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB"
+        : $"{bytes / (1024.0 * 1024.0):0.#} MB";
+}

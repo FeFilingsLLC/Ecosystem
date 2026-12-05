@@ -1,0 +1,54 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="attributes.proto" />
+    <None Remove="engine.proto" />
+    <None Remove="machinelearning.proto" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" GeneratePathProperty="true" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <PackageReference Include="Grpc.Tools" Version="2.78.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  
+  <Target Name="CopyFiles" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <File Include="$(PkgFeCore)\files\any\any\fecore\*.proto"></File>
+    </ItemGroup>
+    <Copy SourceFiles="@(File)" DestinationFolder="$(ProjectDir)"></Copy>
+  </Target>
+  
+  <ItemGroup>
+    <Protobuf Include="llm_proxy.proto" />
+    <Protobuf Include="agents.proto" />
+    <Protobuf Include="git.proto" />
+    <!-- NB: the file on disk is lower-case "mocknetworks.proto". This referenced
+         "mockNetworks.proto" and worked only because Windows (and this container's
+         Windows-backed mount) is case-insensitive; on Linux the proto compiler
+         fails with "Could not make proto path relative : error : mockNetworks.proto:
+         No such file or directory". -->
+    <Protobuf Include="mocknetworks.proto" />
+    <Protobuf Include="engine.proto" />
+    <Protobuf Include="machinelearning.proto" />
+    <Protobuf Include="routine.proto" />
+    <Protobuf Include="chat.proto" />
+    <Protobuf Include="skills.proto" />
+    <Protobuf Include="tools.proto" />
+  </ItemGroup>
+  
+  <ItemGroup>
+    <Compile Include="..\GlobalAssemblyInfo.cs" />
+  </ItemGroup>
+
+
+</Project>

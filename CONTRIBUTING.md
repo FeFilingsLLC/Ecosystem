@@ -20,6 +20,12 @@ git push -u origin fix/whatever-you-found
 
 Keep a pull request to one concern. A change that fixes a bug and renames three files is two changes.
 
+## Licensing of contributions
+
+The project is **Apache-2.0** (see [`LICENSE`](LICENSE)). By opening a pull request you agree that your
+contribution is licensed under the same terms — inbound equals outbound — including the patent grant in
+section 3. There is no separate contributor agreement to sign.
+
 ## Never commit a secret
 
 No API keys, tokens, passwords, private keys or certificates — not in source, not in a config file, not in

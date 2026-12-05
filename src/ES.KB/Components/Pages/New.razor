@@ -1,0 +1,87 @@
+@page "/new"
+@inject KbWriteService Writes
+@inject NavigationManager Nav
+@using ES.KB.Repo
+
+<PageTitle>New document — FeFilings knowledge base</PageTitle>
+
+<h1>New document</h1>
+
+@if (!CanWrite)
+{
+    <p class="bad">Writing is not enabled on this service, so a document cannot be created here.</p>
+}
+else
+{
+    <p class="lede">
+        Give it a path — the directory is part of the name, so
+        <span class="mono">operations/new-note.md</span> files it under <span class="mono">operations/</span>.
+        It opens for editing as soon as it exists, and the first save commits it.
+    </p>
+
+    <form class="search" @onsubmit="Create" @onsubmit:preventDefault>
+        <input type="text" @bind="_path" placeholder="operations/new-note.md"
+               title="Relative to the knowledge base root. A directory that does not exist yet is created with it." />
+        <button type="submit" disabled="@_busy">@(_busy ? "Creating…" : "Create")</button>
+    </form>
+}
+
+@if (_error is not null)
+{
+    <p class="bad">@_error</p>
+}
+
+<p class="small dim">
+    Or <a href="/browse">browse what is already there</a> — every document can be edited by opening it.
+</p>
+
+@code {
+    private string _path = "";
+    private string? _error;
+    private bool _busy;
+
+    private bool CanWrite => Writes.WriteAllowed(false).Allowed;
+
+    private string Actor() => "browser";
+
+    private async Task Create()
+    {
+        _error = null;
+
+        if (string.IsNullOrWhiteSpace(_path))
+        {
+            _error = "Give the new document a path, e.g. operations/my-note.md";
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var rel = _path.Trim();
+            var title = System.IO.Path.GetFileNameWithoutExtension(rel).Replace('-', ' ');
+
+            // Same write path the editor uses, so a create is scoped, byte-sniffed and committed
+            // exactly like a save. A null base sha means "this is new", which is what makes the
+            // write a create rather than an overwrite of something already there.
+            var outcome = await Writes.WriteFileAsync(rel, $"# {title}\n\n", null,
+                                                      "created from the browser", Actor());
+
+            if (!outcome.Ok)
+            {
+                _error = outcome.Error;
+                return;
+            }
+
+            Nav.NavigateTo($"/view?path={Uri.EscapeDataString(rel)}");
+        }
+        catch (Exception e)
+        {
+            _error = e.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

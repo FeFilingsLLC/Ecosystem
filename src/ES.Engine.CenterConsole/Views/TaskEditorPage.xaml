@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.TaskEditorPage"
+             Title="TaskEditorPage">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+
+        </Grid.ColumnDefinitions>
+        
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        
+        <!--Command CLI Text-->
+        <Entry
+            Grid.Column="0"
+            Grid.Row="0"
+            Text="{Binding RoutineTask.Command, Mode=TwoWay}"
+            Placeholder="Enter command here"/>
+        
+        <!--Parameters List-->
+        <ListView
+            Grid.Column="0"
+            Grid.Row="1"
+            ItemsSource="{Binding RoutineTask.TaskParameters.Parameters}"
+            SelectedItem="{Binding RoutineTask.TaskParameters.SelectedParameter}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Grid MinimumHeightRequest="250">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Entry Grid.Column="0" Text="{Binding Key, Mode=TwoWay}" FontSize="Small" VerticalOptions="Center" HorizontalOptions="Start"/>
+                            <Entry Grid.Column="1" Text="{Binding Value, Mode=TwoWay}" FontSize="Small" VerticalOptions="Center" HorizontalOptions="End"/>
+                        </Grid>
+
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        
+        <!--Add and Remove Buttons-->
+        <Border
+            Margin="5"
+                Grid.Column="0"
+                Grid.Row="2">
+            <StackLayout
+                HeightRequest="50"
+                Orientation="Horizontal"
+                HorizontalOptions="Fill">
+                <Button 
+                    Margin="5" WidthRequest="50" Text="Add" Command="{Binding RoutineTask.TaskParameters.AddParameterCommand}"/>
+                <Button
+                    Margin="5" WidthRequest="50" Text="Remove" Command="{Binding RoutineTask.TaskParameters.RemoveParameterCommand}"/>
+                <Button
+                    Margin="5" WidthRequest="50" Text="Save" Command="{Binding SaveCommand}"/>
+                <Button
+                    Margin="5" WidthRequest="50" Text="Revert" Command="{Binding RevertCommand}"/>
+            </StackLayout>
+        </Border>
+    </Grid>
+</ContentPage>

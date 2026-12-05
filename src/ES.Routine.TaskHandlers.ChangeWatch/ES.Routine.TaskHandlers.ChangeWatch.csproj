@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Routine.Interfaces\ES.Routine.Interfaces.csproj" />
+    <!-- Change Watch tells a person when it stops the run because a change it was told to expect never came.
+         It has to do it itself: the step that stops the run is the LAST one that runs, so a Notify step after
+         it never gets the chance. Reusing the handler keeps "who, not how" in one place — this names a person,
+         NotifyConfig.cfg decides the transport. -->
+    <ProjectReference Include="..\ES.Routine.TaskHandlers.Notify\ES.Routine.TaskHandlers.Notify.csproj" />
+  </ItemGroup>
+
+</Project>

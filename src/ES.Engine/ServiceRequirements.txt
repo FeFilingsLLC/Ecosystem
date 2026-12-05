@@ -1,0 +1,15 @@
+List of esengine service requirements:
+	Primary:
+		- Retrieve Networks from DataAccess portal.
+		- Train Networks via genetic alg to "guess"
+		   for nonce which maximizes entropy of output 
+		   hash and minimizes integer value of hash.
+		- Send successful block header to BCMM client
+		- Save networks during training through DataAccess Portal
+		- Allow client to modify engine settings
+
+	Secondary:
+		- Provide telemetry metrics
+			+ Uptime
+			+ Block history
+			+ Network stats

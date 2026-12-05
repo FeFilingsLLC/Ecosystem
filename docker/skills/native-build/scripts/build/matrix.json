@@ -1,0 +1,61 @@
+{
+  "$comment": [
+    "The build contract for the native library and its JNI wrapper.",
+    "⚠️ This file is the only place a target, an architecture or an image is named. build.sh and build.ps1 read it,",
+    "so the two cannot drift apart, and an agent that wants to know what can be built reads this instead of guessing.",
+    "image tags are pinned and must be bumped deliberately: a floating tag is a compiler change nobody reviewed."
+  ],
+  "library": "fuel",
+  "jniPackage": "com.example.fuel",
+  "jniClass": "Fuel",
+  "baseline": {
+    "glibc": "2.31",
+    "androidApi": 21,
+    "$glibcNote": "debian:11 gives a 2.31 floor. For RHEL8/Ubuntu20.04 hosts, rebuild the linux image on almalinux:8 (2.28) and lower this to 2.28."
+  },
+  "targets": {
+    "linux-x64": {
+      "os": "linux",
+      "image": "native-build/linux:1",
+      "arch": "x86_64",
+      "artifact": "libfuel.so",
+      "jniLibs": null,
+      "$jniLibsNote": "desktop targets are delivered under natives/<target>/, not jniLibs"
+    },
+    "linux-arm64": {
+      "os": "linux",
+      "image": "native-build/linux:1",
+      "arch": "aarch64",
+      "artifact": "libfuel.so",
+      "jniLibs": null
+    },
+    "windows-x64": {
+      "os": "windows",
+      "image": "native-build/windows:1",
+      "arch": "x86_64",
+      "artifact": "fuel.dll",
+      "jniLibs": null
+    },
+    "android-arm64-v8a": {
+      "os": "android",
+      "image": "native-build/android:1",
+      "arch": "aarch64",
+      "artifact": "libfuel.so",
+      "jniLibs": "arm64-v8a"
+    },
+    "android-armeabi-v7a": {
+      "os": "android",
+      "image": "native-build/android:1",
+      "arch": "arm",
+      "artifact": "libfuel.so",
+      "jniLibs": "armeabi-v7a"
+    },
+    "android-x86_64": {
+      "os": "android",
+      "image": "native-build/android:1",
+      "arch": "x86_64",
+      "artifact": "libfuel.so",
+      "jniLibs": "x86_64"
+    }
+  }
+}

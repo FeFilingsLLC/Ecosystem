@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+option csharp_namespace = "Fe.Proto.TimeKeeping";
+option java_package = "fe.proto.timekeeping";
+
+// Timestamp in seconds
+//  since the Epoch
+message TimeStamp {
+	uint64 unixtime = 1;
+}

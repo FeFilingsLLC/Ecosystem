@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!--Build x64 for local testing and Arm64 for the Pi deployment (the estate's
+        convention: the CONFIGURATION selects the RID, so publishing with the wrong
+        configuration produces an apphost the box cannot exec).-->
+    <RuntimeIdentifier Condition="'$(Configuration)'=='Debug'">linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Configuration)'=='Release'">linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Configuration)'=='RaspPi4Service'">linux-arm64</RuntimeIdentifier>
+
+    <SelfContained>true</SelfContained>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ES.Projects</RootNamespace>
+    <AssemblyName>ES.Projects</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.Net.Client" Version="2.76.0" />
+    <PackageReference Include="Grpc.Core.Api" Version="2.76.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <!-- The estate's existing SQLite choice (ES.Data.SQLSource, the CenterConsole app),
+         so the native runtime is one this repo already ships. -->
+    <PackageReference Include="sqlite-net-pcl" Version="1.9.172" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The port convention (Fe.Proto.Config.Configuration) and the engine's agent
+         roster RPC both come from the shared contract. -->
+    <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\GlobalAssemblyInfo.cs" />
+  </ItemGroup>
+
+</Project>

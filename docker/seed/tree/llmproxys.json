@@ -1,0 +1,18 @@
+{
+  "cache": [
+    {
+      "id": "llmproxy-local",
+      "url": "http://llmproxy:59898",
+      "model": "model-name",
+      "config": {
+        "pairs": [
+          {
+            "key": "description",
+            "value": "The LLMProxy service in this compose stack. Set the model on the LLM Proxy page - this list is authoritative for what an agent may select."
+          }
+        ]
+      },
+      "contextwindow": 131072
+    }
+  ]
+}

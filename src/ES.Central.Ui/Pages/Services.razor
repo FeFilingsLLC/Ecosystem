@@ -1,0 +1,178 @@
+@page "/services"
+@inject ICentralHost Host
+
+<PageTitle>Ecosystem Central — Services</PageTitle>
+
+<h1>Services</h1>
+
+@if (!string.IsNullOrWhiteSpace(_message))
+{
+    <p class="pill @(_messageIsError ? "bad" : "ok")">@_message</p>
+}
+
+@foreach (ServiceKind kind in ServiceKinds.All)
+{
+    <h2>@ServiceKinds.Title(kind)</h2>
+
+    <table class="grid">
+        <thead>
+            <tr>
+                <th title="The name the picker shows.">Name</th>
+                <th title="host:port of the gRPC endpoint.">Endpoint</th>
+                <th title="Whether the picker offers it. Hiding keeps the row.">State</th>
+                <th title="Answered as the right KIND of service is the only proof that matters.">Result</th>
+                <th title="Use switches this page's kind to that service.">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @{
+                ConsoleService active = Host.Active(kind);
+            }
+
+            @foreach (ConsoleService service in Host.Services(kind))
+            {
+                <tr>
+                    <td>
+                        <strong>@service.Label</strong>
+                        @if (service.Id == active?.Id)
+                        {
+                            <span class="pill ok" title="This is the one the picker currently selects.">in use</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(service.Note))
+                        {
+                            <div class="muted">@service.Note</div>
+                        }
+                    </td>
+                    <td class="mono">@service.Endpoint</td>
+                    <td>@(service.Enabled ? "shown" : "hidden")</td>
+                    <td>
+                        @if (_probes.TryGetValue(service.Id, out ProbeResult probe))
+                        {
+                            <span class="pill @probe.CssClass" title="@probe.Detail">@probe.State</span>
+                        }
+                        else
+                        {
+                            <span class="muted" title="Press Test.">not tested</span>
+                        }
+                    </td>
+                    <td>
+                        <button class="btn" @onclick="() => Use(kind, service)" disabled="@(service.Id == active?.Id)" title="Point this kind's picker at this service">Use</button>
+                        <button class="btn ghost" @onclick="() => ProbeAsync(kind, service)" disabled="@_busy" title="Ping it as this kind of service">Test</button>
+                        <button class="btn ghost" @onclick="() => Toggle(service)" title="Hide from the picker without deleting the row">@(service.Enabled ? "Hide" : "Show")</button>
+                        <button class="btn ghost" @onclick="() => Remove(kind, service)" disabled="@(Host.Services(kind).Count <= 1)" title="Remove this service from the console">Remove</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <div class="row svc-add">
+        <input @bind="_addLabel[kind]" placeholder="name" size="12" title="A name you will recognise in the picker" />
+        <input @bind="_addHost[kind]" placeholder="@ServiceKinds.Title(kind) host" size="15" title="IP or hostname" />
+        <input @bind="_addPort[kind]" type="number" placeholder="@ServiceKinds.DefaultPort(kind)" size="6" title="gRPC port" />
+        <input @bind="_addNote[kind]" placeholder="note (optional)" size="20" title="Why it exists — shown under the name" />
+        <button class="btn" @onclick="() => AddAsync(kind)" disabled="@_busy" title="Tests it as this kind, then saves">Test and add</button>
+    </div>
+}
+
+@code {
+    private readonly Dictionary<string, ProbeResult> _probes = new();
+    private readonly Dictionary<ServiceKind, string> _addLabel = new();
+    private readonly Dictionary<ServiceKind, string> _addHost = new();
+    private readonly Dictionary<ServiceKind, int> _addPort = new();
+    private readonly Dictionary<ServiceKind, string> _addNote = new();
+
+    private string _message;
+    private bool _messageIsError;
+    private bool _busy;
+
+    /// <summary>
+    /// @bind into a dictionary needs the key to exist before the first render — a missing key throws
+    /// KeyNotFoundException at prerender time, which surfaces as a bare 500 with no page.
+    /// </summary>
+    protected override void OnInitialized()
+    {
+        foreach (ServiceKind kind in ServiceKinds.All)
+        {
+            _addLabel[kind] = string.Empty;
+            _addHost[kind] = string.Empty;
+            _addNote[kind] = string.Empty;
+            _addPort[kind] = ServiceKinds.DefaultPort(kind);
+        }
+    }
+
+    private void Use(ServiceKind kind, ConsoleService service) => Host.Select(kind, service.Id);
+
+    private void Toggle(ConsoleService service)
+    {
+        service.Enabled = !service.Enabled;
+        Host.Save();
+    }
+
+    private void Remove(ServiceKind kind, ConsoleService service)
+    {
+        Host.Invalidate(service);
+        Host.Remove(kind, service.Id);
+        _probes.Remove(service.Id);
+        _message = $"removed {service.Label} from {ServiceKinds.Title(kind)}";
+        _messageIsError = false;
+    }
+
+    /// <summary>
+    /// Ping it AS THIS KIND. The three protos are distinct services, so pointing an engine row at a proxy
+    /// port fails the handshake — which is the whole validation story, and it is enough.
+    /// </summary>
+    private async Task<ProbeResult> ProbeAsync(ServiceKind kind, ConsoleService service, bool quiet = false)
+    {
+        if (!quiet)
+            _busy = true;
+
+        ProbeResult result = await Host.ProbeAsync(kind, service);
+
+        _busy = false;
+        _probes[service.Id] = result;
+
+        return result;
+    }
+
+    private async Task AddAsync(ServiceKind kind)
+    {
+        string label = _addLabel.TryGetValue(kind, out string l) ? l?.Trim() : null;
+        string host = _addHost.TryGetValue(kind, out string h) ? h?.Trim() : null;
+        int port = _addPort.TryGetValue(kind, out int p) && p > 0 ? p : 0;
+
+        if (string.IsNullOrWhiteSpace(label) || string.IsNullOrWhiteSpace(host))
+        {
+            _message = $"a {ServiceKinds.Title(kind)} row needs a name and a host";
+            _messageIsError = true;
+            return;
+        }
+
+        if (port == 0)
+            port = ServiceKinds.DefaultPort(kind);
+
+        ConsoleService candidate = new ConsoleService
+        {
+            Label = label,
+            Host = host,
+            Port = port,
+            Note = _addNote.TryGetValue(kind, out string note) ? note?.Trim() : string.Empty
+        };
+
+        _busy = true;
+        ProbeResult probe = await ProbeAsync(kind, candidate, quiet: true);
+        _busy = false;
+
+        if (probe.CssClass != "ok")
+        {
+            _message = $"not added: {probe.Detail}";
+            _messageIsError = true;
+            return;
+        }
+
+        Host.Add(kind, candidate);
+        _addLabel[kind] = _addHost[kind] = _addNote[kind] = string.Empty;
+        _message = $"added {label} to {ServiceKinds.Title(kind)} ({probe.Detail})";
+        _messageIsError = false;
+    }
+}

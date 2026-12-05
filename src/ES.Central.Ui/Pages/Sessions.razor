@@ -1,0 +1,939 @@
+﻿@page "/sessions"
+@page "/sessions/{SessionId}"
+@inject ICentralHost Host
+@implements IDisposable
+
+<PageTitle>Sessions — Ecosystem Central</PageTitle>
+
+<ServicePicker Kind="ServiceKind.Engine" Label="Engine" Tip="Which engine this page drives. An engine runs agent threads and executes their tools." />
+
+<h1>Sessions</h1>
+<p class="lede">
+    Every agent thread the engine has run, newest first — whether or not anyone was
+    watching when it ran. A session is written as it happens, so a thread still in
+    flight can be followed here. Open one to read its full log.
+</p>
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="notice bad">@_error</div>
+}
+
+@if (_selected == null)
+{
+    @* ---------- list ---------- *@
+    <div class="row">
+        <label class="lbl">Agent</label>
+        <select value="@_agentFilter" @onchange="OnFilterChangedAsync">
+            <option value="">All agents</option>
+            @foreach (var id in _agentIds)
+            {
+                <option value="@id">@id</option>
+            }
+        </select>
+        <label class="lbl">Tags</label>
+        <input placeholder="tag, tag" @bind="_tagFilter" @bind:event="oninput" @bind:after="RefreshListAsync" style="min-width:150px" />
+        <label class="lbl" title="Threads tagged 'hidden' are left out unless this is ticked">
+            <input type="checkbox" @bind="_showHidden" @bind:after="RefreshListAsync" /> show hidden
+        </label>
+        <button class="btn ghost" @onclick="() => RefreshListAsync()">Refresh</button>
+        @if (!string.IsNullOrWhiteSpace(_tagFilter))
+        {
+            <button class="btn ghost" @onclick="() => _tagFilter = string.Empty">Clear tags</button>
+            <button class="btn danger" @onclick="() => _confirmTagDelete = true">Delete tagged</button>
+        }
+        <span class="muted small">
+            @_sessions.Count session(s)
+            @if (_runningCount > 0)
+            {
+                <text> · </text>
+                <span class="pill ok">@_runningCount running</span>
+            }
+            @if (_allTags.Count > 0)
+            {
+                <text> · </text>
+                <span>tags in use:</span>
+                @foreach (var tag in _allTags)
+                {
+                    <button class="pill" style="cursor:pointer" title="@tag.Count session(s); click to filter"
+                            @onclick="() => FilterByTagAsync(tag.Tag)">@tag.Tag (@tag.Count)</button>
+                }
+            }
+        </span>
+    </div>
+
+    @if (_confirmTagDelete)
+    {
+        <div class="notice bad">
+            <div>
+                Delete every thread tagged <b>@_tagFilter</b>? A running thread is left alone.
+                <b>This cannot be undone.</b>
+            </div>
+            <div class="row" style="margin-top:8px">
+                <button class="btn danger" @onclick="() => DeleteByTagAsync()">Confirm delete</button>
+                <button class="btn ghost" @onclick="() => _confirmTagDelete = false">Cancel</button>
+            </div>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_tagMessage))
+    {
+        <div class="notice">@_tagMessage</div>
+    }
+
+    @if (_sessions.Count == 0)
+    {
+        <div class="notice">
+            No sessions yet. Start a thread on the <a href="/engine">Engine</a> page and it will
+            appear here.
+        </div>
+    }
+    else
+    {
+        <table class="grid">
+            <thead>
+                <tr>
+                    <th>State</th>
+                    <th>Agent</th>
+                    <th>Prompt</th>
+                    <th>Turns</th>
+                    <th>Tags</th>
+                    <th>Started (UTC)</th>
+                    <th>Events</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in PagedSessions)
+                {
+                    <tr>
+                        <td><span class="pill @StateCss(s.State)">@s.State</span>
+                            @if (s.RunCap != RunCap.None)
+                            {
+                                <div class="muted small">@CapPhrase(s.RunCap)</div>
+                            }
+                        </td>
+                        <td>
+                            <div>@(string.IsNullOrWhiteSpace(s.AgentName) ? s.AgentId : s.AgentName)</div>
+                            <div class="muted small mono">@s.AgentId</div>
+                        </td>
+                        <td>
+                            <div>@(string.IsNullOrWhiteSpace(s.Title) ? "(no prompt)" : s.Title)</div>
+                            @if (!string.IsNullOrWhiteSpace(s.LastMessage))
+                            {
+                                <div class="muted small">@Truncate(s.LastMessage, 120)</div>
+                            }
+                        </td>
+                        <td class="small">@(s.Turns <= 0 ? 1 : s.Turns)</td>
+                        <td class="small">
+                            @foreach (var t in s.Tags)
+                            {
+                                <span class="pill">@t</span>
+                            }
+                            @if (s.Tags.Count == 0)
+                            {
+                                <span class="muted">—</span>
+                            }
+                        </td>
+                        <td class="small">@Fmt(s.Started)</td>
+                        <td class="small">@s.EventCount</td>
+                        <td class="actions">
+                            <a class="btn small ghost" href="/sessions/@s.Id">Open</a>
+                            @if (!IsRunning(s.State))
+                            {
+                                <a class="btn small ghost" href="/engine?thread=@s.Id">Continue →</a>
+                            }
+                            @if (IsRunning(s.State))
+                            {
+                                <button class="btn small danger" @onclick="() => StopAsync(s.Id)">Stop</button>
+                            }
+                            else
+                            {
+                                <button class="btn small ghost" @onclick="() => DeleteAsync(s.Id)">Delete</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @* Paging, because the estate keeps every thread it has ever run: 238 sessions of JSON is ~132 MB,
+           and rendering every row made the page itself the slow part. The engine hands over the summaries
+           (now cached by file timestamp, so a repeat load does not re-parse them); this keeps the DOM to
+           one page of them. *@
+        @if (PageCount > 1)
+        {
+            <div class="row" style="margin-top:12px">
+                <button class="btn small ghost" @onclick="() => GoToPage(_page - 1)" disabled="@(_page <= 1)">← Previous</button>
+                <span class="muted small">
+                    page @_page of @PageCount — showing @ShowingFrom–@ShowingTo of @_sessions.Count
+                </span>
+                <button class="btn small ghost" @onclick="() => GoToPage(_page + 1)" disabled="@(_page >= PageCount)">Next →</button>
+                <span class="muted small" style="margin-left:auto">
+                    @_pageSize per page
+                    <select @onchange="e => ChangePageSize(e.Value?.ToString())" style="margin-left:6px">
+                        @foreach (int size in PageSizes)
+                        {
+                            <option value="@size" selected="@(size == _pageSize)">@size</option>
+                        }
+                    </select>
+                </span>
+            </div>
+        }
+    }
+}
+else
+{
+    @* ---------- detail ---------- *@
+    var session = _selected;
+    <p>
+        <a href="/sessions">← all sessions</a>
+        <button class="btn small" @onclick="RetryAsync" disabled="@(_continuing || SessionRunning)"
+                title="Run this thread again from the conversation it already has. Nothing is added to the history — this is not the same as typing 'continue'.">
+            @(_continuing ? "Running…" : "Retry")
+        </button>
+        @if (SessionRunning)
+        {
+            <span class="muted small">a run is live on this thread; retrying would start a second one</span>
+        }
+    </p>
+
+    <div class="panel">
+        <div class="kv"><span>Session</span><b class="mono">@session.Id</b></div>
+        <div class="kv"><span>State</span><b><span class="pill @StateCss(session.State)">@session.State</span>
+            @if (session.RunCap != RunCap.None)
+            {
+                <span class="muted small"> · @CapPhrase(session.RunCap)</span>
+            }
+        </b></div>
+        <div class="kv"><span>Agent</span><b>@(string.IsNullOrWhiteSpace(session.AgentName) ? session.AgentId : session.AgentName) <span class="muted mono">@session.AgentId</span></b></div>
+        <div class="kv"><span>Prompt</span><b>@(session.OriginalPrompt?.Text ?? "(none)")</b></div>
+        @if (session.OriginalPrompt != null && session.OriginalPrompt.Parts.Count > 0)
+        {
+            @* ⚠️ The session keeps a REFERENCE to each attached file, never the bytes — that is the whole
+               point of the design. So this shows the path and links to the engine's own reader; it does not
+               render an image from a base64 blob, because there is none to render. *@
+            <div class="kv">
+                <span>Attached</span>
+                <b>
+                    @foreach (var part in session.OriginalPrompt.Parts)
+                    {
+                        <span class="checkrow inline">
+                            <a class="mono small" href="@DownloadHref(part.Path)" title="@part.Path">@System.IO.Path.GetFileName(part.Path)</a>
+                            @if (part.Size > 0)
+                            {
+                                <span class="muted small">@part.Mime · @(part.Size / 1024) KB</span>
+                            }
+                        </span>
+                    }
+                </b>
+            </div>
+        }
+        <div class="kv"><span>Started</span><b>@Fmt(session.Started)</b></div>
+        <div class="kv"><span>Ended</span><b>@Fmt(session.Ended)</b></div>
+        <div class="kv"><span>Events</span><b>@session.Events.Count</b></div>
+        <div class="kv"><span>Turns</span><b>@(session.Turns <= 0 ? 1 : session.Turns)</b></div>
+        <div class="kv">
+            <span>Tokens</span>
+            <b>
+                @if (session.PromptTokens > 0)
+                {
+                    <span class="mono">@session.PromptTokens.ToString("N0")</span>
+                    @* ⚠️ "the last request", not "the last prompt": this is ONE model request's prompt, and the
+                       run's total (the sum over every request) is a different, much larger number reported at the
+                       foot of the run. Two figures that look alike and are twelve times apart is how a page
+                       teaches its reader to distrust a correct number. *@
+                    <span class="muted small">in the last request</span>
+                    @if (session.CachedTokens > 0)
+                    {
+                        <span class="muted small"> · @session.CachedTokens.ToString("N0") served from cache</span>
+                    }
+                }
+                else
+                {
+                    <span class="muted small">not reported yet — the number arrives with the first step of a run</span>
+                }
+            </b>
+        </div>
+        <div class="kv">
+            <span>Tags</span>
+            <b>
+                <input placeholder="tag, tag" @bind="_tagEdit" style="min-width:220px" />
+                <button class="btn small" @onclick="() => SaveTagsAsync(session.Id)">Save tags</button>
+                <button class="btn small ghost" @onclick='() => ToggleTagAsync(session.Id, "hidden")'>
+                    @(session.Tags.Contains("hidden") ? "Unhide" : "Hide")
+                </button>
+                <button class="btn small ghost" title="kept, whatever the retention limit does"
+                        @onclick='() => ToggleTagAsync(session.Id, "keep")'>
+                    @(session.Tags.Contains("keep") ? "Unkeep" : "Keep")
+                </button>
+            </b>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_tagMessage))
+    {
+        <div class="notice">@_tagMessage</div>
+    }
+
+    <div class="row">
+        @if (IsRunning(session.State))
+        {
+            <button class="btn danger" @onclick="() => StopAsync(session.Id)">Stop</button>
+        }
+        else
+        {
+            <button class="btn ghost" @onclick="() => DeleteAsync(session.Id)">Delete session</button>
+        }
+        <button class="btn ghost" @onclick="() => RefreshDetailAsync()">Refresh</button>
+    </div>
+
+    <h2>Thread</h2>
+    <div class="transcript">
+        @{
+            // ⚠️ The stored log renders through the same normaliser as the live run view, so the two cannot drift
+            // into showing the same run differently. Old sessions have no step number and fall back to one group.
+            //
+            // ⚠️ CARRY EVERY FIELD. This projection rebuilt each event from a list of the fields it meant to
+            // keep, and the list was written before `Turn` existed — so every event reached the tree with
+            // turn 0 and a continued thread's steps merged into the previous turn's. That is the same defect
+            // as SessionStore.Trim and SessionReplay, one layer up: a copy that enumerates fields drops the
+            // next one added. Steps RESTART at 1 each run, so without the turn they cannot be told apart.
+            var tree = SessionTree.Build(session.Events.Select(e => new TranscriptEvent
+            {
+                Step = e.Step,
+                Turn = e.Turn,
+                Role = e.Role,
+                State = e.State,
+                Message = e.Message,
+                Success = e.Success,
+                Kind = e.Kind,
+                ToolName = e.ToolName
+            }));
+        }
+        <SessionTranscript Tree="tree" />
+    </div>
+
+    @* ⚠️ The prompt box BELONGS AT THE BOTTOM. A thread reads top to bottom, so the place you speak next is where
+       the conversation ends — putting it above the transcript made continuing feel like filling in a form first
+       and reading afterwards. *@
+    @if (!IsRunning(session.State))
+    {
+        <div class="panel form">
+            <div class="row">
+                <input class="grow" placeholder="Say something else in this thread" @bind="_continuePrompt"
+                       title="The agent keeps everything already said in this thread, tool results included, so a further prompt continues the same work rather than starting over." />
+                <button class="btn" disabled="@((string.IsNullOrWhiteSpace(_continuePrompt) && _continueAttachments.Count == 0) || _continuing)"
+                        @onclick="() => ContinueAsync()">
+                    @(_continuing ? "Running..." : "Continue thread")
+                </button>
+            </div>
+
+            @* Files ride the continued turn as bare references, same as the run page. The picker names the
+               connection this session's agent uses so the hosted warning is right. *@
+            <AttachPicker Paths="_continueAttachments"
+                         Changed="OnContinueAttachmentsChanged"
+                         ConnectionId="@_selectedConnectionId"
+                         Disabled="@_continuing" />
+        </div>
+    }
+
+    @* ⚠️ The continued exchange renders through the SAME component as the transcript above, so it arrives looking
+       like the rest of the conversation. Cleared in ContinueAsync's finally once the stored log carries the turn. *@
+    @if (_continueEvents.Count > 0)
+    {
+        <SessionTranscript Tree="SessionTree.Build(_continueEvents)" />
+    }
+
+    @if (_continueUpdates.Count > 0)
+    {
+        <div class="panel">
+            @foreach (var (text, css) in _continueUpdates)
+            {
+                <div class="small @css">@text</div>
+            }
+        </div>
+    }
+}
+
+@code {
+    [Parameter] public string SessionId { get; set; }
+
+    private List<SessionRow> _sessions = new();
+
+    // Paging state. The list can run to hundreds of threads; one page of rows keeps the DOM (and the
+    // Blazor diff) small, and the property below is what the table renders.
+    private static readonly int[] PageSizes = { 25, 50, 100 };
+    private int _pageSize = 25;
+    private int _page = 1;
+
+    private int PageCount => _sessions.Count == 0 ? 1 : (_sessions.Count + _pageSize - 1) / _pageSize;
+    private int ShowingFrom => _sessions.Count == 0 ? 0 : ((_page - 1) * _pageSize) + 1;
+    private int ShowingTo => Math.Min(_page * _pageSize, _sessions.Count);
+
+    private IEnumerable<SessionRow> PagedSessions =>
+        _sessions.Skip((_page - 1) * _pageSize).Take(_pageSize);
+
+    private void GoToPage(int page)
+    {
+        _page = Math.Clamp(page, 1, PageCount);
+    }
+
+    private void ChangePageSize(string value)
+    {
+        if (!int.TryParse(value, out int size) || size <= 0)
+            return;
+
+        // Keep the first row on screen where it was, so changing the size does not silently move
+        // the reader to a different part of the list.
+        int firstVisible = (_page - 1) * _pageSize;
+        _pageSize = size;
+        _page = Math.Clamp((firstVisible / _pageSize) + 1, 1, PageCount);
+    }
+
+    private List<string> _agentIds = new();
+    private SessionDetail _selected;
+    private string _agentFilter = "";
+    private string _error;
+    private int _runningCount;
+    private Timer _timer;
+    private bool _busy;
+
+    /// <summary>The route parameter the current view was built for.</summary>
+    private const string NOT_LOADED = "\u0000";
+
+    private string _loadedSessionId = NOT_LOADED;
+
+    /// <summary>
+    /// Tags to filter by, comma separated. Blank means every thread.
+    /// </summary>
+    private string _tagFilter = string.Empty;
+
+    /// <summary>Threads tagged "hidden" stay out of the list unless this is set.</summary>
+    private bool _showHidden;
+
+    /// <summary>Armed state for the bulk delete: it takes two clicks.</summary>
+    private bool _confirmTagDelete;
+
+    private string _tagMessage = string.Empty;
+
+    /// <summary>The tag list shown on the detail page.</summary>
+    private string _tagEdit = string.Empty;
+
+    /// <summary>The tags in use with a count each.</summary>
+    private List<TagCountRow> _allTags = new();
+
+    /// <summary>Prompt for a further turn of the open thread.</summary>
+    private string _continuePrompt = string.Empty;
+
+    /// <summary>
+    /// Files attached to the NEXT turn of the open thread, as PATHS inside the engine's roots — the same
+    /// bare-reference shape the run page sends. The engine resolves them at the call.
+    /// </summary>
+    private List<string> _continueAttachments = new();
+
+    /// <summary>
+    /// The proxy connection the continued turn will use: the open session's agent's first selection, read
+    /// from the engine so the attach picker can warn (or not) by connection type. Empty means unknown, which
+    /// the picker treats as hosted.
+    /// </summary>
+    private string _selectedConnectionId = string.Empty;
+
+    /// <summary>Which agent <see cref="_selectedConnectionId"/> was read for, so a detail refresh does not re-ask every tick.</summary>
+    private string _connectionAgentId = string.Empty;
+
+    private bool _continuing;
+
+    private List<(string Text, string Css)> _continueUpdates = new();
+
+    /// <summary>
+    /// The continued exchange's events, in the same shape the transcript uses, so a continuation is rendered by the
+    /// SAME component as the rest of the conversation rather than as a flat list of lines.
+    /// ⚠️ Cleared once <c>RefreshDetailAsync</c> has brought the turn into the stored log, or it would show twice.
+    /// </summary>
+    private List<TranscriptEvent> _continueEvents = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAgentIdsAsync();
+
+        // Keep the page live: a running thread should be readable as it grows.
+        _timer = new Timer(async _ => await TickAsync(), null, 3000, 3000);
+    }
+
+    /// <summary>
+    /// Load on route change, not just on first render.
+    ///
+    /// /sessions and /sessions/{id} are the same component, so arriving from the
+    /// list only changes a parameter — OnInitializedAsync never runs again and the
+    /// page would sit on the list with a detail URL.
+    /// </summary>
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedSessionId == SessionId)
+            return;
+
+        _loadedSessionId = SessionId;
+        _error = null;
+
+        if (string.IsNullOrWhiteSpace(SessionId))
+        {
+            _selected = null;
+            await RefreshListAsync();
+        }
+        else
+        {
+            await RefreshDetailAsync();
+        }
+    }
+
+    private async Task TickAsync()
+    {
+        if (_busy)
+            return;
+
+        try
+        {
+            if (_selected != null)
+            {
+                if (!IsRunning(_selected.State))
+                    return;
+
+                await RefreshDetailAsync();
+            }
+            else if (_runningCount > 0)
+            {
+                await RefreshListAsync();
+            }
+        }
+        catch
+        {
+            // A background refresh must never take the circuit down.
+        }
+    }
+
+    private async Task LoadAgentIdsAsync()
+    {
+        try
+        {
+            _agentIds = (await Host.ListAgentsAsync()).Select(a => a.Id).ToList();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not list agents: {exc.Message}";
+        }
+    }
+
+    private async Task RefreshListAsync()
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+
+        try
+        {
+            _sessions = await Host.ListSessionsAsync(_agentFilter ?? "", _showHidden, SplitTags(_tagFilter));
+
+            // A filter can shrink the list under the current page; clamp rather than render an empty page.
+            _page = Math.Clamp(_page, 1, PageCount);
+
+            _runningCount = _sessions.Count(s => IsRunning(s.State));
+            _error = null;
+
+            await RefreshTagCountsAsync();
+
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not list sessions: {exc.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// A comma or space separated tag list, as typed by a person.
+    /// </summary>
+    private static IEnumerable<string> SplitTags(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return Array.Empty<string>();
+
+        return text.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                   .Select(t => t.Trim())
+                   .Where(t => t.Length > 0)
+                   .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The tags in use with a count each, so the filter can be offered rather
+    /// than guessed.
+    /// </summary>
+    private async Task RefreshTagCountsAsync()
+    {
+        try
+        {
+            _allTags = await Host.ListSessionTagsAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not list tags: {exc.Message}";
+        }
+    }
+
+    private async Task FilterByTagAsync(string tag)
+    {
+        _tagFilter = tag;
+        _tagMessage = string.Empty;
+
+        await RefreshListAsync();
+    }
+
+    /// <summary>
+    /// Delete every thread carrying the tag. The engine refuses to delete a
+    /// running one and says so, so a partial delete is never reported as a
+    /// complete one.
+    /// </summary>
+    private async Task DeleteByTagAsync()
+    {
+        _confirmTagDelete = false;
+
+        var tags = SplitTags(_tagFilter).ToList();
+
+        if (tags.Count == 0)
+            return;
+
+        try
+        {
+            var messages = new List<string>();
+
+            foreach (var tag in tags)
+            {
+                SessionOpResult deleted = await Host.DeleteSessionsByTagAsync(tag);
+
+                messages.Add(deleted.Ok ? $"{tag}: deleted" : $"{tag}: {deleted.Message}");
+            }
+
+            _tagMessage = string.Join(" · ", messages);
+
+            await RefreshListAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not delete by tag: {exc.Message}";
+        }
+    }
+
+    private async Task SaveTagsAsync(string sessionId)
+    {
+        try
+        {
+            SessionOpResult saved = await Host.SetSessionTagsAsync(sessionId, SplitTags(_tagEdit));
+
+            if (!saved.Ok)
+            {
+                _error = saved.Message;
+
+                return;
+            }
+
+            _error = null;
+            _tagMessage = saved.Message ?? string.Empty;
+
+            await RefreshDetailAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not save tags: {exc.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Add or remove one reserved tag, without disturbing the others.
+    /// </summary>
+    private async Task ToggleTagAsync(string sessionId, string tag)
+    {
+        var tags = SplitTags(_tagEdit).ToList();
+
+        if (tags.Any(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)))
+            tags.RemoveAll(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
+        else
+            tags.Add(tag);
+
+        _tagEdit = string.Join(", ", tags);
+
+        await SaveTagsAsync(sessionId);
+    }
+
+    /// <summary>
+    /// The prompt a continued turn carries: the text, plus one BARE REFERENCE per attached file. The engine
+    /// sniffs the MIME, sets the size and the sha256, and shrinks an over-budget image — the console sends a
+    /// path and nothing else.
+    /// </summary>
+    /// <summary>The picker changed the set — the Continue button reads it, so re-render.</summary>
+    private Task OnContinueAttachmentsChanged() => InvokeAsync(StateHasChanged);
+
+    /// <summary>
+    /// Send another prompt into the open thread. The engine resumes the stored
+    /// conversation, so the agent keeps everything already said — this is the
+    /// whole point of threads over one-shot runs.
+    /// </summary>
+    private Task ContinueAsync()
+    {
+        if (_selected == null || (string.IsNullOrWhiteSpace(_continuePrompt) && _continueAttachments.Count == 0) || _continuing)
+            return Task.CompletedTask;
+
+        return RunTurnAsync(_continuePrompt, _continueAttachments.ToList());
+    }
+
+    /// <summary>
+    /// Run the thread again from the conversation it already has — no new prompt, nothing added to the
+    /// history. This is for the case that actually happens: a run died (a timeout, a model that went
+    /// away) and the old workaround was to type "continue", which put a sentence into the record that
+    /// nobody meant to say. The engine treats an empty prompt on a known thread as exactly this.
+    /// </summary>
+    private Task RetryAsync()
+    {
+        if (_selected == null || _continuing)
+            return Task.CompletedTask;
+
+        return RunTurnAsync(string.Empty, new List<string>());
+    }
+
+    private async Task RunTurnAsync(string prompt, List<string> attachments)
+    {
+        var sessionId = _selected.Id;
+
+        _continuePrompt = string.Empty;
+        _continueAttachments.Clear();
+        _continuing = true;
+        _continueUpdates = new List<(string, string)>();
+        _continueEvents = new List<TranscriptEvent>();
+        _error = null;
+
+        // The files this turn carries, named in the live view. Each is a bare REFERENCE; the engine owns the
+        // bytes, the type and the size (see plans/START_HERE_engine_multimodal_plan.md).
+        foreach (var path in attachments)
+        {
+            _continueEvents.Add(new TranscriptEvent
+            {
+                Role = "user",
+                Message = $"Attached {System.IO.Path.GetFileName(path)} — {path}",
+                Kind = EventKind.Prompt
+            });
+        }
+
+        try
+        {
+            await foreach (RunUpdate update in Host.StartAgentAsync(_selected.AgentId, prompt, attachments,
+                                                                    sessionId, CancellationToken.None))
+            {
+                _continueUpdates.Add((
+                    string.IsNullOrWhiteSpace(update.Message) ? update.State : $"{update.State} — {update.Message}",
+                    update.Success ? string.Empty : "bad"));
+
+                // ⚠️ The same normaliser the transcript uses, fed live, so a continued exchange arrives looking like
+                // the rest of the conversation instead of its own flat list of lines.
+                _continueEvents.Add(new TranscriptEvent
+                {
+                    Step = update.Step,
+                    Role = SessionTree.RoleForLive(update.Kind, update.State, update.Message),
+                    State = update.State,
+                    Message = update.Message,
+                    Success = update.Success,
+                    Kind = update.Kind,
+                    ToolName = update.ToolName
+                });
+
+                await InvokeAsync(StateHasChanged);
+            }
+
+            _continueUpdates.Add(("[stream closed]", "muted"));
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not continue the thread: {exc.Message}";
+        }
+        finally
+        {
+            _continuing = false;
+
+            await RefreshDetailAsync();
+
+            // ⚠️ The stored log has the turn now, and the transcript above renders it. Keeping the live copy would
+            // show the same exchange twice.
+            _continueEvents.Clear();
+        }
+    }
+
+    /// <summary>True while a run is live on the open session — retrying then would start a second one.</summary>
+    private bool SessionRunning => _selected != null && IsRunning(_selected.State);
+
+    private async Task RefreshDetailAsync()
+    {
+        try
+        {
+            _selected = await Host.GetSessionAsync(SessionId);
+            _error = null;
+            _tagEdit = string.Join(", ", _selected.Tags);
+
+            // The connection the continued turn will use, so the attach picker can classify it. Read from
+            // the engine, because the session record names its agent but not that agent's model.
+            if (!string.Equals(_selected.AgentId, _connectionAgentId, StringComparison.OrdinalIgnoreCase))
+            {
+                _connectionAgentId = _selected.AgentId;
+                await LoadSelectedAgentConnectionAsync(_selected.AgentId);
+            }
+
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not load the session: {exc.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Which model the open session's agent will use for a further turn — its first selection, because that
+    /// is the one the engine reads. Only the id is kept: the picker asks the proxy for the URL and classifies
+    /// it with the estate's one locality rule.
+    /// </summary>
+    private async Task LoadSelectedAgentConnectionAsync(string agentId)
+    {
+        _selectedConnectionId = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(agentId))
+            return;
+
+        try
+        {
+            AgentRow agent = await Host.GetAgentAsync(agentId);
+
+            _selectedConnectionId = agent?.ConnectionId ?? string.Empty;
+        }
+        catch (Exception exc)
+        {
+            Console.Error.WriteLine($"Sessions page failed to read the agent's connection: {exc}");
+        }
+    }
+
+    private async Task OnFilterChangedAsync(ChangeEventArgs e)
+    {
+        _agentFilter = e.Value?.ToString() ?? "";
+        await RefreshListAsync();
+    }
+    private async Task StopAsync(string sessionId)
+    {
+        try
+        {
+            SessionOpResult stopped = await Host.StopOperationAsync(sessionId);
+
+            if (!stopped.Ok)
+                _error = stopped.Message;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not stop the session: {exc.Message}";
+        }
+
+        if (_selected != null)
+            await RefreshDetailAsync();
+        else
+            await RefreshListAsync();
+    }
+
+    private async Task DeleteAsync(string sessionId)
+    {
+        try
+        {
+            SessionOpResult deleted = await Host.DeleteSessionAsync(sessionId);
+
+            if (!deleted.Ok)
+            {
+                _error = deleted.Message;
+            }
+            else if (_selected != null && _selected.Id == sessionId)
+            {
+                _selected = null;
+                _error = null;
+
+                await InvokeAsync(StateHasChanged);
+
+                return;
+            }
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not delete the session: {exc.Message}";
+        }
+
+        await RefreshListAsync();
+    }
+
+    private static bool IsRunning(string state) =>
+        string.Equals(state, "Running", StringComparison.OrdinalIgnoreCase);
+
+    private static string StateCss(string state) =>
+        IsRunning(state) ? "ok"
+        : string.Equals(state, "Completed", StringComparison.OrdinalIgnoreCase) ? "ok"
+        : string.Equals(state, "Capped", StringComparison.OrdinalIgnoreCase) ? "warn"
+        : string.Equals(state, "Failed", StringComparison.OrdinalIgnoreCase) ? "bad"
+        : "off";
+
+    /// <summary>
+    /// The phrase for WHICH ceiling ended a capped run, so a row can say "Capped · step limit" rather than one
+    /// opaque word. ⚠️ Mirrors the engine's <c>ES.Proto.Engine.RunCap</c> (the enum is shared; the wording lives
+    /// with the display). A new member must be given a phrase here too — the default keeps it honest rather than
+    /// blank if one is missed.
+    /// </summary>
+    private static string CapPhrase(RunCap cap) => cap switch
+    {
+        RunCap.RunSteps => "step limit",
+        RunCap.ThreadSteps => "thread total",
+        RunCap.Deadline => "run deadline",
+        RunCap.WallCap => "wall clock",
+        RunCap.EmptyTurns => "empty turns",
+        RunCap.ConsecutiveFailures => "consecutive failures",
+        RunCap.RepeatedTurns => "no progress",
+        _ => "a limit",
+    };
+
+    private static string RoleCss(string role) => (role ?? "").ToLowerInvariant() switch
+    {
+        "user" => "role-user",
+        "agent" => "role-agent",
+        "tool" => "role-tool",
+        "plan" => "role-plan",
+        _ => "role-system"
+    };
+
+    private static string Truncate(string text, int max)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "";
+
+        text = text.Replace("\r", " ").Replace("\n", " ").Trim();
+
+        return text.Length <= max ? text : text.Substring(0, max) + "…";
+    }
+
+    /// <summary>
+    /// The engine writes timestamps as UTC ticks (Proto.Utilities.Now), while the
+    /// proto documents seconds — accept either rather than showing garbage.
+    /// </summary>
+    /// <summary>A plain link, so the engine's own download route does the work — no JavaScript, no circuit.</summary>
+    private static string DownloadHref(string path) =>
+        "/files/download?path=" + Uri.EscapeDataString(path ?? string.Empty);
+
+    private static string Fmt(DateTime? when) =>
+        when.HasValue ? when.Value.ToString("yyyy-MM-dd HH:mm:ss") + "Z" : "—";
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+    }
+}

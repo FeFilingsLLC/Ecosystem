@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+import "attributes.proto";
+import "clients.proto";
+import "config.proto";
+import "timekeeping.proto";
+
+option csharp_namespace = "ES.Proto.Tools";
+option java_package = "es.proto.tools";
+
+/* Tools
+ *
+ * A tool is one callable an agent can be handed, in two flavours:
+ *
+ *   * engine tools  - the ones the engine runs itself: reading a skill, and
+ *                     running a script a skill shipped.
+ *   * MCP tools     - discovered from the LLM proxy the agent is connected to.
+ *
+ * The list is read from THE AGENT'S OWN proxy connection, so it is what that
+ * agent would really be handed at run time, not an idealised global list. An
+ * agent with no proxy connection gets the engine's own tools only.
+ *
+ * NB: `Agent.tool_ids` is stored per agent but is NOT yet consulted when the
+ * worker builds its tool set — every agent currently gets every tool listed
+ * here. The field is the intended filter; enforcement is still to land. Until
+ * then this RPC is a truthful inventory, not an authority.
+ */
+
+// One tool an agent could be given
+message AgentTool {
+	string name = 1;         // the name the model calls, e.g. "run_skill_script"
+	string description = 2;  // what it does, shown in the console and to the model
+	string source = 3;       // "engine-local", or the MCP id it came from
+}
+
+// Tool list request
+message ToolListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string agentid = 3;      // whose proxy connection to read; empty = first agent
+}
+
+// Tool list response
+message ToolListReply {
+	Status status = 1;
+	repeated AgentTool tools = 2;
+}

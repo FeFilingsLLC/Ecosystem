@@ -1,0 +1,1351 @@
+﻿@page "/board"
+@inject ICentralHost Host
+
+<PageTitle>Ecosystem Central — Project board</PageTitle>
+
+<ServicePicker Kind="ServiceKind.ProjectBoard" Label="Board"
+               Tip="Which project board service this page reads and writes. The board speaks HTTP+JSON; the console calls it server-side, so the browser never needs a route to it." />
+
+<h1>Project board</h1>
+
+@if (Host.Active(ServiceKind.ProjectBoard) == null)
+{
+    <div class="notice bad">No project board is registered. Add one on the <a href="/services">Services</a> page.</div>
+}
+else
+{
+    <p class="muted small">
+        <span class="mono">@Host.Active(ServiceKind.ProjectBoard).Endpoint</span> —
+        <a href="/services" title="Add or remove board services">manage</a>
+    </p>
+
+    @* The board authenticates every call with a bearer token the console keeps in its own secrets
+       directory. It used to be creatable only over SSH, which left a fresh install with a Board page
+       that could not work and no way to fix it from here. *@
+    <div class="form-grid" style="margin:0 0 10px">
+        <span class="fg-label">Board token</span>
+
+        <div class="fg-all fg-inline">
+            @if (_token == null)
+            {
+                <span class="muted small">reading…</span>
+            }
+            else if (_token.Set)
+            {
+                <span class="pill ok mono" title="@_token.Path">@_token.Fingerprint</span>
+                <span class="muted small">@_token.Mode</span>
+            }
+            else
+            {
+                <span class="pill off" title="@_token.Path">not set</span>
+                <span class="muted small">@_token.Detail</span>
+            }
+
+            <input type="password" value="@_tokenInput" @onchange="e => _tokenInput = e.Value?.ToString() ?? string.Empty"
+                   placeholder="paste the board's token" autocomplete="new-password" style="min-width:20rem;max-width:26rem"
+                   title="Write-only: it is stored 0600 and never shown again. The fingerprint is what this console wrote." />
+
+            <button class="btn small" @onclick="SaveTokenAsync" disabled="@(_busy || _tokenInput.Length == 0)"
+                    title="Write the token to this console's secrets directory and reload the board">
+                Save token
+            </button>
+
+            @if (_token?.Set == true)
+            {
+                <button class="btn small ghost" @onclick="ClearTokenAsync" disabled="@_busy"
+                        title="Delete the token file. The board will refuse every call until a token is set again.">
+                    clear
+                </button>
+            }
+        </div>
+
+        @if (_tokenNote != null)
+        {
+            <span class="fg-label"></span>
+            <span class="fg-wide muted small">@_tokenNote</span>
+        }
+    </div>
+
+    @if (_error != null) { <div class="notice bad">@_error</div> }
+    @if (_message != null) { <div class="notice">@_message</div> }
+
+    @* Everything that only READS the board lives in one group, so the buttons that write are never
+       mistaken for a refresh. *@
+    <div class="toolbar">
+        <div class="toolbar-group">
+            <span class="group-label">View</span>
+            <button class="btn small" @onclick="ReloadAsync" disabled="@_busy" title="Read the board again">@(_busy ? "Working…" : "Refresh")</button>
+            <label class="checkrow inline" title="Show boards and cards that were archived instead of hiding them">
+                <input type="checkbox" checked="@_showArchived" @onchange="ToggleArchivedAsync" /> archived
+            </label>
+            @if (_board != null)
+            {
+                <button class="btn small ghost" @onclick="BackToBoards" title="Back to the list of boards">◀ all boards</button>
+            }
+        </div>
+    </div>
+
+    @if (_pending != null)
+    {
+        <div class="panel" style="border-color:#e5484d88;margin:0 0 12px">
+            <p style="margin:0 0 6px"><strong>@_pending.What</strong> — @_pending.Detail</p>
+            <div class="row" style="margin:0">
+                <span class="lbl">
+                    type <span class="mono">@_pending.Confirm</span> to confirm
+                </span>
+                <input value="@_confirmText" @onchange="e => _confirmText = e.Value?.ToString() ?? string.Empty"
+                       size="24" placeholder="(this cannot be undone)"
+                       title="The delete is permanent. Typing the name is what says you meant this one." />
+                <button class="btn danger small" disabled="@(_busy || !ConfirmMatches)" @onclick="ConfirmDeleteAsync">
+                    Delete permanently
+                </button>
+                <button class="btn ghost small" @onclick="CancelDelete" disabled="@_busy">Cancel</button>
+            </div>
+        </div>
+    }
+
+    @if (_cardId.HasValue)
+    {
+        <CardDetail CardId="_cardId.Value" BoardSlug="@(_board?.Slug)" OnChanged="ReloadAsync" OnClose="CloseCard" />
+    }
+    else if (_board == null)
+    {
+        <table class="grid">
+            <thead>
+                <tr>
+                    <th title="The board's stable name, used in the URL">Slug</th>
+                    <th>Name</th>
+                    <th title="What this board is for">Description</th>
+                    <th title="Live cards on the board">Cards</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (BoardLine line in _boards)
+                {
+                    <tr>
+                        <td class="mono small">@line.Board.Slug</td>
+                        <td>
+                            @line.Board.Name
+                            @if (line.Board.Archived) { <span class="pill off" title="Archived — hidden from the pickers and the service's own lists">archived</span> }
+                        </td>
+                        <td class="muted small">@line.Board.Description</td>
+                        <td class="small">@line.Cards</td>
+                        <td class="actions">
+                            <button class="btn small ghost" @onclick="() => OpenAsync(line.Board)" disabled="@_busy" title="Show this board">Open</button>
+                            @if (line.Board.Archived)
+                            {
+                                <button class="btn small ghost" @onclick="() => SetBoardArchivedAsync(line.Board, false)" disabled="@_busy" title="Restore this board">Restore</button>
+                            }
+                            else
+                            {
+                                <button class="btn small ghost" @onclick="() => SetBoardArchivedAsync(line.Board, true)" disabled="@_busy" title="Archive this board, keeping its cards">Archive</button>
+                            }
+                            <button class="btn small ghost" @onclick="() => AskDeleteBoard(line.Board)" disabled="@_busy"
+                                    title="Delete this board and its cards permanently — cannot be undone">Delete</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div class="panel form">
+            <div class="row">
+                <span class="lbl">New board</span>
+                <input placeholder="slug" @bind="_newBoardSlug" size="14" title="Lower-case, stable; it appears in the URL" />
+                <input placeholder="name" @bind="_newBoardName" size="22" title="What you call it" />
+                <input placeholder="description" @bind="_newBoardDescription" class="grow" title="What this board is for (optional)" />
+                <button class="btn" @onclick="AddBoardAsync" disabled="@_busy" title="Create the board">Add board</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="row" style="align-items:baseline;gap:12px">
+            <h2 style="margin:0">@_board.Name</h2>
+            <span class="mono small muted">@_board.Slug</span>
+            @if (_board.Archived) { <span class="pill off" title="Archived — restore it to work on it again">archived</span> }
+        </div>
+
+        @* Three groups, in the order a person thinks: this board's identity, what goes INTO it, and the
+           one thing that cannot be undone. The delete sits apart from Archive on purpose: they look
+           similar and mean opposite things. *@
+        <div class="toolbar">
+            <div class="toolbar-group">
+                <span class="group-label">Board</span>
+                <input value="@_boardName" @onchange="e => _boardName = e.Value?.ToString()" size="20"
+                       title="Rename this board (applies with Save)" />
+                <button class="btn small ghost" @onclick="RenameBoardAsync" disabled="@_busy" title="Apply the new name">Save name</button>
+                @if (_board.Archived)
+                {
+                    <button class="btn small ghost" @onclick="() => SetBoardArchivedAsync(_board, false)" disabled="@_busy"
+                            title="Bring this board back into the pickers and lists">Restore board</button>
+                }
+                else
+                {
+                    <button class="btn small ghost" @onclick="() => SetBoardArchivedAsync(_board, true)" disabled="@_busy"
+                            title="Archive this board, keeping its cards — reversible">Archive board</button>
+                }
+            </div>
+
+            <div class="toolbar-group">
+                <span class="group-label">Engines</span>
+                @* ⚠️ The board's engine list is connection configuration, not board content: adding one writes
+                   engines.json and the board reads it on the next call, so nothing here restarts anything. *@
+                <button class="btn small ghost" @onclick="ToggleEnginesAsync" disabled="@_busy"
+                        title="The engines this board may dispatch agents to">@(_enginesOpen ? "Hide engines ▴" : "Engines ▾")</button>
+            </div>
+
+            <div class="toolbar-group">
+                <span class="group-label">Tiers</span>
+                @* ⚠️ The tier map decides which agents may do which class of work. It is edited HERE and not on the
+                   engine because this is the page that can show the model behind each agent id — and it is
+                   stored beside engines.json on the board, which is what enforces it. *@
+                <button class="btn small ghost" @onclick="ToggleTiersAsync" disabled="@_busy"
+                        title="Which agents may do mechanical, standard and design work">@(_tiersOpen ? "Hide tiers ▴" : "Tiers ▾")</button>
+            </div>
+
+            <div class="toolbar-group">
+                <span class="group-label">Add</span>
+                <input placeholder="new column" @bind="_newColumnName" size="14" title="A column for this board" />
+                <button class="btn small" @onclick="AddColumnAsync" disabled="@_busy" title="Add the column">+ column</button>
+            </div>
+
+            <div class="toolbar-group danger">
+                <span class="group-label">Danger</span>
+                <button class="btn small danger" disabled="@_busy" @onclick="() => AskDeleteBoard(_board)"
+                        title="Delete this board and every card on it — permanent, cannot be undone">
+                    Delete board…
+                </button>
+            </div>
+        </div>
+
+        @if (_enginesOpen)
+        {
+            <div class="panel" style="margin:0 0 12px">
+                <div class="toolbar" style="margin:0 0 8px">
+                    <div class="toolbar-group">
+                        <span class="group-label">Where agents run</span>
+                        <span class="muted small">
+                            A card names one of these and its agent comes from that engine's roster.
+                            “this engine” is the one the board was started against — it cannot be removed or edited here.
+                        </span>
+                        <button class="btn small ghost" @onclick="LoadEnginesAsync" disabled="@_busy" title="Read the list again">Refresh</button>
+                    </div>
+                </div>
+
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>Engine</th>
+                            <th title="host:port the board dials — the engine's gRPC port, 9797 unless a TLS listener is used">Endpoint</th>
+                            <th>State</th>
+                            <th>Test</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (BoardEngineRow engine in _engines)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@engine.Label</strong>
+                                    <span class="mono small muted">@engine.Id</span>
+                                </td>
+                                <td class="mono small">@engine.Endpoint</td>
+                                <td>
+                                    @if (engine.IsDefault)
+                                    {
+                                        <span class="pill off" title="The engine the service was started against (BOARD_ENGINE_HOST/_PORT)">started with</span>
+                                    }
+                                    else if (engine.Enabled)
+                                    {
+                                        <span class="pill ok">on</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="pill warn" title="Switched off: cards cannot be dispatched to it">off</span>
+                                    }
+                                </td>
+                                <td class="small">
+                                    @if (_engineStatus.TryGetValue(engine.Id, out string status))
+                                    {
+                                        <span class="@(status.StartsWith("no answer") ? "error" : "muted")">@status</span>
+                                    }
+                                </td>
+                                <td class="actions">
+                                    <button class="btn small ghost" @onclick="() => ProbeEngineAsync(engine)" disabled="@_busy"
+                                            title="Ask this engine for its agent roster">test</button>
+                                    @if (!engine.IsDefault)
+                                    {
+                                        <button class="btn small ghost" @onclick="() => StartEditEngine(engine)" disabled="@_busy"
+                                                title="Change its label, address or whether it is offered">edit</button>
+                                        <button class="btn small ghost" @onclick="() => RemoveEngineAsync(engine)" disabled="@_busy"
+                                                title="Remove it — refused while a card or burn still names it">remove</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                <div class="toolbar" style="margin-bottom:0">
+                    <div class="toolbar-group">
+                        <span class="group-label">@(_editingEngineId == null ? "Add" : "Edit")</span>
+                        <input placeholder="id (dozen-prod)" value="@_engineId" disabled="@(_editingEngineId != null)"
+                               @onchange="e => _engineId = e.Value?.ToString() ?? string.Empty" size="14"
+                               title="What a card stores. 2–32 characters of a-z, 0-9 and '-'. It cannot change later." />
+                        <input placeholder="label" value="@_engineLabel" @onchange="e => _engineLabel = e.Value?.ToString() ?? string.Empty"
+                               size="14" title="What you see in the pickers" />
+                        <input placeholder="host or container" value="@_engineHost" @onchange="e => _engineHost = e.Value?.ToString() ?? string.Empty"
+                               size="16" title="Address or container name the board dials" />
+                        <input placeholder="9797" value="@_enginePort" @onchange="e => _enginePort = e.Value?.ToString() ?? string.Empty"
+                               size="5" title="The engine's gRPC port — 9797 plaintext; 9798 is the TLS listener and will not answer this" />
+                        <label class="checkrow inline" title="Switched off means the board refuses to dispatch to it">
+                            <input type="checkbox" checked="@_engineEnabled"
+                                   @onchange="e => _engineEnabled = e.Value is bool on && on" /> offered
+                        </label>
+                    </div>
+
+                    <div class="toolbar-group">
+                        <span class="group-label">Do</span>
+                        <button class="btn small" @onclick="SaveEngineAsync" disabled="@_busy">@(_editingEngineId == null ? "Add engine" : "Save engine")</button>
+                        @if (_editingEngineId != null)
+                        {
+                            <button class="btn small ghost" @onclick="CancelEditEngine" disabled="@_busy">Stop editing</button>
+                        }
+                    </div>
+                </div>
+
+                @if (_engineError != null) { <p class="notice bad" style="margin:8px 0 0">@_engineError</p> }
+            </div>
+        }
+
+        @if (_tiersOpen)
+        {
+            <div class="panel" style="margin:0 0 12px">
+                <div class="toolbar" style="margin:0 0 8px">
+                    <div class="toolbar-group">
+                        <span class="group-label">Which agent may do what</span>
+                        <span class="muted small">
+                            A card labelled with a tier is routed to an agent ticked here, and refused if it names one
+                            that is not. A tier with nobody ticked refuses rather than widening to any agent.
+                            Unlabelled cards are untouched.
+                        </span>
+                        <button class="btn small ghost" @onclick="LoadTiersAsync" disabled="@_busy" title="Read the map again">Refresh</button>
+                    </div>
+                </div>
+
+                @* ⚠️ One engine at a time: an agent id belongs to an engine, and two engines can both run a
+                   software-1. The map itself holds every engine's pairs; this picker decides which slice
+                   the table shows and the ticks edit. *@
+                <div class="toolbar" style="margin:0 0 8px">
+                    <div class="toolbar-group">
+                        <span class="group-label">Engine</span>
+                        <select value="@_tierEngine" @onchange="ChangeTierEngineAsync" title="Which engine's agents this table shows">
+                            @foreach (BoardEngineRow engine in _tierEngines)
+                            {
+                                <option value="@engine.Id">@engine.Label — @engine.Endpoint</option>
+                            }
+                        </select>
+                        <span class="muted small">
+                            Tiers are stored per engine; a card is routed on the engine it names.
+                        </span>
+                    </div>
+                </div>
+
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>Agent</th>
+                            <th title="The model behind the agent — the thing a tier is really about">Model</th>
+                            <th title="Cards assigned to it right now, across every board">Load</th>
+                            @foreach (string tier in TierNames)
+                            {
+                                <th title="@TierHint(tier)">@tier</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (AgentFactRow agent in _agentFacts)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@agent.Name</strong>
+                                    <span class="mono small muted">@agent.Id</span>
+                                    @if (!string.IsNullOrWhiteSpace(agent.Description))
+                                    {
+                                        <div class="muted small">@agent.Description</div>
+                                    }
+                                </td>
+                                <td class="small">
+                                    @if (string.IsNullOrWhiteSpace(agent.Model))
+                                    {
+                                        <span class="muted">no model</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mono">@agent.Model</span>
+                                        @if (!string.IsNullOrWhiteSpace(agent.Proxy))
+                                        {
+                                            <span class="muted small"> on @agent.Proxy</span>
+                                        }
+                                    }
+                                </td>
+                                <td class="small">@agent.LiveCards</td>
+                                @foreach (string tier in TierNames)
+                                {
+                                    <td>
+                                        <input type="checkbox" checked="@InTier(tier, agent.Id)"
+                                               @onchange="e => ToggleTier(tier, agent.Id, e.Value)" />
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                @if (_agentFacts.Count == 0)
+                {
+                    <p class="muted small">No agents are on the engines this board knows.</p>
+                }
+
+                <div class="toolbar" style="margin-bottom:0">
+                    <div class="toolbar-group">
+                        <span class="group-label">Do</span>
+                        <button class="btn small" @onclick="SaveTiersAsync" disabled="@_busy">Save tiers</button>
+                        <span class="muted small">@_tierStatus</span>
+                    </div>
+                </div>
+
+                @if (_tierError != null) { <p class="notice bad" style="margin:8px 0 0">@_tierError</p> }
+            </div>
+        }
+
+        @if (_board.Description != null && _board.Description.Length > 0)
+        {
+            <p class="muted small">@_board.Description</p>
+        }
+
+        @if (_columns != null)
+        {
+            <BurnPanel BoardSlug="@_board.Slug" Columns="_columns.Select(g => g.Column).ToList()" OnChanged="ReloadAsync" />
+        }
+
+        @if (_columns == null)
+        {
+            <p class="muted">Loading…</p>
+        }
+        else
+        {
+            <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+                @foreach (ColumnGroup group in _columns)
+                {
+                    <div class="panel @(group.Column.Archived ? "muted" : "")" style="min-width:260px;flex:1">
+                        <div class="row" style="margin-bottom:8px">
+                            <input class="col-name" value="@group.Column.Name"
+                                   @onchange="e => RenameColumnAsync(group.Column, e.Value?.ToString())"
+                                   title="Rename this column (applies when you leave the field)" />
+                        </div>
+
+                        @* Order · archive · delete, smallest to largest consequence. ⚠️ Delete is offered
+                           only on a column the board will actually let go of — an empty one — because the
+                           service refuses the rest; a button that can only fail is a button that teaches
+                           people the UI is broken. *@
+                        <div class="row" style="margin:0 0 8px;gap:4px">
+                            <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
+                                    title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">◀</button>
+                            <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
+                                    title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">▶</button>
+                            @if (group.Column.Archived)
+                            {
+                                <button class="btn small ghost" disabled="@_busy" title="Restore this column"
+                                        @onclick="() => SetColumnArchivedAsync(group.Column, false)">restore</button>
+                            }
+                            else
+                            {
+                                <span class="lbl small" style="margin-left:6px">column</span>
+                                <button class="btn small ghost" disabled="@_busy" title="Archive this column (refused while it holds cards)"
+                                        @onclick="() => SetColumnArchivedAsync(group.Column, true)">archive</button>
+                                <button class="btn small ghost" disabled="@(_busy || group.Cards.Count > 0)"
+                                        title="@(group.Cards.Count > 0 ? "Move or delete its cards first — a column is never emptied by deleting it" : "Delete this column permanently")"
+                                        @onclick="() => AskDeleteColumn(group.Column)">delete</button>
+                            }
+                        </div>
+
+                        @foreach (CardLine line in group.Cards)
+                        {
+                            <div class="card-row @(line.Card.Archived ? "muted" : "")">
+                                <div class="card-line">
+                                    @* The number the API, the agents and the burn notes all use — visible without
+                                       opening the card. *@
+                                    <span class="card-id" title="Card number — what the API and the agents call it">#@line.Card.Id</span>
+                                    <button class="btn small ghost card-link"
+                                            title="Open this card: description, notes, links, events, attachments"
+                                            @onclick="() => OpenCard(line.Card)">@line.Card.Title</button>
+                                    @if (line.Card.Archived)
+                                    {
+                                        <span class="pill off" title="Archived — restore it to work on it again">archived</span>
+                                        <button class="btn small ghost" disabled="@_busy" title="Restore this card"
+                                                @onclick="() => SetCardArchivedAsync(line.Card, false)">restore</button>
+                                    }
+                                </div>
+
+                                @* Where the card will run and who it will run as — the two things the board's
+                                   own card shows as chips, so the console does not hide them. *@
+                                <div class="card-foot">
+                                    <div class="card-chips">
+                                        @if (!string.IsNullOrWhiteSpace(line.Card.AssignedAgentId))
+                                        {
+                                            <span class="pill off" title="Assigned agent">@line.Card.AssignedAgentId</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(line.Card.EngineId) && line.Card.EngineId != "default")
+                                        {
+                                            <span class="pill warn" title="Engine this card's agent lives on">engine: @line.Card.EngineId</span>
+                                        }
+                                    </div>
+
+                                    @* Two groups, right-aligned: where the card GOES, and what happens to the
+                                       card itself. They used to be one run of six glyphs, so "move right" and
+                                       "delete" sat shoulder to shoulder. *@
+                                    <div class="card-actions">
+                                        <div class="group">
+                                            <span class="g-label">move</span>
+                                            <button class="btn small ghost" disabled="@(_busy || line.Index == 0)"
+                                                    title="Move up within this column" @onclick="() => ReorderCardAsync(group, line, -1)">▲</button>
+                                            <button class="btn small ghost" disabled="@(_busy || line.Index >= group.Cards.Count - 1)"
+                                                    title="Move down within this column" @onclick="() => ReorderCardAsync(group, line, 1)">▼</button>
+                                            <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
+                                                    title="Move to the previous column" @onclick="() => MoveCardAsync(line.Card, group.PreviousId)">◀</button>
+                                            <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
+                                                    title="Move to the next column" @onclick="() => MoveCardAsync(line.Card, group.NextId)">▶</button>
+                                        </div>
+
+                                        @if (!line.Card.Archived)
+                                        {
+                                            <div class="group">
+                                                <span class="g-label">card</span>
+                                                <button class="btn small ghost" disabled="@_busy" title="Archive this card — reversible"
+                                                        @onclick="() => SetCardArchivedAsync(line.Card, true)">archive</button>
+                                                <button class="btn small ghost" disabled="@_busy"
+                                                        title="Delete this card permanently, with its notes, links and attachments"
+                                                        @onclick="() => AskDeleteCard(line.Card)">delete</button>
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+
+                        <div class="row" style="margin-top:10px">
+                            <input placeholder="new card" value="@Draft(group.Column.Id)"
+                                   @onchange="e => SetDraft(group.Column.Id, e.Value?.ToString())"
+                                   size="16" title="Title of a new card in this column" />
+                            <button class="btn small" @onclick="() => AddCardAsync(group.Column)" disabled="@_busy" title="Add the card">+</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    }
+}
+
+@code {
+    private sealed record BoardLine(BoardRow Board, int Cards);
+    private sealed record CardLine(CardRow Card, int Index);
+    private sealed record ColumnGroup(ColumnRow Column, int Index, long PreviousId, long NextId, List<CardLine> Cards);
+
+    private List<BoardLine> _boards = new();
+    private BoardRow _board;
+    private long? _cardId;
+    private List<ColumnGroup> _columns;
+
+    private BoardTokenStatus _token;
+    private string _tokenInput = string.Empty;
+    private string _tokenNote;
+
+    private string _error;
+    private string _message;
+    private bool _busy;
+    private bool _showArchived;
+
+    private string _boardName = string.Empty;
+    private string _newBoardSlug = string.Empty;
+    private string _newBoardName = string.Empty;
+    private string _newBoardDescription = string.Empty;
+    private string _newColumnName = string.Empty;
+    private readonly Dictionary<long, string> _cardDrafts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        LoadToken();
+        await LoadBoardsAsync();
+    }
+
+    /// <summary>The secret name comes from the selected row; a row with none talks to its board without a token.</summary>
+    private void LoadToken()
+    {
+        string secret = Host.Active(ServiceKind.ProjectBoard)?.TokenSecret;
+
+        _token = string.IsNullOrWhiteSpace(secret)
+            ? new BoardTokenStatus(false, null, null, null,
+                "this board row has no TokenSecret — it is spoken to without a token")
+            : Host.ReadBoardToken(secret);
+
+        _tokenNote = _token.Set
+            ? $"stored at {_token.Path} · 0600"
+            : $"the board's own copy is {BoardTokenHint()} on the board's box";
+    }
+
+    private string BoardTokenHint() =>
+        Host.Active(ServiceKind.ProjectBoard)?.Port == 59796
+            ? "`cat /rt/appData/projects/token` (or `state/projects/token` in a container stack)"
+            : "whatever the board wrote on its box";
+
+    private async Task SaveTokenAsync()
+    {
+        string secret = Host.Active(ServiceKind.ProjectBoard)?.TokenSecret;
+
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            _tokenNote = "this board row has no TokenSecret, so there is nowhere to put a token";
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            _token = Host.SaveBoardToken(secret, _tokenInput);
+            _tokenInput = string.Empty;
+
+            _tokenNote = _token.Set
+                ? $"saved — fingerprint {_token.Fingerprint} at {_token.Path}"
+                : _token.Detail;
+
+            if (_token.Set)
+                await ReloadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ClearTokenAsync()
+    {
+        string secret = Host.Active(ServiceKind.ProjectBoard)?.TokenSecret;
+
+        if (string.IsNullOrWhiteSpace(secret)) return;
+
+        _busy = true;
+
+        try
+        {
+            Host.ClearBoardToken(secret);
+            LoadToken();
+            _tokenNote = "token cleared — the board will refuse every call until one is set again";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        LoadToken();
+
+        if (_board != null) await OpenAsync(_board);
+        else await LoadBoardsAsync();
+    }
+
+    // ---------------------------------------------------------------- reads
+
+    private async Task LoadBoardsAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            List<BoardRow> boards = await api.ListBoardsAsync(_showArchived);
+
+            // The service's board list carries no card count, so the count is read from the cards.
+            // Asking per board is a handful of requests and is honest; inventing a number is not.
+            List<Task<int>> counts = boards
+                .Select(async b => (await api.ListCardsAsync(b.Slug, includeArchived: false)).Count)
+                .ToList();
+
+            int[] counted = await Task.WhenAll(counts);
+
+            _boards = boards.Select((b, i) => new BoardLine(b, counted[i])).ToList();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the boards: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OpenAsync(BoardRow board)
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            _board = board;
+            _boardName = board.Name;
+
+            List<ColumnRow> columns = await api.ListColumnsAsync(board.Slug, _showArchived);
+            List<CardRow> cards = await api.ListCardsAsync(board.Slug, _showArchived);
+
+            // Cards are a separate read from columns — the columns payload does NOT nest them — so the
+            // groups are built here rather than assumed present in the column JSON.
+            _columns = columns
+                .Select((column, index) => new ColumnGroup(
+                    column, index,
+                    index > 0 ? columns[index - 1].Id : 0,
+                    index < columns.Count - 1 ? columns[index + 1].Id : 0,
+                    cards.Where(c => c.ColumnId == column.Id)
+                         .Select((c, i) => new CardLine(c, i)).ToList()))
+                .ToList();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read [{board.Slug}]: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task BackToBoards()
+    {
+        _board = null;
+        _columns = null;
+        await LoadBoardsAsync();
+    }
+
+    // ---------------------------------------------------------------- boards
+
+    private async Task AddBoardAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newBoardSlug) || string.IsNullOrWhiteSpace(_newBoardName))
+        {
+            _error = "a board needs a slug and a name";
+            return;
+        }
+
+        if (await RunAsync("Add board", api => api.CreateBoardAsync(_newBoardSlug.Trim(), _newBoardName.Trim(), _newBoardDescription)))
+        {
+            _newBoardSlug = _newBoardName = _newBoardDescription = string.Empty;
+            await LoadBoardsAsync();
+        }
+    }
+
+    private async Task RenameBoardAsync()
+    {
+        if (_board == null || string.IsNullOrWhiteSpace(_boardName) || _boardName == _board.Name) return;
+
+        if (await RunAsync("Rename board", api => api.UpdateBoardAsync(_board, _boardName.Trim(), _board.Description)))
+            await OpenAsync(_board with { Name = _boardName.Trim() });
+    }
+
+    private async Task SetBoardArchivedAsync(BoardRow board, bool archive)
+    {
+        if (await RunAsync(archive ? "Archive board" : "Restore board", api => api.SetBoardArchivedAsync(board, archive)))
+        {
+            if (_board != null && _board.Id == board.Id && archive) await BackToBoards();
+            else await (_board != null ? OpenAsync(board with { Archived = archive }) : LoadBoardsAsync());
+        }
+    }
+
+    private async Task ToggleArchivedAsync(ChangeEventArgs args)
+    {
+        _showArchived = args.Value is bool on && on;
+
+        if (_board != null) await OpenAsync(_board);
+        else await LoadBoardsAsync();
+    }
+
+    // ---------------------------------------------------------------- delete (permanent)
+
+    /// <summary>
+    /// What is about to be destroyed, and the word that says you meant it. The board service refuses a
+    /// delete whose `confirm` does not name the target, so this is the page doing the same thing earlier
+    /// and more visibly: not a yes/no, but the name typed back.
+    /// </summary>
+    private sealed record PendingDelete(string Kind, long Id, string Confirm, string What, string Detail,
+                                        BoardRow Board, ColumnRow Column, CardRow Card);
+
+    private PendingDelete _pending;
+    private string _confirmText = string.Empty;
+
+    private bool ConfirmMatches =>
+        _pending != null
+        && string.Equals(_confirmText?.Trim(), _pending.Confirm, StringComparison.OrdinalIgnoreCase);
+
+    private void AskDeleteBoard(BoardRow board)
+    {
+        int cards = _board != null && _board.Id == board.Id && _columns != null
+            ? _columns.Sum(g => g.Cards.Count)
+            : _boards.FirstOrDefault(l => l.Board.Id == board.Id)?.Cards ?? 0;
+
+        _pending = new PendingDelete("board", board.Id, board.Slug,
+                                     $"Delete board “{board.Name}” ({board.Slug})?",
+                                     $"Its {cards} card(s), every column, note, link and attachment file go with it. "
+                                     + "Archive would keep all of this and can be undone.",
+                                     board, null, null);
+        _confirmText = string.Empty;
+    }
+
+    private void AskDeleteColumn(ColumnRow column)
+    {
+        _pending = new PendingDelete("column", column.Id, column.Name,
+                                     $"Delete column “{column.Name}”?",
+                                     "The column itself goes; it must be empty (the board refuses otherwise).",
+                                     _board, column, null);
+        _confirmText = string.Empty;
+    }
+
+    private void AskDeleteCard(CardRow card)
+    {
+        _pending = new PendingDelete("card", card.Id, card.Id.ToString(),
+                                     $"Delete card #{card.Id} “{card.Title}”?",
+                                     "Its notes, links and attachment files go with it. "
+                                     + "Archive hides the card instead and can be restored.",
+                                     _board, null, card);
+        _confirmText = string.Empty;
+    }
+
+    private void CancelDelete()
+    {
+        _pending = null;
+        _confirmText = string.Empty;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_pending == null || !ConfirmMatches) return;
+
+        PendingDelete pending = _pending;
+        string label = pending.Kind == "board" ? "Delete board"
+                     : pending.Kind == "column" ? "Delete column" : "Delete card";
+
+        bool done = await RunAsync(label, api => pending.Kind switch
+        {
+            "board" => api.DeleteBoardAsync(pending.Board, pending.Confirm),
+            "column" => api.DeleteColumnAsync(pending.Column, pending.Confirm),
+            _ => api.DeleteCardAsync(pending.Card, pending.Confirm)
+        });
+
+        _pending = null;
+        _confirmText = string.Empty;
+
+        if (!done) return;
+
+        // Back to the list after a board goes: the board this page was showing no longer exists, and a
+        // page that keeps rendering it is a page that lies.
+        if (pending.Kind == "board") await BackToBoards();
+        else await OpenAsync(_board);
+    }
+
+    // ---------------------------------------------------------------- engines
+
+    /// <summary>
+    /// The board's engine directory: the boxes it may dispatch an agent to. ⚠️ Two things a person gets
+    /// wrong here, so the panel says both: the id is what a card stores and cannot be changed later, and the
+    /// port is the engine's gRPC port (9797), not its TLS listener (9798), which will not answer this.
+    /// </summary>
+    private bool _enginesOpen;
+    private List<BoardEngineRow> _engines = new();
+    private readonly Dictionary<string, string> _engineStatus = new();
+    private string _editingEngineId;
+    private string _engineId = string.Empty;
+    private string _engineLabel = string.Empty;
+    private string _engineHost = string.Empty;
+    private string _enginePort = "9797";
+    private bool _engineEnabled = true;
+    private string _engineError;
+
+    private async Task ToggleEnginesAsync()
+    {
+        _enginesOpen = !_enginesOpen;
+        _engineError = null;
+
+        if (_enginesOpen) await LoadEnginesAsync();
+        else CancelEditEngine();
+    }
+
+    private async Task LoadEnginesAsync()
+    {
+        _busy = true;
+        _engineError = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            _engines = await api.ListEnginesAsync();
+        }
+        catch (Exception exc)
+        {
+            _engineError = $"Could not read the engines: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartEditEngine(BoardEngineRow engine)
+    {
+        _editingEngineId = engine.Id;
+        _engineId = engine.Id;
+        _engineLabel = engine.Label;
+        _engineEnabled = engine.Enabled;
+        _engineError = null;
+
+        // The endpoint comes back as "host:port"; split it so the form shows the two halves a person edits.
+        string endpoint = engine.Endpoint ?? string.Empty;
+        int colon = endpoint.LastIndexOf(':');
+
+        _engineHost = colon > 0 ? endpoint.Substring(0, colon) : endpoint;
+        _enginePort = colon > 0 ? endpoint.Substring(colon + 1) : "9797";
+    }
+
+    private void CancelEditEngine()
+    {
+        _editingEngineId = null;
+        _engineId = _engineLabel = _engineHost = string.Empty;
+        _enginePort = "9797";
+        _engineEnabled = true;
+        _engineError = null;
+    }
+
+    private async Task SaveEngineAsync()
+    {
+        _engineError = null;
+
+        if (!int.TryParse(_enginePort, out int port) || port <= 0 || port > 65535)
+        {
+            _engineError = "the port must be a number between 1 and 65535 — an engine's gRPC port is 9797";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_engineHost))
+        {
+            _engineError = "the engine needs a host or container name the board can dial";
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            if (_editingEngineId == null)
+            {
+                BoardEngineRow added = await api.AddEngineAsync(_engineId.Trim(), _engineLabel.Trim(),
+                                                                _engineHost.Trim(), port);
+                _message = $"Added engine [{added.Id}] at {added.Endpoint} — press test to ask it for its roster.";
+            }
+            else
+            {
+                BoardEngineRow saved = await api.EditEngineAsync(_editingEngineId, _engineLabel.Trim(),
+                                                                 _engineHost.Trim(), port, _engineEnabled);
+                _message = $"Saved engine [{saved.Id}] at {saved.Endpoint}.";
+            }
+
+            // An address change invalidates the cached roster on the service; the pickers must not keep
+            // offering the old one.
+            _engineStatus.Remove(_editingEngineId ?? _engineId.Trim());
+
+            CancelEditEngine();
+            await LoadEnginesAsync();
+            await OpenAsync(_board);
+        }
+        catch (Exception exc)
+        {
+            _engineError = Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ProbeEngineAsync(BoardEngineRow engine)
+    {
+        _busy = true;
+        _engineStatus[engine.Id] = "asking…";
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            (bool ok, List<string> agents, string error) = await api.ProbeEngineAsync(engine.Id);
+
+            _engineStatus[engine.Id] = ok
+                ? $"{agents.Count} agent(s): " + string.Join(", ", agents.Take(6))
+                  + (agents.Count > 6 ? " …" : string.Empty)
+                : "no answer: " + (error ?? "refused");
+        }
+        catch (Exception exc)
+        {
+            _engineStatus[engine.Id] = "no answer: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemoveEngineAsync(BoardEngineRow engine)
+    {
+        _busy = true;
+        _engineError = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            await api.RemoveEngineAsync(engine.Id);
+
+            _message = $"Removed engine [{engine.Id}].";
+            _engineStatus.Remove(engine.Id);
+
+            await LoadEnginesAsync();
+            await OpenAsync(_board);
+        }
+        catch (Exception exc)
+        {
+            // The board refuses while a card or burn still names it, and its sentence says so.
+            _engineError = Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------------------------------------------------------------- tiers
+
+    static readonly string[] TierNames = { "mechanical", "standard", "design" };
+
+    static string TierHint(string tier) => tier switch
+    {
+        "mechanical" => "the answer is already in the card; no judgement",
+        "standard" => "implement a written brief; the decisions are made",
+        "design" => "the SHAPE is the work — a wrong answer here costs months",
+        _ => tier
+    };
+
+    private bool _tiersOpen;
+    private List<AgentFactRow> _agentFacts = new();
+    private Dictionary<string, List<TierEntryRow>> _tierMap = new(StringComparer.OrdinalIgnoreCase);
+    private List<BoardEngineRow> _tierEngines = new();
+    private string _tierEngine = "default";
+    private string _tierError;
+    private string _tierStatus;
+
+    private async Task ToggleTiersAsync()
+    {
+        _tiersOpen = !_tiersOpen;
+        _tierError = null;
+
+        if (_tiersOpen) await LoadTiersAsync();
+    }
+
+    private async Task LoadTiersAsync()
+    {
+        _busy = true;
+        _tierError = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            _tierMap = await api.GetTiersAsync();
+
+            if (_tierEngines.Count == 0)
+                _tierEngines = await api.ListEnginesAsync();
+
+            if (_tierEngines.Count == 0)
+                _tierEngines = new List<BoardEngineRow> { new("default", "this engine", string.Empty, true, true) };
+
+            if (!_tierEngines.Any(e => string.Equals(e.Id, _tierEngine, StringComparison.OrdinalIgnoreCase)))
+                _tierEngine = _tierEngines[0].Id;
+
+            _agentFacts = await api.ListAgentFactsAsync(_tierEngine);
+
+            _tierStatus = _agentFacts.Count + " agent(s) on " + _tierEngine + ".";
+        }
+        catch (Exception exc)
+        {
+            _tierError = $"Could not read the tiers: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private bool InTier(string tier, string agentId) =>
+        _tierMap.TryGetValue(tier, out List<TierEntryRow> agents)
+        && agents.Any(a => string.Equals(a.Engine, _tierEngine, StringComparison.OrdinalIgnoreCase)
+                           && string.Equals(a.Agent, agentId, StringComparison.OrdinalIgnoreCase));
+
+    private void ToggleTier(string tier, string agentId, object value)
+    {
+        if (!_tierMap.TryGetValue(tier, out List<TierEntryRow> agents))
+            _tierMap[tier] = agents = new List<TierEntryRow>();
+
+        agents.RemoveAll(a => string.Equals(a.Engine, _tierEngine, StringComparison.OrdinalIgnoreCase)
+                              && string.Equals(a.Agent, agentId, StringComparison.OrdinalIgnoreCase));
+
+        if (value is bool on && on)
+            agents.Add(new TierEntryRow(_tierEngine, agentId));
+    }
+
+    /// <summary>Switch the engine the table shows. ⚠️ The ticks already made are kept: they belong to the
+    /// other engine's slice and are saved with the rest of the map.</summary>
+    private async Task ChangeTierEngineAsync(ChangeEventArgs args)
+    {
+        string chosen = args.Value?.ToString();
+
+        if (string.IsNullOrWhiteSpace(chosen) || string.Equals(chosen, _tierEngine, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _tierEngine = chosen;
+        await LoadTierAgentsAsync();
+    }
+
+    private async Task LoadTierAgentsAsync()
+    {
+        _busy = true;
+        _tierError = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            _agentFacts = await api.ListAgentFactsAsync(_tierEngine);
+            _tierStatus = _agentFacts.Count + " agent(s) on " + _tierEngine + ".";
+        }
+        catch (Exception exc)
+        {
+            _tierError = $"Could not read the agents on engine [{_tierEngine}]: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveTiersAsync()
+    {
+        _busy = true;
+        _tierError = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return;
+
+            // Every tier is sent, empty included: an absent key would read as "no opinion" and leave a tick
+            // the person has just cleared sitting in the file.
+            Dictionary<string, List<TierEntryRow>> sending = TierNames.ToDictionary(
+                tier => tier,
+                tier => _tierMap.TryGetValue(tier, out List<TierEntryRow> agents)
+                    ? agents.ToList()
+                    : new List<TierEntryRow>(),
+                StringComparer.OrdinalIgnoreCase);
+
+            _tierMap = await api.SaveTiersAsync(sending);
+
+            _message = "Tiers saved — " + string.Join(" · ", TierNames.Select(tier =>
+                tier + ": "
+                + (_tierMap.TryGetValue(tier, out List<TierEntryRow> agents) && agents.Count > 0
+                    ? string.Join(", ", agents.Select(a => a.Engine == "default" ? a.Agent : a.Engine + "/" + a.Agent))
+                    : "nobody")));
+        }
+        catch (Exception exc)
+        {
+            _tierError = Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------------------------------------------------------------- columns
+
+    private async Task AddColumnAsync()
+    {
+        if (_board == null || string.IsNullOrWhiteSpace(_newColumnName)) return;
+
+        if (await RunAsync("Add column", api => api.CreateColumnAsync(_board.Slug, _newColumnName.Trim())))
+        {
+            _newColumnName = string.Empty;
+            await OpenAsync(_board);
+        }
+    }
+
+    private async Task RenameColumnAsync(ColumnRow column, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name == column.Name) return;
+
+        if (await RunAsync("Rename column", api => api.RenameColumnAsync(column, name.Trim())))
+            await OpenAsync(_board);
+    }
+
+    /// <summary>
+    /// The service orders columns by Position and breaks a tie by id, so sending a target INDEX can
+    /// leave the column where it was. Step just past the neighbour and let the service renumber.
+    /// </summary>
+    private async Task MoveColumnAsync(ColumnGroup group, int direction)
+    {
+        int neighbour = group.Index + direction;
+        if (_columns == null || neighbour < 0 || neighbour >= _columns.Count) return;
+
+        long position = _columns[neighbour].Column.Position + direction;
+
+        if (await RunAsync("Move column", api => api.MoveColumnAsync(group.Column, position)))
+            await OpenAsync(_board);
+    }
+
+    private async Task SetColumnArchivedAsync(ColumnRow column, bool archive)
+    {
+        if (await RunAsync(archive ? "Archive column" : "Restore column", api => api.SetColumnArchivedAsync(column, archive)))
+            await OpenAsync(_board);
+    }
+
+    // ---------------------------------------------------------------- cards
+
+    private string Draft(long columnId) => _cardDrafts.TryGetValue(columnId, out string text) ? text : string.Empty;
+
+    private void SetDraft(long columnId, string text) => _cardDrafts[columnId] = text ?? string.Empty;
+
+    private async Task AddCardAsync(ColumnRow column)
+    {
+        string title = Draft(column.Id);
+
+        if (_board == null || string.IsNullOrWhiteSpace(title)) return;
+
+        if (await RunAsync("Add card", api => api.CreateCardAsync(_board.Slug, column.Id, title.Trim(),
+                string.Empty, string.Empty,
+                // A card written here starts on the engine the board was started with and carries no tier;
+                // the card's own editor is where a different engine or a tier is chosen.
+                "default", string.Empty, null, Array.Empty<long>())))
+        {
+            _cardDrafts[column.Id] = string.Empty;
+            await OpenAsync(_board);
+        }
+    }
+
+    private async Task MoveCardAsync(CardRow card, long columnId)
+    {
+        if (columnId == 0) return;
+
+        // position null = the end of the target column, which is what "move right" means.
+        if (await RunAsync("Move card", api => api.MoveCardAsync(card, columnId, null)))
+            await OpenAsync(_board);
+    }
+
+    /// <summary>Reordering inside a column steps just past its neighbour, for the same tie-break reason.</summary>
+    private async Task ReorderCardAsync(ColumnGroup group, CardLine line, int direction)
+    {
+        int neighbour = line.Index + direction;
+        if (neighbour < 0 || neighbour >= group.Cards.Count) return;
+
+        long position = group.Cards[neighbour].Card.Position + direction;
+
+        if (await RunAsync("Reorder card", api => api.MoveCardAsync(line.Card, line.Card.ColumnId, position)))
+            await OpenAsync(_board);
+    }
+
+    private async Task SetCardArchivedAsync(CardRow card, bool archive)
+    {
+        if (await RunAsync(archive ? "Archive card" : "Restore card", api => api.SetCardArchivedAsync(card, archive)))
+            await OpenAsync(_board);
+    }
+
+    // ---------------------------------------------------------------- card detail
+
+    private Task OpenCard(CardRow card)
+    {
+        _cardId = card.Id;
+        return Task.CompletedTask;
+    }
+
+    private async Task CloseCard()
+    {
+        _cardId = null;
+        await ReloadAsync();
+    }
+
+    // ---------------------------------------------------------------- plumbing
+
+    private IBoardHost Open()
+    {
+        try
+        {
+            return Host.OpenBoard();
+        }
+        catch (Exception exc)
+        {
+            _error = Short(exc);
+            return null;
+        }
+    }
+
+    /// <summary>Every write goes through here: one place that reports, one place that clears the notice.</summary>
+    private async Task<bool> RunAsync(string what, Func<IBoardHost, Task> action)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return false;
+
+            await action(api);
+            _message = $"{what}: done.";
+            return true;
+        }
+        catch (Exception exc)
+        {
+            _error = $"{what} failed: {Short(exc)}";
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

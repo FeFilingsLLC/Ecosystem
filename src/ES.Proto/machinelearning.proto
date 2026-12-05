@@ -1,0 +1,17 @@
+﻿syntax = "proto3";
+
+option csharp_namespace = "ES.Proto.MachineLearning";
+option java_package = "es.proto.machinelearning";
+
+// Timestamp in seconds
+//  since the Epoch
+message EvaluationCompleteArgs {
+	bool issuccessful = 1;
+	string evaluationresult = 2;
+}
+
+message Network {
+	string networkid = 1;
+	string networkdata = 2;
+	string memberid = 3;
+}

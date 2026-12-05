@@ -1,0 +1,67 @@
+@page "/browse"
+@using ES.KB.Index
+@using ES.KB.Options
+@using ES.KB.Repo
+@inject SqliteKbIndex Index
+@inject KbWriteService Writes
+@inject KbOptions Options
+
+<PageTitle>Browse — FeFilings knowledge base</PageTitle>
+
+<h1>Browse</h1>
+
+@if (_error is not null)
+{
+    <p class="bad">@_error</p>
+}
+@if (CanWrite)
+{
+    <p class="small dim">
+        Every document below is editable — open one to change it, or
+        <a href="/new">create a new one</a>.
+    </p>
+}
+
+<p class="small dim">@_docs.Count document(s), from the index.</p>
+
+@foreach (var group in _docs.GroupBy(d => d.Path.Contains('/') ? d.Path.Split('/')[0] : "(root)"))
+{
+    <div class="panel">
+        <h2>@group.Key <span class="small dim">@group.Count()</span></h2>
+        <table>
+            <tbody>
+                @foreach (var d in group.OrderBy(x => x.Path))
+                {
+                    <tr>
+                        <td>
+                            <a href="@($"/view?path={Uri.EscapeDataString(d.Path)}")">@d.Path</a>
+                            <div class="small dim">@d.Title</div>
+                        </td>
+                        <td class="small dim" style="text-align:right">@d.Bytes B</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<DocRow> _docs = new();
+    private string? _error;
+
+    private bool CanWrite => Writes.WriteAllowed(false).Allowed;
+
+    protected override void OnInitialized()
+    {
+        try { _docs = Index.Manifest().ToList(); }
+        catch (Exception e) { _error = e.Message; }
+    }
+
+    private string Actor()
+        => Writes.Actor(Ctx?.Request.Headers[Options.UserHeader]);
+
+    // Public because Blazor requires component parameters to be public. The value is
+    // the circuit's INITIAL request, which is where Nginx's X-KB-User lives.
+    [Microsoft.AspNetCore.Components.CascadingParameter]
+    public Microsoft.AspNetCore.Http.HttpContext? Ctx { get; set; }
+}

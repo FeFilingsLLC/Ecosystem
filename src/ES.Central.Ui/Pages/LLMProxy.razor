@@ -1,0 +1,369 @@
+@page "/llmproxy"
+@inject IProxyConnectionHost Connections
+
+@*
+    The models the LLM proxy itself serves: url, key, model, context window, cost.
+
+    ⚠️ This is the CONNECTIONS section of the page only. Call behaviour, MCP tool servers and the chat playground
+    share that page and still live at /llmproxy/legacy — the chat playground is console-only anyway (mobile chat
+    was retired), and the MCP editor was retired with it.
+*@
+
+<PageTitle>Ecosystem Central — LLM proxy</PageTitle>
+
+@* ⚠️ WHICH PROXY. The page used to show whatever proxy was last selected and never said so, so a single-connection
+   proxy's page (the EVO-X2 instance) read as "the proxy serves one model". The picker names it and switches it. *@
+<ServicePicker Kind="ServiceKind.LlmProxy" Label="Proxy"
+               Tip="Which LLM proxy's connections these are. Each instance keeps its own list." />
+
+<h1>LLM proxy</h1>
+
+<p class="lede">
+    The connections this proxy serves, and the model each one routes to. A connection names one model — the
+    proxy asks for that model whatever a caller sends — so the proxy serves as many models as it has
+    connections. Which of them an agent uses is the engine's routing page, not this one.
+</p>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="row">
+    <button class="btn ghost" @onclick="LoadAsync" disabled="@_busy">Refresh</button>
+    <button class="btn" @onclick="StartNew" disabled="@_busy">Add a connection</button>
+    <NavLink href="/llmproxy/legacy" class="btn small ghost" style="text-decoration:none;margin-left:auto"
+             title="Call behaviour, MCP tool servers and the chat playground">call behaviour, MCP, chat</NavLink>
+</div>
+
+@*
+    ⚠️ The panel is shown by `_editing`, not by `_draft != null`. A `@bind` on a text input keeps its setter
+    lambda alive after the panel is removed, so the browser's parting `change` event lands on a null `_draft`
+    and the NullReferenceException kills the whole Blazor circuit — the page died on a successful Save.
+*@
+@if (_editing)
+{
+    <div class="panel form">
+        <div class="row" style="margin-top:0">
+            <span class="lbl">@(_draft.IsNew ? "New connection" : "Editing " + _draft.Id)</span>
+            <button class="btn small ghost" @onclick="Cancel" style="margin-left:auto">cancel</button>
+        </div>
+
+        <div class="row">
+            <span class="lbl">URL</span>
+            <input class="grow mono" @bind="_draft.Url" placeholder="https://api.example.com/v1/chat/completions" />
+        </div>
+
+        <div class="row">
+            <span class="lbl">Key</span>
+            <input class="grow" type="password" @bind="_draft.ApiKey" placeholder="empty for a local model" />
+            <button class="btn small ghost" @onclick="FetchModelsAsync" disabled="@_busy"
+                    title="Ask the provider what models this URL and key can reach">fetch models</button>
+        </div>
+
+        <div class="row">
+            <span class="lbl">Model</span>
+            <input class="grow mono" @bind="_draft.Model" placeholder="the provider's model id" />
+        </div>
+
+        @if (_models.Count > 0)
+        {
+            <div class="row">
+                <span class="lbl">Offered</span>
+                <div style="flex:1">
+                    @foreach (RemoteModelRow model in _models.Take(40))
+                    {
+                        <button class="btn small ghost" style="margin:1px" @onclick="() => PickModel(model)"
+                                title="@(model.ContextWindow > 0 ? $"{model.ContextWindow:N0} tokens" : "no window declared")">
+                            @model.Id
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        <div class="row">
+            <span class="lbl">Context</span>
+            <input @bind="_draft.ContextWindow" placeholder="tokens" style="width:12em" />
+            <span class="muted small">blank = the engine's default</span>
+        </div>
+
+        <div class="row">
+            <span class="lbl">Note</span>
+            <input class="grow" @bind="_draft.Description" placeholder="What this connection is for" />
+        </div>
+
+        <div class="row">
+            <button class="btn" @onclick="SaveAsync" disabled="@_busy">@(_draft.IsNew ? "Add" : "Save")</button>
+            @if (!_draft.IsNew)
+            {
+                <button class="btn ghost" @onclick="RefreshWindowAsync" disabled="@_busy"
+                        title="Ask the provider for this model's context window and store it">refresh window</button>
+            }
+        </div>
+    </div>
+}
+
+@if (_rows.Count == 0)
+{
+    <p class="muted">@(_busy ? "Reading…" : "This proxy serves no connections.")</p>
+}
+else
+{
+    <div class="cards stack">
+        @foreach (ProxyRow row in _rows)
+        {
+            <div class="card">
+                @* ⚠️ THE HEADLINE IS THE CONNECTION, NOT ONE OF ITS MODELS. It used to be `row.Model`, which read as
+                   "this proxy connects to exactly one LLM" — the model is one thing a connection routes to, and the
+                   proxy serves as many models as it has connections. The id is what an agent selects, so it is
+                   shown beside the endpoint. *@
+                <div class="row" style="margin-top:0;flex-wrap:wrap;gap:8px">
+                    <strong>@Endpoint(row)</strong>
+                    <span class="muted small mono" title="The connection id an agent selects on the engine's routing page">@row.Id</span>
+                    @if (!string.IsNullOrWhiteSpace(row.Description))
+                    {
+                        <span class="muted small">@row.Description</span>
+                    }
+                </div>
+
+                <div class="muted small mono">@row.Url</div>
+
+                <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+                    <span class="lbl">Models</span>
+                    @* The list, not a caption: a connection routes to the model it names, and this is the one place
+                       the page can grow to more than one per connection without the layout lying about it. *@
+                    <span class="mono small">@row.Model</span>
+                    @if (row.ContextWindow > 0)
+                    {
+                        <span class="pill off">@row.ContextWindow.ToString("N0") ctx</span>
+                    }
+                    else
+                    {
+                        <span class="pill off" title="No window declared; the engine uses its default">default ctx</span>
+                    }
+                </div>
+
+                <div class="row">
+                    <button class="btn small" @onclick="() => StartEditAsync(row)" disabled="@_busy">Edit</button>
+                    <button class="btn small ghost" style="margin-left:auto" @onclick="() => RemoveAsync(row)"
+                            disabled="@_busy">
+                        @(_confirmRemove == row.Id ? "Really remove" : "Remove")
+                    </button>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<ProxyRow> _rows = new();
+    private List<RemoteModelRow> _models = new();
+    // Never null: the binders write through it even after the panel is gone.
+    private ProxyDraft _draft = new ProxyDraft();
+    private bool _editing;
+    private string _confirmRemove;
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            _rows = await Connections.ListAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the proxy's connections: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartNew()
+    {
+        _models.Clear();
+        _models.Clear();
+        _draft = new ProxyDraft { IsNew = true };
+        _editing = true;
+    }
+
+    /// <summary>⚠️ async Task, not async void: an exception in an async void handler is unobservable.</summary>
+    private async Task StartEditAsync(ProxyRow row)
+    {
+        _busy = true;
+        _error = null;
+        _models.Clear();
+
+        try
+        {
+            _draft = await Connections.DraftAsync(row.Id) ?? new ProxyDraft { Id = row.Id };
+            _editing = true;
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read that connection: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Cancel()
+    {
+        _editing = false;
+        _draft = new ProxyDraft();
+    }
+
+    private void PickModel(RemoteModelRow model)
+    {
+        _draft.Model = model.Id;
+
+        if (model.ContextWindow > 0)
+            _draft.ContextWindow = model.ContextWindow.ToString();
+    }
+
+    private async Task FetchModelsAsync()
+    {
+        if (!_editing || string.IsNullOrWhiteSpace(_draft.Url)) return;
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            _models = await Connections.RemoteModelsAsync(_draft.Url, _draft.ApiKey);
+
+            _message = _models.Count == 0
+                ? "That address answered but offered no models."
+                : $"{_models.Count} model(s) offered.";
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not list the models: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RefreshWindowAsync()
+    {
+        if (!_editing || _draft.IsNew) return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            int window = await Connections.RefreshContextWindowAsync(_draft.Id);
+
+            _draft.ContextWindow = window > 0 ? window.ToString() : string.Empty;
+            _message = window > 0 ? $"Context window: {window:N0} tokens." : "The provider declared no window.";
+
+            // ⚠️ Re-read the list as well: the proxy has just SAVED the number, and a card still showing the
+            // old one beside a box showing the new one reads like the save did not happen.
+            if (window > 0)
+                await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not refresh the window: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!_editing) return;
+
+        if (string.IsNullOrWhiteSpace(_draft.Url))
+        {
+            _error = "a connection needs a URL";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            bool adding = _draft.IsNew;
+            string id = await Connections.SaveAsync(_draft);
+
+            _message = (adding ? "Added " : "Saved ") + id + ".";
+
+            // Hide the panel and hand the binders a fresh object: hiding it is what stops the parting
+            // change event from writing into the draft that was just saved.
+            _editing = false;
+            _draft = new ProxyDraft();
+
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Save failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemoveAsync(ProxyRow row)
+    {
+        if (_confirmRemove != row.Id)
+        {
+            _confirmRemove = row.Id;
+            return;
+        }
+
+        _confirmRemove = null;
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Connections.RemoveAsync(row.Id);
+
+            _message = $"Removed {row.Id}.";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Remove refused: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+
+    /// <summary>
+    /// What names a connection: its endpoint (host, and the port when it is not 443/80), not the model and not
+    /// the whole chat-completions path. Falls back to the raw URL when it will not parse — an unparseable
+    /// address still has to identify its own row.
+    /// </summary>
+    private static string Endpoint(ProxyRow row)
+    {
+        if (Uri.TryCreate(row.Url, UriKind.Absolute, out Uri uri))
+            return uri.IsDefaultPort ? uri.Host : uri.Host + ":" + uri.Port;
+
+        return string.IsNullOrWhiteSpace(row.Url) ? row.Id : row.Url;
+    }
+}

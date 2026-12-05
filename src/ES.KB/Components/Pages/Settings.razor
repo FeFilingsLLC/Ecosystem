@@ -1,0 +1,417 @@
+@page "/settings"
+@rendermode InteractiveServer
+@inject IHttpClientFactory Http
+@inject NavigationManager Nav
+
+<PageTitle>Ask settings — knowledge base</PageTitle>
+
+<div class="spread">
+    <h1>Ask settings</h1>
+    <span class="small dim">where <span class="mono">ask</span> sends its question</span>
+</div>
+
+<p class="small dim">
+    Ask goes to the Ecosystem's <span class="mono">LLMProxy</span>, which owns the model: this page picks
+    <em>which proxy</em> and <em>which of its connections</em>, in the order they should be tried. Search is
+    not affected — it reads the index and needs no model.
+</p>
+
+@if (_message != null)
+{
+    <p class="@(_error ? "bad" : "good") small">@_message</p>
+}
+
+<div class="panel">
+    @if (_candidates.Count > 0)
+    {
+        @* Remembered addresses, with what answered and when. The console calls the estate proxy "this box" and
+           this service has to call it a LAN address, so the only address worth offering is one dialled from here. *@
+        <div class="row">
+            <label for="known" class="small dim">Remembered</label>
+
+            <select id="known" @onchange="PickCandidate" style="flex:0 1 26rem"
+                    title="Addresses this box has already checked — the age is when that was true">
+                <option value="">pick a checked address…</option>
+                @foreach (CandidateDto c in _candidates)
+                {
+                    <option value="@($"{c.Host}:{c.Port}")">
+                        @(string.IsNullOrWhiteSpace(c.Name) ? "unnamed proxy" : c.Name) — @c.Host:@c.Port@(c.Reachable ? "  ✓" : "  ✗") @Age(c.CheckedAt)
+                    </option>
+                }
+            </select>
+
+            <button type="button" @onclick="CheckCandidatesAsync" disabled="@_busy"
+                    title="Dial each remembered address again and record what answers">Check now</button>
+        </div>
+    }
+
+    <div class="row">
+        <label for="host" class="small dim">Proxy</label>
+
+        <input id="host" type="text" value="@_host" @onchange="e => _host = e.Value?.ToString() ?? string.Empty"
+               placeholder="llmproxy" title="Host or service name of the LLMProxy — no scheme, no port" style="flex:0 1 16rem" />
+
+        <label for="port" class="small dim">Port</label>
+        <input id="port" type="text" value="@_portText" @onchange="e => _portText = e.Value?.ToString() ?? string.Empty"
+               size="6" title="The proxy's gRPC port" style="flex:0 0 5rem" />
+
+        @* Actions on the right, on their own baseline, so they never drift with the input widths. *@
+        <span style="flex:1 1 auto"></span>
+        <button type="button" @onclick="RefreshAsync" disabled="@_busy" title="Read the current settings again">Refresh</button>
+        <button type="button" @onclick="FetchConnectionsAsync" disabled="@_busy"
+                title="Ask the proxy for every connection it knows, so they can be picked rather than typed">
+            Load connections
+        </button>
+        <button type="button" class="primary" @onclick="SaveAsync" disabled="@_busy"
+                title="Write these to the knowledge base's settings file — no restart on either side">
+            Save
+        </button>
+    </div>
+
+    <div class="row small">
+        <span class="@(_reachable == true ? "good" : _reachable == false ? "bad" : "dim")">
+            @(_reachable == true ? "proxy reachable" : _reachable == false ? "proxy unreachable" : "not tested")
+        </span>
+        <span class="dim">·</span>
+        <span class="dim">
+            @(_connections.Count == 0
+                ? "no connection chosen — ask refuses with 503 and says so"
+                : $"{_connections.Count} connection(s) in the ladder")
+        </span>
+        <span class="dim">·</span>
+        <span class="dim" title="A proxy only says its name when it is new enough to send one">
+            @(_reachable == true
+                ? (string.IsNullOrWhiteSpace(_name) ? "answered, unnamed" : $"reached {_name}{(_version.Length > 0 ? " v" + _version : "")}")
+                : "no answer")
+        </span>
+        <span class="dim">·</span>
+        <span class="dim">
+            @(_fromFile ? "saved on this box" : "from the service configuration")
+        </span>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="spread">
+        <h2>Connections this knowledge base uses</h2>
+        <span class="small dim">
+            the models belong to the LLMProxy — this page only chooses which of the connections it serves are used,
+            and in what order. Add, edit or remove a connection on the <b>LLM Proxy</b> page.
+        </span>
+    </div>
+
+    @if (_connections.Count == 0)
+    {
+        <p class="small dim">Nothing in the ladder yet — load the proxy's connections and pick one.</p>
+    }
+    else
+    {
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:3rem">#</th>
+                    <th>Connection</th>
+                    <th>Model</th>
+                    <th style="width:11rem; text-align:right">Order · use</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (int i = 0; i < _connections.Count; i++)
+                {
+                    int index = i;
+                    string id = _connections[i];
+                    Known known = KnownFor(id);
+
+                    <tr>
+                        <td class="mono small">@(i + 1)</td>
+                        <td>
+                            <span title="@id">@known.Name</span>
+                            @if (known.Unknown)
+                            {
+                                <span class="small bad" title="The proxy does not name this connection">unrecognised</span>
+                            }
+                        </td>
+                        <td class="small dim">@known.Model</td>
+                        <td style="text-align:right; white-space:nowrap">
+                            <button type="button" @onclick="() => Move(index, -1)" disabled="@(index == 0)"
+                                    title="Try it sooner" style="padding:0.1rem 0.45rem">↑</button>
+                            <button type="button" @onclick="() => Move(index, 1)" disabled="@(index == _connections.Count - 1)"
+                                    title="Try it later" style="padding:0.1rem 0.45rem">↓</button>
+                            <button type="button" @onclick="() => Toggle(id)"
+                                    title="Stop using this connection. The proxy keeps it, and its model is unchanged."
+                                    style="padding:0.1rem 0.45rem">drop</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    @if (_available.Count > 0)
+    {
+        <div class="row" style="margin-top:0.9rem">
+            @* Every connection the proxy serves, and whether this KB uses it. Nothing here changes the proxy. *@
+            <span class="small dim">Served by the proxy</span>
+            @foreach (Known c in _available)
+            {
+                bool used = _connections.Contains(c.Id);
+                <button type="button" @onclick="() => Toggle(c.Id)"
+                        title="@(used ? "In use by this knowledge base — press to stop using it (the proxy keeps it)" : "Not used by this knowledge base — press to use it")"
+                        style="@(used ? "" : "opacity:0.55")">
+                    @(used ? "✓ " : "")@c.Name@(string.IsNullOrWhiteSpace(c.Model) ? "" : $" · {c.Model}")
+                </button>
+            }
+        </div>
+    }
+
+    @* Deliberately no "add by id": a connection this page cannot see is one the proxy is not serving, and typing
+       its id here would be inventing a model rather than choosing one. *@
+
+</div>
+
+<p class="small dim">
+    The console's Knowledge base page edits the same file through the same endpoint — one setting, two doors.
+</p>
+
+@code {
+    private string _host = string.Empty;
+    private string _portText = "59898";
+    private string _message;
+    private bool _error;
+    private bool _busy;
+    private bool? _reachable;
+    private bool _fromFile;
+    private string _name = string.Empty;
+    private string _version = string.Empty;
+    private List<CandidateDto> _candidates = new();
+
+    private List<string> _connections = new();
+    private List<Tier> _tiers = new();
+    private List<Known> _available = new();
+
+    private sealed record Tier(int Rank, string Id, string? Name, string? Model);
+
+    /// <summary>
+    /// What a person needs to see about a connection: the model it resolves to, and the proxy's own name for
+    /// it. The GUID is a key, not a label — it belongs in a tooltip.
+    /// </summary>
+    private sealed record Known(string Id, string Name, string Model, bool Unknown = false);
+
+    private Known KnownFor(string id)
+    {
+        Known found = _available.FirstOrDefault(a => a.Id == id);
+
+        if (found != null) return found;
+
+        Tier tier = _tiers.FirstOrDefault(t => t.Id == id);
+
+        if (tier != null)
+            return new Known(id, tier.Name ?? "connection", tier.Model ?? "model unknown");
+
+        return new Known(id, "unrecognised connection", "—", Unknown: true);
+    }
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+
+        try
+        {
+            var http = Http.CreateClient();
+            SettingsDto s = await http.GetFromJsonAsync<SettingsDto>(new Uri(new Uri(Nav.BaseUri), "api/ask-settings"));
+
+            if (s != null)
+            {
+                _host = s.Host;
+                _portText = s.Port.ToString();
+                _connections = s.Connections?.ToList() ?? new List<string>();
+                _tiers = s.Tiers?.Select(t => new Tier(t.Rank, t.Id, t.Name, t.Model)).ToList() ?? new List<Tier>();
+                _reachable = s.Reachable;
+                _fromFile = s.FromFile;
+                _name = s.Name ?? string.Empty;
+                _version = s.Version ?? string.Empty;
+                _candidates = s.Candidates ?? new List<CandidateDto>();
+            }
+        }
+        catch (Exception exc)
+        {
+            _error = true;
+            _message = "Could not read the settings: " + exc.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task FetchConnectionsAsync()
+    {
+        _busy = true;
+
+        try
+        {
+            var http = Http.CreateClient();
+            ConnectionsDto list = await http.GetFromJsonAsync<ConnectionsDto>(new Uri(new Uri(Nav.BaseUri), "api/ask-connections"));
+
+            _available = list?.Connections?
+                .Select(c => new Known(c.Id, string.IsNullOrWhiteSpace(c.Name) ? c.Model ?? "connection" : c.Name,
+                                       c.Model ?? "model unknown"))
+                .ToList() ?? new List<Known>();
+
+            _reachable = list?.Reachable ?? _reachable;
+            _message = _available.Count == 0
+                ? "The proxy listed no connections — add one on the LLM Proxy page first."
+                : $"{_available.Count} connection(s) offered by the proxy.";
+            _error = _available.Count == 0;
+        }
+        catch (Exception exc)
+        {
+            _error = true;
+            _message = "Could not list the proxy's connections: " + exc.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Toggle(string id)
+    {
+        if (_connections.Contains(id)) _connections.Remove(id);
+        else _connections.Add(id);
+    }
+
+    private void Move(int index, int delta)
+    {
+        int target = index + delta;
+
+        if (target < 0 || target >= _connections.Count) return;
+
+        (_connections[target], _connections[index]) = (_connections[index], _connections[target]);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _error = false;
+        _message = null;
+
+        try
+        {
+            var http = Http.CreateClient();
+
+            var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(Nav.BaseUri), "api/ask-settings"))
+            {
+                Content = JsonContent.Create(new
+                {
+                    host = _host,
+                    port = int.TryParse(_portText, out int p) ? p : 0,
+                    connections = _connections
+                })
+            };
+
+            // The service's own guard for a configuration change.
+            request.Headers.Add("X-KB-Settings", "1");
+
+            HttpResponseMessage response = await http.SendAsync(request);
+
+            _error = !response.IsSuccessStatusCode;
+            _message = _error
+                ? $"Refused: {await response.Content.ReadAsStringAsync()}"
+                : "Saved. Ask uses it on the next question — no restart on either side.";
+
+            await RefreshAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = true;
+            _message = "Could not save: " + exc.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private sealed record SettingsDto(string Host, int Port, List<string> Connections, bool FromFile, bool Reachable,
+                                      string? Name, string? Version, List<Tier> Tiers,
+                                      List<CandidateDto> Candidates);
+
+    private sealed record CandidateDto(string Host, int Port, bool Reachable, string? Name, string? Version, DateTime CheckedAt);
+
+    private static string Age(DateTime at)
+    {
+        if (at == default) return "";
+
+        TimeSpan gap = DateTime.UtcNow - at;
+
+        return gap.TotalMinutes < 1 ? "just now"
+             : gap.TotalHours < 1 ? $"{(int)gap.TotalMinutes} min ago"
+             : gap.TotalDays < 1 ? $"{(int)gap.TotalHours} h ago"
+             : $"{(int)gap.TotalDays} d ago";
+    }
+
+    private void PickCandidate(ChangeEventArgs e)
+    {
+        string value = e.Value?.ToString() ?? string.Empty;
+        int colon = value.LastIndexOf(':');
+
+        if (colon <= 0) return;
+
+        _host = value[..colon];
+        _portText = value[(colon + 1)..];
+        _message = null;
+    }
+
+    /// <summary>Re-dial every remembered address and record what answers now.</summary>
+    private async Task CheckCandidatesAsync()
+    {
+        if (_candidates.Count == 0) return;
+
+        _busy = true;
+
+        try
+        {
+            var http = Http.CreateClient();
+
+            var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(Nav.BaseUri), "api/ask-settings/probe"))
+            {
+                Content = JsonContent.Create(new
+                {
+                    candidates = _candidates
+                        .Select(c => new { host = c.Host, port = c.Port, label = c.Name ?? string.Empty })
+                        .ToList()
+                })
+            };
+
+            request.Headers.Add("X-KB-Settings", "1");
+
+            HttpResponseMessage response = await http.SendAsync(request);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _error = true;
+                _message = "Could not check: " + await response.Content.ReadAsStringAsync();
+                return;
+            }
+
+            await RefreshAsync();
+
+            _message = $"Checked {_candidates.Count} address(es): {_candidates.Count(c => c.Reachable)} answered.";
+            _error = _candidates.All(c => !c.Reachable);
+        }
+        catch (Exception exc)
+        {
+            _error = true;
+            _message = "Could not check: " + exc.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+    private sealed record ConnectionDto(string Id, string? Name, string? Model);
+    private sealed record ConnectionsDto(bool Reachable, List<ConnectionDto> Connections);
+}

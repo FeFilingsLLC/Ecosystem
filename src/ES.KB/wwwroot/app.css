@@ -1,0 +1,338 @@
+/* FeFilings knowledge base — the same aged ledger the Project Board is kept in.
+ *
+ * The palette and the texture treatment are lifted from the board (ES.Projects) so the
+ * two services read as one estate rather than two products: a rendered-vellum ground,
+ * iron-gall rules, a wax accent, and the generated textures used as ground and margin —
+ * never as a repeating tile, because a generated texture is not seamless and tiling one
+ * draws a visible grid.
+ *
+ * Two additions to the board's palette, because a knowledge base has states a board does
+ * not: a leaf green for "fine" and an ochre for "note". Both are mixed to sit inside the
+ * same family rather than imported from a UI kit, and they only ever colour a word or a
+ * rule — never a surface a person has to read body text on.
+ *
+ * No icon glyphs anywhere: the estate's standing preference, and labels read better.
+ *
+ * ⚠️ Secondary text is --oxide, NOT --filings: filings grey measures 2.85:1 on this
+ * ground, which is below AA, and parchment is already the low-contrast choice. Filings
+ * stays for fills only.
+ */
+
+:root {
+  --vellum-light: #e8dcc0;
+  --vellum:       #d9c9a3;
+  --vellum-deep:  #cdb98d;
+  --ink:          #2b2318;
+  --iron-gall:    #4a3b2a;
+  --oxide:        #6b5a46;
+  --wax:          #8c2f24;
+  --filings:      #8a8579;
+
+  /* Knowledge-base states, mixed in the same family. */
+  --leaf:         #4f6b3a;
+  --ochre:        #8a6d3b;
+
+  --paper-line:   rgba(74, 59, 42, 0.22);
+  --paper-rule:   rgba(74, 59, 42, 0.35);
+  --paper-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 6px 14px rgba(43, 35, 24, 0.18);
+  --sheet:        rgba(255, 253, 248, 0.72);
+  --sheet-solid:  #f3ead4;
+
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --radius: 3px;
+}
+
+* { box-sizing: border-box; }
+
+/* An author `display` rule beats the user-agent's [hidden] { display: none }, so an
+   element hidden in the markup would otherwise still show the moment CSS gives it a
+   display. Say it once. */
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.5;
+  background-color: var(--vellum);
+  background-image:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 250, 235, 0.45), rgba(0, 0, 0, 0) 60%),
+    url("assets/vellum.jpg");
+  background-size: cover, cover;
+  background-attachment: fixed, fixed;
+  background-repeat: no-repeat;
+}
+
+/* The aged page, laid over everything at low opacity — decorative, never in the way. */
+.paper-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: url("assets/aged-overlay.jpg") center / cover no-repeat;
+  opacity: 0.3;
+  mix-blend-mode: multiply;
+}
+
+.wrap {
+  position: relative;
+  z-index: 1;
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1rem 1.4rem 4rem;
+}
+
+/* ---- masthead ------------------------------------------------------------------- */
+
+header {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.1rem;
+  flex-wrap: wrap;
+  position: relative;
+  padding-bottom: 0.7rem;
+  margin-bottom: 1.4rem;
+}
+
+header .brand {
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 3px double var(--wax);
+  padding-bottom: 0.1rem;
+}
+
+header .sub {
+  margin: 0.3rem 0 0;
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  color: var(--oxide);
+  letter-spacing: 0.02em;
+}
+
+header nav { display: flex; gap: 0.15rem; flex: 1; }
+
+header nav a {
+  font-family: var(--sans);
+  font-size: 0.82rem;
+  padding: 0.32rem 0.65rem;
+  border: 1px solid var(--paper-line);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: rgba(255, 252, 244, 0.35);
+  color: var(--iron-gall);
+  text-decoration: none;
+}
+
+header nav a:hover { background: rgba(255, 252, 244, 0.85); border-color: var(--iron-gall); color: var(--ink); }
+
+/* Iron filings along the margin: the rendered speckle cluster, keyed, repeated over the
+   rule. Drawn as a strip under the masthead rather than a full border so it reads as
+   wear rather than as a UI divider. */
+header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 12px;
+  background-image: url("assets/iron-speckle.png"), linear-gradient(180deg, var(--iron-gall), var(--iron-gall));
+  background-repeat: repeat-x, no-repeat;
+  background-position: left center, left bottom;
+  background-size: 150px auto, 100% 2px;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.seal-mark {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  transform: rotate(-6deg);
+  filter: drop-shadow(0 2px 3px rgba(43, 35, 24, 0.35));
+  flex: 0 0 auto;
+}
+
+footer {
+  border-top: 2px solid var(--iron-gall);
+  margin-top: 3rem;
+  padding-top: 0.6rem;
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  color: var(--oxide);
+  letter-spacing: 0.02em;
+}
+
+/* ---- type ----------------------------------------------------------------------- */
+
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: 0.01em; margin: 0 0 0.5rem; }
+h1 { font-size: 1.5rem; border-bottom: 3px double var(--wax); display: inline-block; padding-bottom: 0.1rem; }
+
+/* Blazor's FocusOnNavigate moves focus to the page's h1 on every navigation so a screen
+   reader starts at the heading. That is a programmatic focus, not a keyboard journey, so
+   the default ring is noise on every page load — and on parchment it reads as a stray box. */
+h1:focus { outline: none; }
+
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
+
+/* Links carry their affordance in the underline, so colour alone never has to say
+   "this is clickable" on a low-contrast ground. */
+a { color: var(--iron-gall); text-decoration: underline; text-decoration-color: var(--paper-rule); text-underline-offset: 2px; }
+a:hover { color: var(--wax); text-decoration-color: var(--wax); }
+
+/* ---- controls ------------------------------------------------------------------- */
+
+form.search { display: flex; gap: 0.45rem; flex-wrap: wrap; margin: 1.1rem 0 1.4rem; align-items: center; }
+
+input[type=text], input[type=search], select, textarea {
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  padding: 0.4rem 0.55rem;
+  color: var(--ink);
+  background: rgba(255, 253, 247, 0.75);
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  width: 100%;
+}
+
+input[type=search], input[type=text] { flex: 1 1 22rem; }
+
+input:focus, textarea:focus, select:focus { outline: 2px solid var(--oxide); outline-offset: 1px; }
+
+textarea {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 26rem;
+}
+
+button {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  padding: 0.42rem 0.8rem;
+  color: var(--ink);
+  background: linear-gradient(180deg, rgba(255, 252, 244, 0.9), rgba(232, 220, 192, 0.9));
+  border: 1px solid var(--oxide);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+button:hover { background: rgba(255, 252, 244, 1); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { border-color: var(--leaf); color: var(--leaf); font-weight: 600; }
+button.danger  { border-color: var(--wax);  color: var(--wax); }
+
+/* ---- the working surfaces ------------------------------------------------------- */
+
+.panel {
+  background: var(--sheet);
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  box-shadow: var(--paper-shadow);
+  padding: 0.85rem 1rem;
+  margin: 0.9rem 0;
+}
+
+.row    { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.spread { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+
+.dim   { color: var(--oxide); }
+.small { font-size: 0.85em; }
+.mono  { font-family: var(--mono); font-size: 0.9em; }
+
+/* A search hit is a ledger entry: ruled off on the left like a written entry, and it
+   lifts very slightly on hover so a long list stays scannable. */
+.hit {
+  background: rgba(255, 253, 248, 0.55);
+  border: 1px solid var(--paper-line);
+  border-left: 3px solid var(--oxide);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.7rem 0.5rem 0.85rem;
+  margin: 0.6rem 0;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-left-color 0.12s ease;
+}
+
+.hit:hover { transform: translateY(-1px); border-left-color: var(--wax); box-shadow: 0 4px 10px rgba(43, 35, 24, 0.18); }
+
+.hit .score { font-family: var(--sans); color: var(--oxide); font-size: 0.78em; }
+.snippet { color: var(--oxide); font-size: 0.95em; white-space: pre-wrap; }
+
+.note { color: var(--ochre); }
+.bad  { color: var(--wax); }
+.good { color: var(--leaf); }
+
+.answer { white-space: pre-wrap; }
+.sources { margin-top: 0.7rem; font-family: var(--sans); font-size: 0.82rem; color: var(--oxide); }
+.sources a { color: var(--oxide); }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; border-bottom: 1px dotted var(--paper-line); padding: 0.35rem 0.5rem; vertical-align: top; }
+th { font-family: var(--sans); font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--oxide); font-weight: 600; }
+
+/* ---- a rendered document -------------------------------------------------------- */
+
+article.md { line-height: 1.65; }
+
+article.md h1, article.md h2, article.md h3 { border-bottom: none; display: block; margin-top: 1.4rem; }
+article.md h1 { font-size: 1.45rem; border-bottom: 3px double var(--wax); display: inline-block; }
+
+/* A ruled sheet, so a quoting document still reads as quoted. */
+article.md blockquote {
+  border-left: 3px solid var(--paper-rule);
+  margin-left: 0;
+  padding-left: 0.9rem;
+  color: var(--oxide);
+  font-style: italic;
+}
+
+article.md pre {
+  background: rgba(255, 253, 247, 0.8);
+  border: 1px solid var(--paper-line);
+  border-left: 3px solid var(--oxide);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.8rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+
+article.md code { background: rgba(74, 59, 42, 0.08); padding: 0.1rem 0.3rem; border-radius: var(--radius); font-family: var(--mono); font-size: 0.9em; }
+article.md pre code { background: none; padding: 0; }
+article.md table { display: block; overflow-x: auto; }
+
+/* An image gets a paper frame, so a screenshot reads as a plate tipped into a ledger
+   rather than a hole cut in the page. */
+article.md img {
+  max-width: 100%;
+  height: auto;
+  padding: 0.3rem;
+  margin: 0.4rem 0;
+  background: var(--sheet-solid);
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  box-shadow: var(--paper-shadow);
+}
+
+/* ---- motion --------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .hit, .hit:hover { transition: none; transform: none; }
+}
+
+@media (max-width: 720px) {
+  .wrap { padding: 0.9rem 0.9rem 3rem; }
+  header { align-items: flex-start; }
+  header .brand { font-size: 1.25rem; }
+  header nav { flex: 1 1 100%; }
+  h1 { font-size: 1.3rem; }
+}

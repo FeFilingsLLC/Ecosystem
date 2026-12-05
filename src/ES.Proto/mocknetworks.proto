@@ -1,0 +1,11 @@
+﻿syntax = "proto3";
+
+import "attributes.proto";
+
+option csharp_namespace = "ES.Proto.MockNetworkHandler";
+option java_package = "es.proto.mocknetworkhandler";
+
+// Mock Network
+message MockNetwork {
+	AttributeMap attributes = 1;
+}

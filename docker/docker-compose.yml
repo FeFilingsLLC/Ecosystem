@@ -1,0 +1,295 @@
+# ============================================================
+# EcoScratch — the five harness services plus the gate in front of the
+# console.
+#
+# ⚠️ THE PORT RULE. Only two things leave this stack:
+#      * 443      — nginx, which is the console's ONE door (TLS + basic auth)
+#      * 59798    — the routine HTTP trigger, which the portal calls
+#    The three gRPC services have NO authentication of their own
+#    (ServerCredentials.Insecure) and the engine's tools are arbitrary code
+#    execution as the service user. They are `expose`d, never `ports`ed, and on
+#    AWS the trigger port is narrowed to the portal's security group in the SG,
+#    not here.
+#
+# ⚠️ ONE STATE DIRECTORY, ONE ENGINE. The code hardcodes /rt/appData for every
+#    service, and the engine's SQLite (WAL) plus its JSON session files assume a
+#    single writer. Never scale these services.
+# ============================================================
+name: ecosystem
+
+x-build: &build
+  # The context is the REPO ROOT: the image build needs .github/scripts and
+  # Dev/VS2022, which sit three levels above this file.
+  #
+  # ⚠️ THREE dots, not four. `../../../..` resolved one level ABOVE the repository (the owner
+  # directory, holding SB/ and FeCore/ side by side), and the build died on
+  # `lstat <parent>/Dev: no such file or directory` before the first layer — measured 2026-11-12
+  # building this release. FECORE_PATH below is a sibling of the repo, so IT keeps three dots.
+  context: ../../..
+  dockerfile: Dev/Docker/EcoScratch/Dockerfile
+  additional_contexts:
+    # FeCore is a private repo. It is passed as a build context, never cloned
+    # inside the image, so no token can end up in a layer.
+    #
+    # ⚠️ FOUR dots: FeCore is a SIBLING of the repository (…/FeFilings/{SB,FeCore}), and the compose
+    # file is three levels inside it. With three dots this resolved to <repo>/FeCore, which does not
+    # exist in any layout this repo is checked out in — measured 2026-11-12.
+    fecore: ${FECORE_PATH:-../../../../FeCore}
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  networks: [harness]
+  volumes:
+    - ./state:/rt/appData
+    - ./config:/data/reg:ro
+
+services:
+
+  # ---- one-shot: seed config, never overwrite what a person has edited ----
+  seed:
+    build:
+      <<: *build
+      target: seed
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-seed:${TAG:-prod}
+    container_name: ecoscratch-seed
+    restart: "no"
+    networks: [harness]
+    volumes:
+      - ./state:/rt/appData
+      - ./config:/data/reg
+      - ./secrets:/home/agent/.secrets
+      - ./kb:/kb
+    environment:
+      FORCE_CONFIG: ${FORCE_CONFIG:-0}
+
+  llmproxy:
+    <<: *service
+    build:
+      <<: *build
+      target: llmproxy
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-llmproxy:${TAG:-prod}
+    container_name: ecoscratch-llmproxy
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    expose: ["59898"]
+    volumes:
+      - ./state:/rt/appData
+      - ./config:/data/reg:ro
+      # The provider keys live in the host's secrets directory, never in an image.
+      # rw because the console's LLM Proxy page edits this list over the RPC.
+      - ./secrets/llm_connection_cache.cfg:/rt/appData/llm_connection_cache.cfg
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/59898"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  esengine:
+    <<: *service
+    build:
+      <<: *build
+      target: esengine
+      args:
+        # 1 puts a .NET 8 SDK in the image so run_command can build a checkout.
+        # OFF by default: this roster is an operations roster, and the engineers
+        # stay on the Pi (owner decision 2026-10-28).
+        WITH_ENGINE_SDK: ${WITH_ENGINE_SDK:-0}
+        # 1 = ripgrep, jq, node and JDK 21 in the engine, so an agent can inventory a repository and
+        # build a mod. ON by default here: reading other people's code is what this stack is for.
+        WITH_REPO_TOOLS: ${WITH_REPO_TOOLS:-1}
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-esengine:${TAG:-prod}
+    container_name: ecoscratch-esengine
+    depends_on:
+      seed: { condition: service_completed_successfully }
+      llmproxy: { condition: service_started }
+    expose: ["9797"]
+    stop_grace_period: 30s
+    volumes:
+      - ./state:/rt/appData
+      - ./config:/data/reg:ro
+      # ⚠️ rw, not ro: the engine CREATES per-skill secret files in
+      # ~/.secrets/skills at startup (SkillConfigStore). Read-only makes it log
+      # "Read-only file system" and carry on with skill configuration
+      # unavailable — a capability that looks present and is not. Same posture as
+      # inside the stack, so the engine user owns ~/.secrets and no host path is needed
+      - ./secrets:/home/agent/.secrets
+      # An agent may only reach what is mounted here; the engine's HOME is the
+      # whole of its reach outside /rt/appData.
+      # ⚠️ READ-WRITE, deliberately. A checkout is working space: an agent clones into it, builds in
+      # it and leaves a branch behind. Read-only made every one of those fail at the last step, and
+      # the owner has had to chmod it by hand on every deployment since — which is a deployment defect
+      # disguised as a permission problem. The bootstrap and the seed both set ownership to 10001.
+      - ${REPOS_PATH:-./repos}:/home/agent/repos:rw
+    environment:
+      # The business KB is LAN-only. Empty = the skills that need it refuse and
+      # say so, which is the honest posture on AWS (see the plan, phase 2).
+      KB_SEARCH_URL: ${KB_SEARCH_URL:-http://eskb:8711}
+      # ⚠️ An agent runs the board CLI (estate-board/scripts/board.py) INSIDE this container, and the
+      # script's default is http://127.0.0.1:59796 — which here is this container, not the board. Every
+      # card worked by a burn failed with "board.py exited with..." and the burn parked the lot.
+      BOARD_URL: http://esprojects:59796/api/v1
+      # ⚠️ Deliberately EMPTY on AWS: no estate host is declared, so run_on_host
+      # (agent@ + ~/.ssh/id_rsa_master) and cannot drive ubuntu@ EC2 hosts
+      # until that is made configurable. Absent capability, not a silent one.
+      ESTATEHOSTS: ${ESTATEHOSTS:-}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9797"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  esroutine:
+    <<: *service
+    build:
+      <<: *build
+      target: esroutine
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-esroutine:${TAG:-prod}
+    container_name: ecoscratch-esroutine
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    expose: ["59797"]
+    ports:
+      # The portal's way in. On AWS the SG admits this only from the PHP host's
+      # security group. No key, no listener: the manager refuses to start the
+      # trigger front without one (HttpTriggerListener.ResolveKey).
+      # TRIGGER_BIND defaults to 0.0.0.0 because on AWS the security group is the
+      # control. On a host whose every port is internet-reachable (the LAN's
+      - "${TRIGGER_BIND:-0.0.0.0}:59798:59798"
+    stop_grace_period: 30s
+    volumes:
+      - ./state:/rt/appData
+      - ./config:/data/reg:ro
+      - ./secrets:/home/agent/.secrets:ro
+    environment:
+      ROUTINEHTTPPORT: "59798"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/59797"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  eskb:
+    <<: *service
+    build:
+      <<: *build
+      target: eskb
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-eskb:${TAG:-prod}
+    container_name: ecoscratch-eskb
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    expose: ["8711"]
+    volumes:
+      - ./kb:/kb
+      - ./config:/data/reg:ro
+    environment:
+      KB_ROOT: /kb
+      ASPNETCORE_URLS: http://0.0.0.0:8711
+      # Ask goes through this stack's own proxy. The connection ladder starts empty and is chosen in the
+      # knowledge base's /settings page or from the console — never from a unit file.
+      KB_LLM_PROXY_HOST: llmproxy
+      KB_LLM_PROXY_PORT: "59898"
+      # Writes are OFF: this corpus is a read-only business reference on this host.
+      # Editing a document is a deliberate act on a host that has the git history.
+      KB_WRITE_ENABLED: "1"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8711"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  escentral:
+    <<: *service
+    build:
+      <<: *build
+      target: escentral
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-escentral:${TAG:-prod}
+    container_name: ecoscratch-escentral
+    depends_on:
+      esengine: { condition: service_started }
+      esroutine: { condition: service_started }
+      llmproxy: { condition: service_started }
+    expose: ["8099"]
+    volumes:
+      # The board's bearer token lives in this console's own secrets dir
+      # (~/.secrets/harness/<TokenSecret>.token), and the Board page can now write it — so this mount
+      # is rw. Without it the Board page reported a token it could never have.
+      - ./secrets:/home/agent/.secrets
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8099
+      Harness__EngineHost: esengine
+      Harness__EnginePort: "9797"
+      Harness__LlmProxyHost: llmproxy
+      Harness__LlmProxyPort: "59898"
+      Harness__RoutineHost: esroutine
+      Harness__RoutinePort: "59797"
+      # 127.0.0.1 inside this container is this container. The board is a sibling service.
+      Harness__BoardHost: esprojects
+      Harness__BoardPort: "59796"
+      # Same reason: the knowledge base is a sibling service, not something on loopback.
+      Harness__KbHost: eskb
+      Harness__KbPort: "8711"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8099"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  esprojects:
+    <<: *service
+    build:
+      <<: *build
+      target: esprojects
+    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-esprojects:${TAG:-prod}
+    container_name: ecoscratch-esprojects
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    expose: ["59796"]
+    environment:
+      # The one address whose edge header this service believes. Empty = the
+      # header is never trusted and every caller needs the bearer token.
+      BOARD_EDGE_ADDRESS: ${BOARD_EDGE_ADDRESS:-}
+      # ⚠️ The board validates an assignee against the ENGINE's roster, and the default is
+      # loopback -- which inside a container is the container itself, so a card with an
+      # assignee was refused as "the engine roster is unavailable".
+      BOARD_ENGINE_HOST: esengine
+      # This delivery renamed the board's CLI skill; the launch prompt reads it from here.
+      BOARD_SKILL_ID: project-board
+      BOARD_ENGINE_PORT: "9797"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/59796"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # ---- the gate: the console's only door. Not started by a plain `up`. ----
+  nginx:
+    image: nginx:stable-alpine
+    container_name: ecoscratch-gate
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      escentral: { condition: service_started }
+    networks: [harness]
+    ports:
+      # GATE_PORT exists so the gate can be exercised on a host that already has
+      # something on 443 (every LAN box here does). On AWS it is 443.
+      - "${GATE_PORT:-443}:443"
+      # The Project Board and the Knowledge Base get their own ports because they answer to
+      # different auth schemes: the board carries a bearer token in the same Authorization
+      # header basic auth uses, and on a shared port the two fight (see nginx/ecoscratch.conf).
+      - "0.0.0.0:8443:8443"
+      - "0.0.0.0:8444:8444"
+    volumes:
+      - ./nginx/ecoscratch.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./tls:/etc/nginx/tls:ro
+
+networks:
+  harness:
+    driver: bridge

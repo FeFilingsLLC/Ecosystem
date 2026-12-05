@@ -1,0 +1,1388 @@
+@page "/engine"
+@inject ICentralHost Host
+@inject IEngineAgentHost Agents
+@inject IProxyHost Proxies
+@inject NavigationManager Nav
+
+@*
+    The agent-thread page: the agent loop, its definition, and a run you can watch.
+
+    ⚠️ THIS PAGE MOVED OUT OF THE WEB CONSOLE (2026-11-16). It injects HOSTS, never a channel: ICentralHost
+    for the session and live-run surface, IEngineAgentHost for the definition and tool list, IProxyHost for
+    the proxy catalogue and each proxy's models. No page calls gRPC — that seam is why the same page renders
+    in a browser and in the phone.
+
+    ⚠️ THE DRAFT CARRIES EVERY FIELD THE FORM CANNOT EDIT. UpdateAgentInfo REPLACES a definition, so a draft
+    that omits a field deletes it on a save that changed nothing. AgentDefinition carries the prompt's
+    attachment references, the proxy entries' url and tag, and all five limits for exactly that reason.
+*@
+
+<PageTitle>Engine — Ecosystem Central</PageTitle>
+
+<ServicePicker Kind="ServiceKind.Engine" Label="Engine" Tip="Which engine this page drives. An engine runs agent threads and executes their tools." />
+
+<h1>Engine</h1>
+<p class="lede">
+    The agent loop: the engine asks the model for a plan, then executes each step,
+    calling tools as it goes. Progress arrives as a stream, so the run is visible
+    while it happens.
+</p>
+
+@if (Host.Active(ServiceKind.Engine) == null)
+{
+    <div class="notice bad">No engine is registered. Add one on the <a href="/services">Services</a> page.</div>
+}
+else
+{
+    if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="notice bad">@_error</div>
+    }
+
+    <div class="row">
+        <label class="lbl">Agent</label>
+        <select value="@_selectedId" @onchange="OnAgentChangedAsync" disabled="@_running">
+            @foreach (var id in _agentIds)
+            {
+                <option value="@id">@id</option>
+            }
+        </select>
+        <button class="btn ghost" @onclick="() => LoadAgentAsync(_selectedId)" disabled="@_running">Reload</button>
+        <button class="btn" @onclick="NewAgent" disabled="@_running">New agent</button>
+    </div>
+
+    if (_draft != null)
+    {
+        <div class="panel">
+            <div class="kv">
+                @{
+                    string idTip = _isNew
+                        ? "The id is how the agent is stored and addressed; it cannot be changed later. A live thread is addressed by its own id, so a new agent does not disturb anything running."
+                        : "The id is fixed once created — it is the key the agent is stored under.";
+                }
+                <span class="has-tip" title="@idTip">Id</span>
+                <b>
+                    <input class="grow" @bind="_draft.Id" @bind:event="oninput" disabled="@(!_isNew)" placeholder="agent-id" />
+                </b>
+            </div>
+
+            <div class="kv">
+                <span>Name</span>
+                <b><input class="grow" @bind="_draft.Name" @bind:event="oninput" placeholder="Display name" /></b>
+            </div>
+
+            <div class="kv">
+                <span>Description</span>
+                <b><input class="grow" @bind="_draft.Description" @bind:event="oninput" placeholder="What this agent is for" /></b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="Saved to the engine's agents.json, so it survives a restart. Editing is allowed while the agent has threads running — a live run keeps the prompt it started with.">System prompt</span>
+                <b>
+                    <textarea class="prompt" @bind="_draft.SystemPrompt.Text" @bind:event="oninput"></textarea>
+                </b>
+            </div>
+
+            <div class="kv">
+                @{
+                    string memoryTip = "Loaded at the start of every run, like the system prompt — so this agent believes it unconditionally. Stored in its own file (/rt/appData/memory/" + _draft.Id + ".md) and editable on disk as well as here. A stale line is worse than no line.";
+                }
+                <span class="has-tip" title="@memoryTip">Memory</span>
+                <b>
+                    <textarea class="prompt" @bind="_draft.Memory" @bind:event="oninput"
+                              placeholder="Nothing yet. Short, dated, and only what should be believed every run."></textarea>
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="The most model turns ONE RUN of this agent may take. Empty or 0 means the engine's default. ⚠️ This is a ceiling that ends a run, so it is sized per agent by the CLASS of work: an orchestrator that plans, dispatches and documents needs several times the turns of a worker that edits one file — one number for everybody is how the busiest agent becomes the one that stops mid-sentence. A run keeps the limit it started with.">Step limit</span>
+                <b>
+                    <input type="number" min="0" step="10" style="width:110px"
+                           @bind="_draft.MaxSteps" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">@StepLimitHint()</span>
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="The most turns this agent's THREAD may take, counting the turns it already had. A run that reaches its per-run step limit without finishing carries on in the same thread while this total allows, so one number stops being a cliff. Left empty, a run stops at the per-run limit and waits for you. ⚠️ This bounds what happens unattended, not what is permitted: you can always continue a stopped thread by hand from the Sessions page.">Total steps</span>
+                <b>
+                    <input type="number" min="0" step="10" style="width:110px"
+                           @bind="_draft.MaxTotalSteps" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">
+                        @TotalStepsHint()
+                    </span>
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="How long one run of this agent may take, in seconds. Time spent waiting is credited back onto it, so a step that parks the run does not spend this budget. ⚠️ Empty means the engine's own value — 900 s unless RUNDEADLINESECONDS says otherwise in esengine.cfg, which this page cannot read.">Run deadline</span>
+                <b>
+                    <input type="number" min="0" step="60" style="width:110px"
+                           @bind="_draft.RunDeadlineSeconds" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">
+                        @DeadlineHint()
+                    </span>
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="The absolute ceiling on this agent's thread, over the top of the deadline and across continuations. Never below the deadline — a cap under it would stop a run before its own deadline could, so the engine uses the deadline instead. ⚠️ Empty means the engine's own value — 3600 s unless RUNWALLCAPSECONDS says otherwise.">Wall cap</span>
+                <b>
+                    <input type="number" min="0" step="600" style="width:110px"
+                           @bind="_draft.RunWallCapSeconds" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">
+                        @WallCapHint()
+                    </span>
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="How many tool calls may fail in a row before the run stops. A build loop fails on purpose — an agent iterating on compile errors produces a run of non-zero exits that is the information it is working on — so an agent that must survive one raises this. ⚠️ Empty means the engine's own value (3). A single bad call never ends a run either way: the failure goes back to the model as an observation first.">Max consecutive failures</span>
+                <b>
+                    <input type="number" min="0" step="1" style="width:110px"
+                           @bind="_draft.MaxConsecutiveFailures" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">
+                        @ConsecutiveFailuresHint()
+                    </span>
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="Tick a proxy service, then tick the model(s) on it this agent may use. The models come from the proxy itself, so whatever it offers is what can be chosen. Only services available to this engine appear here — that list is managed on the Proxy Servers page — and a run uses the first model ticked.">LLM proxy</span>
+                <b>
+                    @if (_proxyServers.Count == 0)
+                    {
+                        <div class="notice bad">
+                            This engine has no LLM proxy services. Add one on the
+                            <a href="/proxyservers">Proxy Servers</a> page — an agent cannot run
+                            without one.
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var server in _proxyServers)
+                        {
+                            var serviceId = server.Id;
+
+                            <div class="proxyblock">
+                                <label class="checkrow">
+                                    <input type="checkbox" checked="@IsServiceSelected(serviceId)"
+                                           @onchange="e => ToggleService(serviceId, (bool)(e.Value ?? false))" />
+                                    <span class="mono">@serviceId</span>
+                                    <span class="muted small">@server.Url</span>
+                                </label>
+
+                                @{
+                                    var models = ModelsOf(server);
+                                }
+
+                                @if (models.Count == 0)
+                                {
+                                    var modelError = ModelErrorOf(server);
+
+                                    <div class="muted small" style="margin-left:22px">
+                                        @if (modelError != null)
+                                        {
+                                            <span class="bad" style="color:var(--bad,#c33)">
+                                                This console could not reach @server.Url — @modelError.
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <text>
+                                                This proxy reports no models. Add a connection on the
+                                                <a href="/llmproxy">LLM Proxy</a> page.
+                                            </text>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    @foreach (var model in models)
+                                    {
+                                        var connectionId = model.ConnectionId;
+                                        var modelName = string.IsNullOrWhiteSpace(model.Model) ? model.ConnectionId : model.Model;
+
+                                        <label class="checkrow" style="margin-left:22px">
+                                            <input type="checkbox" checked="@IsModelSelected(serviceId, connectionId)"
+                                                   @onchange="e => ToggleModel(serviceId, connectionId, modelName, (bool)(e.Value ?? false))" />
+                                            <span class="mono">@modelName</span>
+                                        </label>
+                                    }
+                                }
+                            </div>
+                        }
+                    }
+
+                    @{
+                        var leftovers = _draft.LlmProxy.Where(c => !IsOfferedEntry(c)).ToList();
+                    }
+
+                    @if (leftovers.Count > 0)
+                    {
+                        @* An entry nothing above can represent — written before models were
+                           selectable, or naming a service/model this engine no longer has. It is
+                           kept and shown rather than silently dropped on save, but while it sits
+                           first a run uses it and fails, so the page has to say so. *@
+                        <div class="notice bad" style="margin-top:8px">
+                            <div>
+                                Selected but <b>not offered</b> by this engine. A run uses the first
+                                entry, so these block it until they are removed:
+                            </div>
+                            @foreach (var leftover in leftovers)
+                            {
+                                var stale = leftover;
+
+                                <div class="row" style="margin-top:6px">
+                                    <span class="mono small">
+                                        @stale.Id
+                                        @(string.IsNullOrWhiteSpace(stale.ProxyConnectionId)
+                                            ? "— no model selected"
+                                            : $"→ {stale.Model} ({stale.ProxyConnectionId})")
+                                    </span>
+                                    <button class="btn small danger" @onclick="() => RemoveEntry(stale)">Remove</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="Tick the tools this agent may use. Nothing ticked means every tool the engine can reach — the same as before, so an agent nobody has ticked is unaffected. Eight are never granted by that default and have to be ticked deliberately: run_command and run_on_host (shells, here and on the estate), patch_on_host, dispatch_agent, wait, file_read, file_edit, and terminal_push_main — the last being permission to push to a branch that deploys, which is a production release.">Tools</span>
+                <b>
+                    @if (_availableTools.Count > 0)
+                    {
+                        <div class="checklist">
+                            @foreach (var tool in _availableTools)
+                            {
+                                <label class="checkrow">
+                                    <input type="checkbox"
+                                           checked="@IsToolSelected(tool.Name)"
+                                           @onchange="e => ToggleTool(tool.Name, (bool)e.Value)" />
+                                    <span class="mono">@tool.Name</span>
+                                    <span class="pill">@tool.Source</span>
+                                    <span class="small muted">@tool.Description</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="small muted">
+                            No tools reported. That is expected when the agent has no LLM proxy connection —
+                            the engine only knows its own tools, which need at least one skill to exist.
+                        </div>
+                    }
+
+                    @if (UnavailableTools().Count > 0)
+                    {
+                        <div class="small muted" style="margin-top:6px">
+                            Set but not currently offered — keep or untick:
+                            @foreach (var id in UnavailableTools())
+                            {
+                                <label class="checkrow inline">
+                                    <input type="checkbox" checked="true" @onchange="e => ToggleTool(id, (bool)e.Value)" />
+                                    <span class="mono">@id</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="Skills this agent always carries — their text goes in front of the model on every run. Leave all unticked and the model still sees every skill on the engine by name and can load one when a step calls for it.">Skills</span>
+                <b>
+                    @if (_availableSkills.Count > 0)
+                    {
+                        <div class="checklist">
+                            @foreach (var skill in _availableSkills)
+                            {
+                                <label class="checkrow">
+                                    <input type="checkbox"
+                                           checked="@IsSkillSelected(skill.Id)"
+                                           @onchange="e => ToggleSkill(skill.Id, (bool)e.Value)" />
+                                    <span class="mono">@skill.Id</span>
+                                    @if (skill.ScriptCount > 0)
+                                    {
+                                        <span class="pill">@skill.ScriptCount script(s)</span>
+                                    }
+                                    <span class="small muted">@skill.Description</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="small muted">
+                            No skills on this engine yet — see the <a href="/skills">Skills</a> page.
+                        </div>
+                    }
+
+                    @if (UnavailableSkills().Count > 0)
+                    {
+                        <div class="small muted" style="margin-top:6px">
+                            Set but not on this engine — keep or untick:
+                            @foreach (var id in UnavailableSkills())
+                            {
+                                <label class="checkrow inline">
+                                    <input type="checkbox" checked="true" @onchange="e => ToggleSkill(id, (bool)e.Value)" />
+                                    <span class="mono">@id</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                </b>
+            </div>
+
+            <div class="kv">
+                <span class="has-tip" title="The agents this agent may hand work to, by id — what its dispatch_agent tool can reach. Nothing ticked means it may dispatch nobody: the estate's rule for reachability, read per agent instead of once for the engine. This list is the CALLER's, so a name that is not on it is refused however dispatchable it is by somebody else — that is what makes the direction of a dispatch a property of the two agents. ⚠️ There is no cycle guard: two agents that each name the other can dispatch each other, so keep the graph sensible.">Dispatchable agents</span>
+                <b>
+                    @{
+                        var dispatchChoices = _agentIds
+                            .Where(id => !string.Equals(id, _draft.Id, StringComparison.OrdinalIgnoreCase))
+                            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                    }
+                    @if (dispatchChoices.Count > 0)
+                    {
+                        <div class="checklist">
+                            @foreach (var id in dispatchChoices)
+                            {
+                                <label class="checkrow inline">
+                                    <input type="checkbox"
+                                           checked="@IsDispatchTargetSelected(id)"
+                                           @onchange="e => ToggleDispatchTarget(id, (bool)e.Value)" />
+                                    <span class="mono">@id</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="small muted">No other agents on this engine yet.</div>
+                    }
+
+                    @if (UnavailableDispatchTargets().Count > 0)
+                    {
+                        <div class="small muted" style="margin-top:6px">
+                            Set but not on this engine — keep or untick:
+                            @foreach (var id in UnavailableDispatchTargets())
+                            {
+                                <label class="checkrow inline">
+                                    <input type="checkbox" checked="true" @onchange="e => ToggleDispatchTarget(id, (bool)e.Value)" />
+                                    <span class="mono">@id</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                </b>
+            </div>
+
+            <div class="row" style="margin-top:10px">
+                @if (_isNew)
+                {
+                    <button class="btn" @onclick="SaveAsync" disabled="@_saving">Create agent</button>
+                }
+                else
+                {
+                    <button class="btn" @onclick="SaveAsync" disabled="@(!Dirty || _saving)">Save agent</button>
+                }
+                <button class="btn ghost" @onclick="Reset" disabled="@(!Dirty || _saving)">Reset</button>
+
+                @if (!_isNew)
+                {
+                    if (_confirmDelete)
+                    {
+                        <button class="btn danger" @onclick="DeleteAsync" disabled="@_saving">Confirm delete</button>
+                        <button class="btn ghost" @onclick="() => _confirmDelete = false">Cancel</button>
+                    }
+                    else
+                    {
+                        <button class="btn ghost" @onclick="() => _confirmDelete = true" disabled="@_saving">Delete agent</button>
+                    }
+                }
+
+                @if (Dirty && !_isNew)
+                {
+                    <span class="small dirty">unsaved changes</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(_status))
+                {
+                    <span class="small saved">@_status</span>
+                }
+            </div>
+        </div>
+    }
+
+    if (!string.IsNullOrWhiteSpace(_threadNote))
+    {
+        <p class="small @(_threadUsable ? "saved" : "bad")">@_threadNote</p>
+    }
+
+    <h2>Run an operation</h2>
+    <div class="row">
+        <input class="grow" placeholder="What should the agent do?" @bind="_prompt" @bind:event="oninput" disabled="@_running" />
+        @if (!_running)
+        {
+            <button class="btn" @onclick="RunAsync" disabled="@((string.IsNullOrWhiteSpace(_prompt) && _attachments.Count == 0) || _selectedId == null || (_threadId != string.Empty && !_threadUsable))">Run</button>
+        }
+        else
+        {
+            <button class="btn danger" @onclick="StopAsync">Stop</button>
+        }
+    </div>
+
+    @* ⚠️ Files travel as BARE references: a path inside the engine's roots, and nothing else. The engine sniffs
+       the MIME from the bytes and shrinks an over-budget image — the console must not guess any of that. The
+       connection named here decides the hosted warning, and it is the FIRST selected entry because that is the
+       one a run uses. *@
+    <AttachPicker Paths="_attachments"
+                 Changed="OnAttachmentsChanged"
+                 ConnectionId="@(_draft?.LlmProxy.FirstOrDefault()?.ProxyConnectionId)"
+                 Disabled="@_running" />
+
+    @* ⚠️ The live run renders through the SAME component as the stored log, from the same normaliser, so a run
+       watched here and the same run opened from Sessions cannot disagree. The two console-only lines below
+       ("[stream closed]", "[stopped by user]") are not engine events and stay outside the tree. *@
+    if (_live.Count > 0)
+    {
+        <SessionTranscript Tree="SessionTree.Build(_live)" />
+    }
+
+    if (_updates.Count > 0)
+    {
+        <div class="stream">
+            @foreach (var line in _updates)
+            {
+                <div class="stream-line @line.Css">@line.Text</div>
+            }
+        </div>
+    }
+
+    if (!string.IsNullOrWhiteSpace(_operationId))
+    {
+        <p class="small">
+            This thread is stored as a session.
+            <a href="/sessions/@_operationId">Open the session log →</a>
+        </p>
+    }
+}
+
+@code {
+    private List<string> _agentIds = new();
+    private string _selectedId;
+    private string _prompt = "";
+    private bool _running;
+    private CancellationTokenSource _cts;
+    private List<Update> _updates = new();
+
+    /// <summary>
+    /// Files attached to the next run, as PATHS inside the engine's roots. The engine resolves them into
+    /// bytes at the call; the console never touches the bytes and never names a type or a size.
+    /// </summary>
+    private List<string> _attachments = new();
+
+    /// <summary>The picker changed the set — the live view and the Run button both read it, so re-render.</summary>
+    private Task OnAttachmentsChanged() => InvokeAsync(StateHasChanged);
+
+    /// <summary>
+    /// The live run's events, in the same shape the stored log produces, so both render through
+    /// <see cref="SessionTranscript"/>. ⚠️ Reset where <c>_updates</c> is reset — a run's tree must not inherit
+    /// the previous run's steps.
+    /// </summary>
+    private List<TranscriptEvent> _live = new();
+    private string _operationId;
+
+    /// <summary>The agent being edited — a copy, so Reset is exact.</summary>
+    private AgentDefinition _draft;
+
+    /// <summary>The agent as the engine has it, for the dirty check and Reset.</summary>
+    private AgentDefinition _original;
+
+    private bool _isNew;
+    private bool _saving;
+    private bool _confirmDelete;
+    private string _status;
+    private string _error;
+
+    // Tools the engine offers this agent, from GetToolList. The SELECTION lives in
+    // _draft.ToolIds rather than in a parallel string, so ticking a box makes the
+    // draft differ from the original and the Save button lights up on its own —
+    // which is what the old comma-separated text box got wrong.
+    private List<AgentToolRow> _availableTools = new();
+    private List<SkillRow> _availableSkills = new();
+
+    /// <summary>
+    /// The proxy services this engine has, from the proxy host's list. An agent can only
+    /// select from these by id — the editor offers no free-text endpoint, because
+    /// an agent pointing at something the engine does not have cannot run at all.
+    /// </summary>
+    private List<ProxyRow> _proxyServers = new();
+
+    /// <summary>
+    /// Models per proxy URL, because the model list belongs to the PROXY, not to the console. A catalogue
+    /// entry that points at another box (http://proxy-host:59898) has to be asked at that address — asking
+    /// the console's own configured proxy and showing the answer under a different URL would be a lie.
+    /// </summary>
+    private readonly Dictionary<string, List<ProxyModelRow>> _modelsByUrl =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Why a URL's model list is missing, when the reason is not "it has none".</summary>
+    private readonly Dictionary<string, string> _modelErrorByUrl =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The draft against what the engine holds — a value comparison of every field, so "changed" needs no
+    /// per-field tracking, and a save that changes nothing leaves the page clean.
+    /// </summary>
+    private bool Dirty => _draft != null && (_isNew || _original == null || !_draft.SameAs(_original));
+
+    /// <summary>
+    /// A thread to continue, from /engine?thread=&lt;sessionId&gt;. Empty means a fresh run.
+    /// </summary>
+    private string _threadId = string.Empty;
+
+    /// <summary>What the page says about the thread it was opened with — and whether it can run.</summary>
+    private string _threadNote = string.Empty;
+
+    private bool _threadUsable;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProxyServersAsync();
+        await LoadAgentIdsAsync();
+        await LoadAvailableSkillsAsync();
+
+        // Opened with a thread: the agent is a fact rather than a choice, so the page loads
+        // the agent that owns that history instead of the first one in the list.
+        if (await TryLoadThreadAsync())
+            return;
+
+        if (_agentIds.Count > 0)
+            await LoadAgentAsync(_agentIds[0]);
+    }
+
+    /// <summary>
+    /// Open the thread named in the query string, if there is one.
+    ///
+    /// Returns false when there is nothing to open, so the page behaves exactly as it did
+    /// before for anyone arriving without a thread.
+    /// </summary>
+    private async Task<bool> TryLoadThreadAsync()
+    {
+        var requested = QueryValue(Nav.Uri, "thread");
+
+        if (string.IsNullOrWhiteSpace(requested))
+            return false;
+
+        _threadId = requested.Trim();
+
+        try
+        {
+            SessionDetail session = await Host.GetSessionAsync(_threadId);
+
+            if (session == null || string.IsNullOrWhiteSpace(session.Id))
+            {
+                _threadId = string.Empty;
+                _threadNote = "There is no thread with that id on this engine.";
+
+                return false;
+            }
+
+            if (IsRunning(session.State))
+            {
+                _threadUsable = false;
+                _threadNote = $"Thread {Short(session.Id)} is still running. A running thread cannot be continued — "
+                              + "stop it on the sessions page, or wait for it to finish.";
+
+                return true;
+            }
+
+            if (!_agentIds.Contains(session.AgentId))
+            {
+                _threadUsable = false;
+                _threadNote = $"Thread {Short(session.Id)} belongs to agent '{session.AgentId}', which this engine "
+                              + "no longer lists. The history is still on the sessions page.";
+
+                return true;
+            }
+
+            await LoadAgentAsync(session.AgentId);
+
+            _threadUsable = true;
+            _threadNote = $"Continuing thread {Short(session.Id)} — {session.Turns} earlier turn(s), "
+                          + $"agent '{session.AgentId}'. It runs under that agent's CURRENT settings and pinned skills; "
+                          + "the history is from when it ran.";
+        }
+        catch (Exception exc)
+        {
+            _threadId = string.Empty;
+            _threadNote = $"Could not open that thread: {exc.Message}";
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>The first value for a key in a query string, or empty.</summary>
+    private static string QueryValue(string uri, string key)
+    {
+        try
+        {
+            foreach (var part in new Uri(uri).Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = part.Split('=', 2);
+
+                if (pair.Length == 2 && string.Equals(Uri.UnescapeDataString(pair[0]), key, StringComparison.OrdinalIgnoreCase))
+                    return Uri.UnescapeDataString(pair[1]);
+            }
+        }
+        catch (UriFormatException)
+        {
+            // A URI this page cannot read is a page with no thread on it.
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>Anything but a finished state is treated as still going, so an unknown state
+    /// refuses a continuation rather than assuming it is safe.</summary>
+    private static bool IsRunning(string state) =>
+        !new[] { "Completed", "Failed", "Stopped", "Interrupted" }
+            .Any(terminal => string.Equals(state, terminal, StringComparison.OrdinalIgnoreCase));
+
+    private static string Short(string id) =>
+        string.IsNullOrEmpty(id) ? "(unknown)" : id.Length <= 8 ? id : id.Substring(0, 8);
+
+    /// <summary>
+    /// The proxy services this engine can use. Loaded before any agent, because the
+    /// editor's LLM proxy section is a selection from this list.
+    /// </summary>
+    private async Task LoadProxyServersAsync()
+    {
+        try
+        {
+            _proxyServers = await Proxies.ListAsync();
+
+            await LoadProxyModelsAsync();
+        }
+        catch (Exception exc)
+        {
+            Console.Error.WriteLine($"Engine page failed to list proxy services: {exc}");
+
+            _proxyServers = new List<ProxyRow>();
+        }
+    }
+
+    /// <summary>
+    /// The models the proxy offers, so an agent can be limited to a subset of them.
+    /// A failure here is not fatal: the page still edits everything else, and it
+    /// says the model list is unavailable rather than showing an empty one as fact.
+    /// </summary>
+    private async Task LoadProxyModelsAsync()
+    {
+        _modelsByUrl.Clear();
+        _modelErrorByUrl.Clear();
+
+        // One fetch per DISTINCT URL in this engine's catalogue — that is the whole point of the catalog:
+        // each entry names where its proxy lives.
+        foreach (string url in _proxyServers
+                     .Select(server => server?.Url)
+                     .Where(url => !string.IsNullOrWhiteSpace(url))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                _modelsByUrl[url] = await Proxies.ModelsAsync(url);
+            }
+            catch (Exception exc)
+            {
+                string reason = (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+
+                _modelErrorByUrl[url] = reason;
+
+                Console.Error.WriteLine($"Engine page could not ask {url} for its models: {reason}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The skills this engine carries, so the editor can offer the real ids.
+    /// </summary>
+    private async Task LoadAvailableSkillsAsync()
+    {
+        try
+        {
+            _availableSkills = (await Host.ListSkillsAsync()).Where(s => s.Valid).ToList();
+        }
+        catch (Exception exc)
+        {
+            // The hint is an aid, not the editor: say so, but do not stop the page.
+            _error = $"Could not list skills: {exc.Message}";
+        }
+    }
+
+    private async Task LoadAvailableToolsAsync(string agentId)
+    {
+        try
+        {
+            _availableTools = await Agents.ToolsAsync(agentId);
+        }
+        catch (Exception exc)
+        {
+            // A missing list must not stop the editor: the ids already on the agent
+            // still show under "set but not currently offered" and can be cleared.
+            _availableTools = new List<AgentToolRow>();
+            _error = $"Could not list tools: {exc.Message}";
+        }
+    }
+
+    private bool IsToolSelected(string name)
+    {
+        return _draft != null && _draft.ToolIds.Contains(name);
+    }
+
+    /// <summary>
+    /// What the step limit currently means, said plainly — empty is not a number a person reads as "forty", and
+    /// this is the ceiling that ends a run.
+    ///
+    /// ⚠️ The default (40) is duplicated as a literal here because the console does not reference the engine's
+    /// assembly; the truth is <c>AgentLimits.DEFAULT_STEPS</c>. Change one, change both — or better, show the
+    /// engine's own answer if this ever needs to be exact.
+    /// </summary>
+    private string StepLimitHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        return _draft.MaxSteps > 0
+            ? $"= {_draft.MaxSteps} turns for this agent"
+            : "empty = 40 turns (the engine default)";
+    }
+
+    /// <summary>
+    /// What the total says, in the owner's terms: how many turns a thread gets before the run stops rather than
+    /// carrying on by itself. Empty is the important case to spell out — that is today's behaviour, not a bug.
+    /// </summary>
+    private string TotalStepsHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        if (_draft.MaxTotalSteps <= 0)
+            return "empty = stop at the run limit and wait for you";
+
+        int run = _draft.MaxSteps > 0 ? _draft.MaxSteps : 40;
+
+        if (_draft.MaxTotalSteps <= run)
+            return $"= {_draft.MaxTotalSteps} turns, so it stops at the run limit anyway";
+
+        return $"= {_draft.MaxTotalSteps} turns across continuations, carrying on {_draft.MaxTotalSteps / run - 1} "
+               + $"time(s) past the {run}-step run limit";
+    }
+
+    private bool IsSkillSelected(string id)
+    {
+        return _draft != null && _draft.SkillIds.Contains(id);
+    }
+
+    /// <summary>
+    /// What the deadline means, said plainly. ⚠️ The engine's own value is a LITERAL here (900 s) because the
+    /// console does not reference the engine assembly and cannot read `esengine.cfg` — so a non-default engine
+    /// setting is invisible on this page until an agent is given its own number. That is a known, stated gap
+    /// rather than a silent one.
+    /// </summary>
+    private string DeadlineHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        return _draft.RunDeadlineSeconds > 0
+            ? $"= {_draft.RunDeadlineSeconds}s for this agent"
+            : "empty = the engine's own (900s by default)";
+    }
+
+    /// <summary>
+    /// What the cap means — including the one case worth catching before it is saved: a cap BELOW the deadline,
+    /// which the engine silently raises to the deadline rather than letting it stop a run early.
+    /// </summary>
+    private string WallCapHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        if (_draft.RunWallCapSeconds <= 0)
+            return "empty = the engine's own (3600s by default)";
+
+        int deadline = _draft.RunDeadlineSeconds > 0 ? _draft.RunDeadlineSeconds : 900;
+
+        return _draft.RunWallCapSeconds < deadline
+            ? $"= {_draft.RunWallCapSeconds}s, but that is below the deadline — {deadline}s will be used"
+            : $"= {_draft.RunWallCapSeconds}s across continuations";
+    }
+
+    /// <summary>
+    /// What the consecutive-failure ceiling means, said plainly. ⚠️ The engine default (3) is a LITERAL here
+    /// because the console does not reference the engine assembly; the truth is
+    /// <c>AgentLimits.DEFAULT_CONSECUTIVE_FAILURES</c>. Change one, change both — or better, show the engine's
+    /// own answer if this ever needs to be exact.
+    /// </summary>
+    private string ConsecutiveFailuresHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        return _draft.MaxConsecutiveFailures > 0
+            ? $"= {_draft.MaxConsecutiveFailures} failure(s) in a row for this agent"
+            : "empty = 3 in a row (the engine default)";
+    }
+
+    /// <summary>
+    /// Tick or untick a tool. The selection is written into the draft, which is what
+    /// the dirty check compares, so Save lights up immediately.
+    /// </summary>
+    private void ToggleTool(string name, bool selected)
+    {
+        if (_draft == null || string.IsNullOrEmpty(name))
+            return;
+
+        if (selected)
+        {
+            if (!_draft.ToolIds.Contains(name))
+                _draft.ToolIds.Add(name);
+
+            return;
+        }
+
+        _draft.ToolIds.Remove(name);
+    }
+
+    private void ToggleSkill(string id, bool selected)
+    {
+        if (_draft == null || string.IsNullOrEmpty(id))
+            return;
+
+        if (selected)
+        {
+            if (!_draft.SkillIds.Contains(id))
+                _draft.SkillIds.Add(id);
+
+            return;
+        }
+
+        _draft.SkillIds.Remove(id);
+    }
+
+    /// <summary>
+    /// Whether this agent may dispatch the named agent. Read from the draft, so the box reflects
+    /// an edit the moment it is made — same as a tool or a skill.
+    /// </summary>
+    private bool IsDispatchTargetSelected(string id)
+        => _draft != null && _draft.DispatchableAgentIds.Contains(id, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Tick or untick an agent this one may hand work to. Written into the draft, which is what the
+    /// dirty check compares, so Save lights up immediately.
+    ///
+    /// ⚠️ The console cannot reference the engine assembly, so this is the console's own copy of the
+    /// rule the engine enforces in <c>EngineDispatch.RefuseDispatch</c>: the list belongs to the
+    /// CALLER, empty means nobody, and an unknown name is kept (see UnavailableDispatchTargets) rather
+    /// than dropped. Change one side, change both.
+    /// </summary>
+    private void ToggleDispatchTarget(string id, bool selected)
+    {
+        if (_draft == null || string.IsNullOrEmpty(id))
+            return;
+
+        if (selected)
+        {
+            if (!_draft.DispatchableAgentIds.Contains(id, StringComparer.OrdinalIgnoreCase))
+                _draft.DispatchableAgentIds.Add(id);
+
+            return;
+        }
+
+        string existing = _draft.DispatchableAgentIds
+            .FirstOrDefault(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
+
+        if (existing != null)
+            _draft.DispatchableAgentIds.Remove(existing);
+    }
+
+    /// <summary>
+    /// Dispatch targets set on the agent that are not agents on this engine. Shown rather than
+    /// dropped, so opening an agent and saving cannot silently erase a name — the same rule the
+    /// tool and skill lists follow.
+    /// </summary>
+    private List<string> UnavailableDispatchTargets()
+    {
+        if (_draft == null)
+            return new List<string>();
+
+        return _draft.DispatchableAgentIds
+            .Where(id => !_agentIds.Any(a => string.Equals(a, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Ids set on the agent that the engine did not offer. Shown rather than dropped,
+    /// so opening an agent and saving cannot silently delete a tool name — a typo, or
+    /// one that belongs to an MCP server that is currently down.
+    /// </summary>
+    private List<string> UnavailableTools()
+    {
+        if (_draft == null)
+            return new List<string>();
+
+        return _draft.ToolIds
+            .Where(id => !_availableTools.Any(t => string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private List<string> UnavailableSkills()
+    {
+        if (_draft == null)
+            return new List<string>();
+
+        return _draft.SkillIds
+            .Where(id => !_availableSkills.Any(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private async Task LoadAgentIdsAsync()
+    {
+        try
+        {
+            _agentIds = await Agents.ListIdsAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not list agents: {exc.Message}";
+        }
+    }
+
+    private async Task OnAgentChangedAsync(ChangeEventArgs e)
+    {
+        await LoadAgentAsync(e.Value?.ToString());
+    }
+
+    private async Task LoadAgentAsync(string agentId)
+    {
+        _draft = null;
+        _original = null;
+        _isNew = false;
+        _confirmDelete = false;
+        _status = null;
+        _error = null;
+
+        if (string.IsNullOrEmpty(agentId))
+            return;
+
+        try
+        {
+            _selectedId = agentId;
+            _original = await Agents.GetAsync(agentId);
+            _draft = _original.Clone();
+
+            // The editor binds straight into these; a null from the wire would
+            // throw on render rather than showing an empty field.
+            if (_draft != null)
+            {
+                _draft.Name ??= "";
+                _draft.Description ??= "";
+                _draft.SystemPrompt ??= new AgentPrompt();
+            }
+
+            // Tools come from this agent's own proxy connection, so the checklist is
+            // loaded per agent rather than once for the page.
+            await LoadAvailableToolsAsync(agentId);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not load agent {agentId}: {exc.Message}";
+        }
+    }
+
+    private async Task NewAgent()
+    {
+        _isNew = true;
+        _confirmDelete = false;
+        _status = null;
+        _error = null;
+
+        _draft = new AgentDefinition
+        {
+            Id = "",
+            Name = "",
+            Description = "",
+            SystemPrompt = new AgentPrompt { Id = "sysPrompt", Tag = "Assistant", Text = "You are a helpful assistant." }
+        };
+
+        // A new agent starts with the first proxy service this engine actually has,
+        // so it is runnable without the operator looking anything up — but only an
+        // entry from the engine's own list, never an endpoint typed into a box.
+        var seedServer = _proxyServers.FirstOrDefault();
+        var seedModel = ModelsOf(seedServer).FirstOrDefault();
+
+        if (seedServer != null && seedModel != null)
+        {
+            _draft.LlmProxy.Add(new AgentProxyChoice
+            {
+                Id = seedServer.Id,
+                Url = seedServer.Url,
+                Model = string.IsNullOrWhiteSpace(seedModel.Model) ? seedModel.ConnectionId : seedModel.Model,
+                ProxyConnectionId = seedModel.ConnectionId,
+                Tag = "harness"
+            });
+        }
+
+        _original = null;
+
+        // A new agent has no connection of its own yet, so the checklist falls back
+        // to the first agent's proxy rather than showing nothing.
+        await LoadAvailableToolsAsync(null);
+    }
+
+    /// <summary>
+    /// The models this console can see on a proxy service.
+    ///
+    /// The console reaches the one proxy it is configured for, so models can only be
+    /// listed for a service at that address. Showing this proxy's models under a
+    /// service that points somewhere else would offer a choice the engine cannot
+    /// honour.
+    /// </summary>
+    private List<ProxyModelRow> ModelsOf(ProxyRow server)
+    {
+        if (server == null || string.IsNullOrWhiteSpace(server.Url))
+            return new List<ProxyModelRow>();
+
+        return _modelsByUrl.TryGetValue(server.Url, out List<ProxyModelRow> models)
+            ? models
+            : new List<ProxyModelRow>();
+    }
+
+    /// <summary>Why this service's models are missing — null when it simply has none.</summary>
+    private string ModelErrorOf(ProxyRow server) =>
+        server?.Url != null && _modelErrorByUrl.TryGetValue(server.Url, out string reason) ? reason : null;
+
+    /// <summary>
+    /// True when the editor can represent this entry: a service this engine offers,
+    /// with a model the proxy actually reports. Anything else is shown separately so
+    /// it is visible and removable rather than quietly kept or quietly dropped.
+    /// </summary>
+    private bool IsOfferedEntry(AgentProxyChoice connection)
+    {
+        if (connection == null || string.IsNullOrWhiteSpace(connection.ProxyConnectionId))
+            return false;
+
+        var server = _proxyServers.FirstOrDefault(s => string.Equals(s.Id, connection.Id, StringComparison.OrdinalIgnoreCase));
+
+        if (server == null)
+            return false;
+
+        return ModelsOf(server).Any(m => string.Equals(m.ConnectionId, connection.ProxyConnectionId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void RemoveEntry(AgentProxyChoice connection)
+    {
+        if (_draft == null || connection == null)
+            return;
+
+        _draft.LlmProxy.Remove(connection);
+    }
+
+    /// <summary>True when this agent uses the proxy service at all.</summary>
+    private bool IsServiceSelected(string serviceId) =>
+        _draft?.LlmProxy.Any(c => string.Equals(c.Id, serviceId, StringComparison.OrdinalIgnoreCase)) ?? false;
+
+    /// <summary>
+    /// True when this agent may use that model on that service. The pair is the
+    /// selection: the same service can be selected for more than one of its models.
+    /// </summary>
+    private bool IsModelSelected(string serviceId, string connectionId) =>
+        _draft?.LlmProxy.Any(c => string.Equals(c.Id, serviceId, StringComparison.OrdinalIgnoreCase)
+                                  && string.Equals(c.ProxyConnectionId, connectionId, StringComparison.OrdinalIgnoreCase)) ?? false;
+
+    /// <summary>
+    /// Tick or untick a whole service. Ticking picks its first visible model, so the
+    /// agent is immediately runnable; unticking clears every model selected on it.
+    /// </summary>
+    private void ToggleService(string serviceId, bool selected)
+    {
+        if (_draft == null || string.IsNullOrWhiteSpace(serviceId))
+            return;
+
+        RemoveEntries(serviceId, null);
+
+        if (!selected)
+            return;
+
+        var server = _proxyServers.FirstOrDefault(s => string.Equals(s.Id, serviceId, StringComparison.OrdinalIgnoreCase));
+        var first = ModelsOf(server).FirstOrDefault();
+
+        if (first != null)
+            _draft.LlmProxy.Add(new AgentProxyChoice
+            {
+                Id = serviceId,
+                Url = server.Url,
+                Model = string.IsNullOrWhiteSpace(first.Model) ? first.ConnectionId : first.Model,
+                ProxyConnectionId = first.ConnectionId,
+                Tag = "harness"
+            });
+    }
+
+    /// <summary>
+    /// Tick or untick one model on one service.
+    ///
+    /// The proxy connection id is stored, not just the model name: the proxy asks the
+    /// connection's own model, so the id is what actually chooses the model, and
+    /// re-pointing a connection at a different model does not require editing agents.
+    /// </summary>
+    private void ToggleModel(string serviceId, string connectionId, string modelName, bool selected)
+    {
+        if (_draft == null || string.IsNullOrWhiteSpace(serviceId) || string.IsNullOrWhiteSpace(connectionId))
+            return;
+
+        RemoveEntries(serviceId, connectionId);
+
+        if (selected)
+            _draft.LlmProxy.Add(new AgentProxyChoice
+            {
+                Id = serviceId,
+                Url = _proxyServers.FirstOrDefault(s => string.Equals(s.Id, serviceId, StringComparison.OrdinalIgnoreCase))?.Url,
+                Model = modelName ?? string.Empty,
+                ProxyConnectionId = connectionId,
+                Tag = "harness"
+            });
+    }
+
+    /// <summary>
+    /// Drop the agent's entries for a service, or for one model on it.
+    /// </summary>
+    private void RemoveEntries(string serviceId, string connectionId)
+    {
+        foreach (var existing in _draft.LlmProxy
+                     .Where(c => string.Equals(c.Id, serviceId, StringComparison.OrdinalIgnoreCase)
+                                 && (connectionId == null
+                                     || string.Equals(c.ProxyConnectionId, connectionId, StringComparison.OrdinalIgnoreCase)))
+                     .ToList())
+        {
+            _draft.LlmProxy.Remove(existing);
+        }
+    }
+
+    private async Task Reset()
+    {
+        if (_original == null)
+        {
+            await NewAgent();
+            return;
+        }
+
+        _draft = _original.Clone();
+
+        // Ticked boxes follow the draft, so restoring the draft restores them.
+        _status = null;
+        _error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_draft == null || _saving)
+            return;
+
+        _saving = true;
+        _status = null;
+        _error = null;
+
+        try
+        {
+            string id = (_draft.Id ?? "").Trim();
+
+            if (string.IsNullOrEmpty(id))
+            {
+                _error = "An agent needs an id.";
+                return;
+            }
+
+            _draft.Id = id;
+            _draft.Name ??= "";
+            _draft.Description ??= "";
+            _draft.SystemPrompt ??= new AgentPrompt();
+
+            if (string.IsNullOrWhiteSpace(_draft.SystemPrompt.Id))
+                _draft.SystemPrompt.Id = "sysPrompt";
+
+            if (string.IsNullOrWhiteSpace(_draft.SystemPrompt.Tag))
+                _draft.SystemPrompt.Tag = "Assistant";
+
+            // Tool and skill ids come straight from the checklists, which write into
+            // the draft as boxes are ticked — nothing to parse here, and the draft
+            // is what the dirty check compares, so what you see is what is sent.
+
+            _original = await Agents.SaveAsync(_draft);
+            _draft = _original.Clone();
+            _status = _isNew ? "created" : "saved";
+            _isNew = false;
+
+            await LoadAgentIdsAsync();
+            _selectedId = id;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not save the agent: {exc.Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_draft == null || _saving)
+            return;
+
+        _saving = true;
+        _error = null;
+
+        try
+        {
+            await Agents.DeleteAsync(_draft.Id);
+
+            await LoadAgentIdsAsync();
+
+            _draft = null;
+            _original = null;
+            _isNew = false;
+            _confirmDelete = false;
+            _status = null;
+            _selectedId = _agentIds.FirstOrDefault();
+
+            if (_selectedId != null)
+                await LoadAgentAsync(_selectedId);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not delete the agent: {exc.Message}";
+            _confirmDelete = false;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        _updates = new List<Update>();
+        _live = new List<TranscriptEvent>();
+        _operationId = null;
+        _running = true;
+        _cts = new CancellationTokenSource();
+
+        // The files this run carries, taken now: the picker is cleared below so the NEXT run starts empty,
+        // and the live view has to name what was actually sent rather than what is currently ticked.
+        var attachments = _attachments.ToList();
+
+        // The stored log records the prompt TEXT; the files it carried are shown here so a person watching
+        // the run sees what was sent. Each is a bare REFERENCE — the engine owns the bytes, the type and the
+        // size. (The stored session shows the same from the prompt's parts when it is read back.)
+        foreach (var path in attachments)
+        {
+            _live.Add(new TranscriptEvent
+            {
+                Role = "user",
+                Message = $"Attached {System.IO.Path.GetFileName(path)} — {path}",
+                Kind = ES.Central.Ui.EventKind.Prompt
+            });
+        }
+
+        _attachments.Clear();
+
+        try
+        {
+            await foreach (RunUpdate update in Host.StartAgentAsync(_selectedId, _prompt, attachments,
+                                                                    _threadId, _cts.Token))
+            {
+                // The engine's operation id is also the session id, so the log of
+                // this thread can be opened as soon as it is known.
+                if (string.IsNullOrWhiteSpace(_operationId))
+                    _operationId = update.OperationId;
+
+                _updates.Add(new Update
+                {
+                    Text = string.IsNullOrWhiteSpace(update.Message) ? update.State : $"{update.State} — {update.Message}",
+                    Css = update.Success ? "" : "bad"
+                });
+
+                // ⚠️ The live run renders through the SAME normaliser as the stored log, so a run watched live and
+                // the same run read afterwards cannot disagree. The role is inferred from the state, because
+                // OperationProgress carries none — see SessionTree.RoleForLive.
+                _live.Add(new TranscriptEvent
+                {
+                    Step = update.Step,
+                    Role = SessionTree.RoleForLive(update.Kind, update.State, update.Message),
+                    State = update.State,
+                    Message = update.Message,
+                    Success = update.Success,
+                    Kind = update.Kind,
+                    ToolName = update.ToolName
+                });
+
+                await InvokeAsync(StateHasChanged);
+            }
+
+            _updates.Add(new Update { Text = "[stream closed]", Css = "muted" });
+        }
+        catch (OperationCanceledException)
+        {
+            _updates.Add(new Update { Text = "[stopped by user]", Css = "muted" });
+        }
+        catch (Exception exc)
+        {
+            _updates.Add(new Update { Text = $"[error] {exc.Message}", Css = "bad" });
+        }
+        finally
+        {
+            _running = false;
+            _cts?.Dispose();
+            _cts = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task StopAsync()
+    {
+        // Ask the engine to stop the thread, not just this browser's view of it:
+        // otherwise the run would keep going with nobody watching, and the
+        // session would be recorded as failed rather than stopped.
+        var operationId = _operationId;
+
+        if (!string.IsNullOrWhiteSpace(operationId))
+        {
+            try
+            {
+                SessionOpResult reply = await Host.StopOperationAsync(operationId);
+
+                if (!reply.Ok)
+                    _updates.Add(new Update { Text = $"[stop] {reply.Message}", Css = "bad" });
+            }
+            catch (Exception exc)
+            {
+                _updates.Add(new Update { Text = $"[stop] {exc.Message}", Css = "bad" });
+            }
+        }
+
+        _cts?.Cancel();
+    }
+
+    private sealed class Update
+    {
+        public string Text { get; set; }
+        public string Css { get; set; } = "";
+    }
+}

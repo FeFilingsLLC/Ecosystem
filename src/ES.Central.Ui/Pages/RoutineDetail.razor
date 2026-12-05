@@ -1,0 +1,614 @@
+@page "/routines/{Id}"
+@inject IRoutineHost Routines
+@inject NavigationManager Nav
+
+@*
+    One routine. The definition on top, its runs below, and the actions that do not need the editor.
+
+    ⚠️ Cancel is one tap and Trigger is one tap, but they are not the same risk: a trigger starts work that can be
+    cancelled, a cancel cannot be undone. Both are here because the alternative — a confirm dialog on a phone —
+    is a dialog people learn to dismiss.
+*@
+
+<PageTitle>Ecosystem Central — @(_row?.Name ?? "Routine")</PageTitle>
+
+<div class="row">
+    <NavLink href="/routines" class="btn small ghost" style="text-decoration:none">← routines</NavLink>
+</div>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+@if (_row == null)
+{
+    <p class="muted">@(_busy ? "Reading…" : "No such routine.")</p>
+}
+else
+{
+    <h1>@_row.Name</h1>
+
+    <p class="muted small">
+        <span class="pill @(_row.Enabled ? "ok" : "off")">@(_row.Enabled ? "enabled" : "disabled")</span>
+        <span class="mono">@_row.TriggerMode</span>
+        @if (!string.IsNullOrWhiteSpace(_row.Cron)) { <text> · @_row.Cron</text> }
+        @if (!string.IsNullOrWhiteSpace(_row.NextRun)) { <text> · next @_row.NextRun</text> }
+    </p>
+
+    @if (!string.IsNullOrWhiteSpace(_row.Description))
+    {
+        <p>@_row.Description</p>
+    }
+
+    <div class="row">
+        <button class="btn" @onclick="TriggerAsync" disabled="@_busy" title="Start a run now">Run now</button>
+        <button class="btn ghost" @onclick="ToggleAsync" disabled="@_busy">
+            @(_row.Enabled ? "Disable" : "Enable")
+        </button>
+        <button class="btn ghost" @onclick="LoadAsync" disabled="@_busy">Refresh</button>
+        <NavLink href="@($"/routines/{Uri.EscapeDataString(Id)}/edit")" class="btn small ghost"
+                 style="text-decoration:none" title="Change the definition">edit</NavLink>
+    </div>
+
+    <h2>Steps</h2>
+
+    @if (_tasks.Count == 0)
+    {
+        <p class="muted small">This routine has no steps.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>#</th><th>Command</th></tr></thead>
+            <tbody>
+                @for (int i = 0; i < _tasks.Count; i++)
+                {
+                    <tr>
+                        <td class="muted small">@(i + 1)</td>
+                        <td class="mono small">@_tasks[i].Command</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    <h2>Runs</h2>
+
+    @if (_runs.Count == 0)
+    {
+        <p class="muted small">No runs recorded.</p>
+    }
+    else
+    {
+        @* ⚠️ WHY IS A COLUMN, NOT A CLICK. The first question a failed run raises is "what happened", and a
+           table of state/times answers everything except that. The run record already holds the sentence —
+           the loop writes it when it stops — so it belongs on the row, in the words the service used. *@
+        <table class="grid">
+            <thead>
+                <tr>
+                    <th>State</th><th>Origin</th><th>Started</th><th>Finished</th><th>Step</th>
+                    <th style="min-width:22em">Why</th><th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (RoutineRunRow run in _runs)
+                {
+                    <tr class="@(run.State == "failed" ? "run-failed" : null)">
+                        <td>
+                            <span class="pill @(run.State == "failed" ? "bad" : run.State == "done" ? "ok" : "off")">
+                                @run.State
+                            </span>
+                        </td>
+                        <td class="small">@run.Origin</td>
+                        <td class="muted small">@run.Started</td>
+                        <td class="muted small">@run.Finished</td>
+                        <td class="muted small">@run.StepIndex</td>
+                        @* ⚠️ THE CLAMP LIVES ON THE INNER SPAN, NOT ON THE CELL. `display:-webkit-box` on a <td>
+                           takes it out of the table layout, so its border stops painting and the row separator
+                           breaks exactly where the Why column is. The td stays a table cell; only the text is
+                           clamped. *@
+                        <td class="small why-cell">
+                            <span class="why-text" title="@Because(run)">@Because(run)</span>
+                        </td>
+                        <td>
+                            <div class="run-actions">
+                                <button class="btn small ghost" @onclick="() => OpenRunAsync(run)"
+                                        title="The step-by-step messages, the values that passed between steps, and the service's own log">
+                                    @(_openRunId == run.RunId ? "hide" : "why")
+                                </button>
+
+                                @if (run.State is "running" or "queued" or "waiting")
+                                {
+                                    <button class="btn small ghost" @onclick="() => CancelAsync(run)" disabled="@_busy"
+                                            title="Stop this run">cancel</button>
+                                }
+                                else
+                                {
+                                    <button class="btn small ghost danger" @onclick="() => AskDeleteAsync(run)" disabled="@_busy"
+                                            title="Forget this run's record — you will be asked to type part of its id">
+                                        delete
+                                    </button>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+
+                    @if (_openRunId == run.RunId)
+                    {
+                        <tr>
+                            <td colspan="7" class="run-detail">
+                                @if (_runDetail == null)
+                                {
+                                    <p class="muted small">@(_runDetailBusy ? "Reading the run…" : "")</p>
+                                }
+                                else
+                                {
+                                    @if (_runDetailError != null)
+                                    {
+                                        <div class="notice bad">@_runDetailError</div>
+                                    }
+
+                                    <h3>Messages</h3>
+                                    @if (_runDetail.Messages.Count == 0)
+                                    {
+                                        <p class="muted small">The service recorded no messages for this run.</p>
+                                    }
+                                    else
+                                    {
+                                        <ol class="run-messages">
+                                            @foreach (string line in _runDetail.Messages)
+                                            {
+                                                <li class="@(line.StartsWith("Failed", StringComparison.OrdinalIgnoreCase) ? "bad" : null)">@line</li>
+                                            }
+                                        </ol>
+                                    }
+
+                                    <h3>What the steps passed to each other</h3>
+                                    @if (_runDetail.Tape.Count == 0)
+                                    {
+                                        <p class="muted small">No values on the tape — the run stopped before any step wrote one.</p>
+                                    }
+                                    else
+                                    {
+                                        <table class="grid tight">
+                                            <thead><tr><th style="width:14em">Value</th><th>Contents</th></tr></thead>
+                                            <tbody>
+                                                @foreach ((string key, string value) in _runDetail.Tape)
+                                                {
+                                                    bool long_ = value != null && value.Length > 240;
+                                                    bool show = _expandedTape.Contains(key);
+
+                                                    <tr>
+                                                        <td class="small"><code>@key</code></td>
+                                                        <td class="small">
+                                                            @if (long_ && !show)
+                                                            {
+                                                                <span>@Clamp(value, 240)</span>
+                                                                <button class="btn small ghost" @onclick="() => ToggleTape(key)">show @value.Length chars</button>
+                                                            }
+                                                            else
+                                                            {
+                                                                <pre class="tape">@value</pre>
+                                                            }
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    }
+
+                                    @if (!string.IsNullOrWhiteSpace(ThreadId))
+                                    {
+                                        <p class="small">
+                                            This run drove an agent session — the model's own words are the deepest record:
+                                            <NavLink href="@($"/sessions/{ThreadId}")" class="btn small" style="text-decoration:none">
+                                                transcript @ThreadId
+                                            </NavLink>
+                                        </p>
+                                    }
+
+                                    @if (_deleteRunId == run.RunId)
+                                    {
+                                        @* ⚠️ TYPE PART OF THE ID, NOT A yes/no. A dialog with two buttons cannot say
+                                           which record you are about to lose, and this one takes a run's messages and
+                                           tape with it. Eight characters is short enough to type on a tablet and
+                                           long enough to name one run. *@
+                                        <div class="danger-strip">
+                                            <div class="group-label">Danger</div>
+                                            <p class="small">
+                                                Deleting this record removes its messages, the values on its tape and its
+                                                log lines. The work it did is not undone — only the record of it.
+                                                Type the first 8 characters of the run id
+                                                (<code>@RunStub(run.RunId)</code>) to confirm.
+                                            </p>
+
+                                            <div class="row">
+                                                <input type="text" @bind="_deleteTyped" @bind:event="oninput"
+                                                       placeholder="@RunStub(run.RunId)" style="max-width:14em"
+                                                       aria-label="run id prefix" />
+                                                <button class="btn small danger" @onclick="() => DeleteRunAsync(run)"
+                                                        disabled="@(!DeleteArmed(run))">
+                                                    Delete run
+                                                </button>
+                                                <button class="btn small ghost" @onclick="() => AskDeleteAsync(run)">
+                                                    cancel
+                                                </button>
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <h3>Service log</h3>
+                                    @if (_runLog == null)
+                                    {
+                                        <p class="muted small">@(_runLogBusy ? "Reading the journal…" : "")</p>
+                                    }
+                                    else if (!_runLog.Found)
+                                    {
+                                        <p class="muted small">@_runLog.Note</p>
+                                    }
+                                    else
+                                    {
+                                        <pre class="log">@string.Join("\n", _runLog.Lines)</pre>
+                                        <p class="muted small">
+                                            From <code>journalctl -u esroutine</code> on the box the manager runs on.
+                                            ✱ A step that started but never recorded a message only appears here.
+                                        </p>
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    }
+}
+
+@* ⚠️ THE ROUTINE'S OWN DANGER GROUP, LAST ON THE PAGE AND OUTLINED. Same idiom as the board's: destructive
+   controls are isolated at the end, never beside Save or Run now, and the confirmation asks you to TYPE the
+   id — a yes/no cannot say which routine is going. *@
+@if (_row != null)
+{
+    <div class="danger-strip">
+        <div class="group-label">Danger</div>
+
+        @if (!_deleteRoutineOpen)
+        {
+            <p class="small">
+                Deleting this routine removes its definition and its schedule. Its @_runs.Count run record(s) are
+                <strong>kept</strong>: they are the history of work that really happened, and they age out with the
+                manager's retention.
+            </p>
+
+            <button class="btn small ghost danger" @onclick="OpenDeleteRoutine" disabled="@_busy"
+                    title="Delete this routine — you will be asked to type its id">
+                Delete routine…
+            </button>
+        }
+        else
+        {
+            <p class="small">
+                This cannot be undone. The definition, its steps and its schedule go; its @_runs.Count run record(s)
+                stay. Type the routine id <code>@_row.Id</code> to confirm.
+            </p>
+
+            <div class="row">
+                <input type="text" @bind="_deleteRoutineTyped" @bind:event="oninput" placeholder="@_row.Id"
+                       style="max-width:18em" aria-label="routine id" />
+                <button class="btn small danger" @onclick="DeleteRoutineAsync" disabled="@(!RoutineDeleteArmed)">
+                    Delete routine
+                </button>
+                <button class="btn small ghost" @onclick="CloseDeleteRoutine">cancel</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string Id { get; set; }
+
+    private RoutineRow _row;
+    private List<RoutineTaskRow> _tasks = new();
+    private List<RoutineRunRow> _runs = new();
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    // Which run's diagnosis is open. One at a time: two open panels push the table off a tablet screen.
+    private string _openRunId;
+    private RoutineRunDetailRow _runDetail;
+    private RoutineRunLogRow _runLog;
+    private string _runDetailError;
+    private bool _runDetailBusy;
+    private bool _runLogBusy;
+    private readonly HashSet<string> _expandedTape = new(StringComparer.Ordinal);
+
+    // The routine's own delete: opened, and what has been typed. A live routine with a run in flight is refused
+    // by the manager, and that refusal is shown verbatim rather than guessed at here.
+    private bool _deleteRoutineOpen;
+    private string _deleteRoutineTyped;
+
+    private bool RoutineDeleteArmed =>
+        _row != null && string.Equals(_deleteRoutineTyped?.Trim(), _row.Id, StringComparison.OrdinalIgnoreCase);
+
+    private void OpenDeleteRoutine()
+    {
+        _deleteRoutineOpen = true;
+        _deleteRoutineTyped = null;
+        _error = null;
+    }
+
+    private void CloseDeleteRoutine()
+    {
+        _deleteRoutineOpen = false;
+        _deleteRoutineTyped = null;
+    }
+
+    private async Task DeleteRoutineAsync()
+    {
+        if (!RoutineDeleteArmed)
+            return;
+
+        string id = _row.Id;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Routines.DeleteRoutineAsync(id);
+
+            // ⚠️ Navigate, do not re-read: the page's whole subject is gone, and a reload would render "no such
+            // routine", which reads like a failure. The list is where the absence belongs.
+            Nav.NavigateTo("/routines?deleted=" + Uri.EscapeDataString(id));
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not delete the routine: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // The run whose delete is being confirmed, and what has been typed so far.
+    private string _deleteRunId;
+    private string _deleteTyped;
+
+    private static string RunStub(string runId) =>
+        string.IsNullOrWhiteSpace(runId) ? "" : runId[..Math.Min(8, runId.Length)];
+
+    private bool DeleteArmed(RoutineRunRow run) =>
+        _deleteRunId == run.RunId
+        && string.Equals(_deleteTyped?.Trim(), RunStub(run.RunId), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Open the record (so the confirmation has context around it) and arm the delete.</summary>
+    private async Task AskDeleteAsync(RoutineRunRow run)
+    {
+        if (_deleteRunId == run.RunId)
+        {
+            _deleteRunId = null;
+            _deleteTyped = null;
+            return;
+        }
+
+        if (_openRunId != run.RunId)
+            await OpenRunAsync(run);
+
+        _deleteRunId = run.RunId;
+        _deleteTyped = null;
+    }
+
+    private async Task DeleteRunAsync(RoutineRunRow run)
+    {
+        if (!DeleteArmed(run))
+            return;
+
+        string stub = RunStub(run.RunId);
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Routines.DeleteRunAsync(run.RunId);
+
+            _message = $"Deleted run {stub}.";
+            _deleteRunId = null;
+            _deleteTyped = null;
+
+            if (_openRunId == run.RunId)
+            {
+                _openRunId = null;
+                _runDetail = null;
+                _runLog = null;
+            }
+
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not delete the run: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// The run's own sentence about how it ended.
+    ///
+    /// ⚠️ NOT "the last message". A finished run's last message is an ordinary step result, and a failed run's
+    /// reason is the line that starts with "Failed" — which is the loop's own wording, so it is shown verbatim
+    /// rather than re-described here. A run with no messages says so honestly: silence is a finding.
+    /// </summary>
+    private static string Because(RoutineRunRow run)
+    {
+        if (run.Messages == null || run.Messages.Count == 0)
+            return run.State == "failed" ? "stopped with no message recorded — open why" : "";
+
+        string failed = run.Messages.LastOrDefault(m => m.StartsWith("Failed", StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrWhiteSpace(failed))
+            return failed;
+
+        return run.State switch
+        {
+            "running" => run.Messages.Last(),
+            "cancelled" => "cancelled — " + run.Messages.Last(),
+            _ => ""
+        };
+    }
+
+    /// <summary>
+    /// The agent session this run drove, if any.
+    ///
+    /// ⚠️ NOT "the ThreadId value". On a run that FAILED mid-session the tape's `ThreadId` is EMPTY and the
+    /// session that actually ran is in `LastThreadId` — the one transcript a failed run most wants. Any key
+    /// ending in ThreadId is tried, newest-looking first, and a value has to look like a GUID to be offered.
+    /// </summary>
+    private string ThreadId
+    {
+        get
+        {
+            if (_runDetail?.Tape == null)
+                return null;
+
+            foreach (string key in new[] { "LastThreadId", "ThreadId", "AgentThreadId" })
+            {
+                string value = _runDetail.Tape
+                    .Where(p => string.Equals(p.Key, key, StringComparison.Ordinal))
+                    .Select(p => p.Value?.Trim())
+                    .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v) && Guid.TryParse(v, out _));
+
+                if (value != null)
+                    return value;
+            }
+
+            return null;
+        }
+    }
+
+    private void ToggleTape(string key)
+    {
+        if (!_expandedTape.Remove(key))
+            _expandedTape.Add(key);
+    }
+
+    private static string Clamp(string text, int limit) =>
+        text.Length <= limit ? text : text[..limit] + "…";
+
+    private async Task OpenRunAsync(RoutineRunRow run)
+    {
+        if (_openRunId == run.RunId)
+        {
+            _openRunId = null;
+            _runDetail = null;
+            _runLog = null;
+            return;
+        }
+
+        _openRunId = run.RunId;
+        _runDetail = null;
+        _runLog = null;
+        _runDetailError = null;
+        _expandedTape.Clear();
+
+        // ⚠️ The two reads are separate so the page can show the run's own record while the journal is still
+        // being read — a 6,000-line journal read must not hold the answer that was already in hand.
+        _runDetailBusy = true;
+
+        try
+        {
+            _runDetail = await Routines.GetRunAsync(run.RunId);
+        }
+        catch (Exception exc)
+        {
+            _runDetailError = "Could not read the run: " + Short(exc);
+        }
+        finally
+        {
+            _runDetailBusy = false;
+        }
+
+        _runLogBusy = true;
+
+        try
+        {
+            _runLog = await Routines.RunLogAsync(run.RunId);
+        }
+        catch (Exception exc)
+        {
+            _runLog = new RoutineRunLogRow(false, new List<string>(), Short(exc));
+        }
+        finally
+        {
+            _runLogBusy = false;
+        }
+    }
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            _row = await Routines.GetAsync(Id);
+            _tasks = await Routines.TasksAsync(Id);
+
+            // The service lists runs for the whole manager; this page shows the ones that belong to it.
+            _runs = (await Routines.RunsAsync())
+                    .Where(r => string.Equals(r.RoutineId, Id, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the routine: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TriggerAsync() => await Act("Started a run.", () => Routines.TriggerAsync(Id));
+
+    private async Task ToggleAsync() =>
+        await Act(_row.Enabled ? "Disabled." : "Enabled.", () => Routines.SetEnabledAsync(Id, !_row.Enabled));
+
+    private async Task CancelAsync(RoutineRunRow run) => await Act("Cancelled.", () => Routines.CancelAsync(run.RunId));
+
+    private async Task WakeAsync(RoutineRunRow run) => await Act("Woke the run.", () => Routines.WakeAsync(run.RunId));
+
+    private async Task Act(string done, Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await action();
+            _message = done;
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "That did not work: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// ⚠️ THE MESSAGE, NOT THE TYPE. "InvalidOperationException: …" in front of the manager's own sentence is noise
+    /// that buries the part the operator has to act on — and every refusal on this page already says what failed.
+    /// </summary>
+    private static string Short(Exception exc) => (exc.Message ?? exc.GetType().Name).Split('\n')[0];
+}

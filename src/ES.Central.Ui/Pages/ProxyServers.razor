@@ -1,0 +1,354 @@
+@page "/proxyservers"
+@inject IProxyHost Proxies
+
+@*
+    The proxy SERVICES an engine may use: which boxes it may call, and at what address.
+
+    ⚠️ An ADDRESS LIST, not a description of a model. The model belongs to a connection on the proxy (an agent
+    names one there) and so does the provider's key — this row only says "this engine may call this proxy here".
+    Its context window is a FALLBACK for providers that do not report one.
+
+    The other two halves of the page this split out of are /proxyservers/route (which proxy each agent tries
+    first) and /proxyservers/settings (how the engine behaves when a run gets long).
+*@
+
+<PageTitle>Ecosystem Central — Proxy services</PageTitle>
+
+<h1>Proxy services</h1>
+
+<p class="lede">
+    Where this engine may send work: <b>which proxies it may call, and at what address</b>. An agent picks one of
+    these on its own page and, with it, the <b>connection</b> on that proxy — the connection is what names the
+    model, which is why this page does not ask for one. The order an agent tries them in is on the routing page.
+</p>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="row">
+    <button class="btn ghost" @onclick="LoadAsync" disabled="@_busy">Refresh</button>
+    <button class="btn" @onclick="StartNew" disabled="@_busy">Add a proxy</button>
+    <NavLink href="/proxyservers/route" class="btn small ghost" style="text-decoration:none;margin-left:auto"
+             title="Which proxy each agent tries first">agent routing</NavLink>
+    <NavLink href="/proxyservers/settings" class="btn small ghost" style="text-decoration:none"
+             title="Deadlines, summarisation and the image cap">engine behaviour</NavLink>
+</div>
+
+@if (_draft != null)
+{
+    <div class="panel form">
+        <div class="row" style="margin-top:0">
+            <span class="lbl">@(_draft.IsNew ? "New proxy" : "Editing " + _draft.Id)</span>
+            <button class="btn small ghost" @onclick="Cancel" style="margin-left:auto">cancel</button>
+        </div>
+
+        <div class="row">
+            <span class="lbl has-tip" title="What an agent names when it routes here. Letters, digits, dot, dash or underscore, 1–64 characters. It cannot be changed afterwards: an agent's stored route is this string.">Id</span>
+            @if (_draft.IsNew)
+            {
+                <input class="grow mono" @bind="_draft.Id" placeholder="proxy-1a2b3c4d" />
+                <span class="muted small">an agent stores this exact string</span>
+            }
+            else
+            {
+                <span class="mono small">@_draft.Id</span>
+                <span class="muted small">fixed — an agent's route names it</span>
+            }
+        </div>
+
+        <div class="row">
+            <span class="lbl">URL</span>
+            <input class="grow mono" @bind="_draft.Url" placeholder="http://proxy-host:59898" />
+        </div>
+
+        @*
+            ⚠️ NO MODEL AND NO KEY HERE, and their absence is the point: this row is an ADDRESS. The model
+            belongs to a connection ON the proxy (the agent picks it there), and the provider's key belongs to
+            that same connection — the proxy authenticates, the engine never sees it. Both fields used to be
+            asked for on this page and neither was read by the engine: a form that invites three things and
+            uses one is how a page teaches people to fill in things that do nothing. The fields stay in the
+            stored record (the proxy's own connections share that shape), so an existing row keeps its text.
+        *@
+
+        <div class="row">
+            <span class="lbl has-tip" title="Only a FALLBACK: the proxy reports each connection's own window, and this value is used only when it cannot. Blank = the engine's default.">Fallback ctx</span>
+            <input @bind="_draft.ContextWindow" placeholder="tokens" style="width:12em" />
+            <span class="muted small">blank = the engine's default</span>
+        </div>
+
+        <div class="row">
+            <span class="lbl">Note</span>
+            <input class="grow" @bind="_draft.Description" placeholder="What this proxy is for" />
+        </div>
+
+        <div class="row">
+            <button class="btn" @onclick="SaveAsync" disabled="@_busy">@(_draft.IsNew ? "Add" : "Save")</button>
+            <button class="btn ghost" @onclick="TestDraftAsync" disabled="@_busy">Test this URL</button>
+        </div>
+    </div>
+}
+
+@if (_rows.Count == 0)
+{
+    <p class="muted">@(_busy ? "Reading…" : "This engine has no proxy services.")</p>
+}
+else
+{
+    <div class="cards">
+        @foreach (ProxyRow row in _rows)
+        {
+            <div class="card">
+                <div class="row" style="margin-top:0">
+                    @* The row's ID, not its model: the id is what an agent names, and it is the only thing this
+                       record is about. The model a run uses is on the proxy's connection, chosen per agent. *@
+                    <strong class="mono small">@row.Id</strong>
+                    @if (row.ContextWindow > 0)
+                    {
+                        <span class="pill off" title="Fallback context window — used only when the proxy does not report the connection's own">@row.ContextWindow.ToString("N0") ctx</span>
+                    }
+                    else
+                    {
+                        <span class="pill off" title="No fallback declared; the engine uses the proxy's reported window, or its own default">
+                            default ctx
+                        </span>
+                    }
+                </div>
+
+                <div class="muted small mono">@row.Url</div>
+
+                @if (!string.IsNullOrWhiteSpace(row.Description))
+                {
+                    <div class="muted small">@row.Description</div>
+                }
+
+                <div class="muted small">
+                    @if (row.Capabilities.Declared)
+                    {
+                        <text>
+                            @(string.Join(" · ", Flags(row.Capabilities)))
+                        </text>
+                    }
+                    else
+                    {
+                        <text>capabilities not declared</text>
+                    }
+                </div>
+
+                <div class="row">
+                    <button class="btn small" @onclick="() => StartEditAsync(row)" disabled="@_busy">Edit</button>
+                    <button class="btn small ghost" @onclick="() => TestAsync(row)" disabled="@_busy">Test</button>
+                    <button class="btn small ghost" style="margin-left:auto"
+                            @onclick="() => DeleteAsync(row)" disabled="@_busy">
+                        @(_confirmDelete == row.Id ? "Really delete" : "Delete")
+                    </button>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<ProxyRow> _rows = new();
+    private ProxyDraft _draft;
+    private string _confirmDelete;
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            _rows = await Proxies.ListAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the proxy services: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// A new row carries a generated id, because the id is required before the row can be saved at all —
+    /// the engine refuses one without it ("An id is required: 1-64 characters of letters, digits, dot, dash
+    /// or underscore"). It is generated rather than typed so "Add a proxy" works in one click, and it is
+    /// shown in the form so it can be renamed to something readable before it is stored.
+    /// </summary>
+    private void StartNew() =>
+        _draft = new ProxyDraft { IsNew = true, Id = "proxy-" + Guid.NewGuid().ToString("N").Substring(0, 8) };
+
+    /// <summary>
+    /// The engine's own rule, mirrored here so the form says what is wrong instead of letting a save become
+    /// an error banner: <c>^[A-Za-z0-9_\-\.]{1,64}$</c> (ES.Engine ProxyCatalog.VALID_ID). Both halves are
+    /// needed — the engine is the gate, this is the feedback.
+    /// </summary>
+    private static bool ValidId(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+
+        id = id.Trim();
+
+        if (id.Length < 1 || id.Length > 64) return false;
+
+        foreach (char c in id)
+        {
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                      || c == '_' || c == '-' || c == '.';
+
+            if (!ok) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// ⚠️ async Task, never async void. An async void handler's exception is unobservable: the click returns, the
+    /// await fails where nobody is listening, and the form simply never appears with no error on screen. That is
+    /// exactly how the first version of this page behaved.
+    /// </summary>
+    private async Task StartEditAsync(ProxyRow row)
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            // The DRAFT comes from the engine, not from the row: the row does not carry the key, the config pairs
+            // or the declared flags, and a save built from it would erase them.
+            _draft = await Proxies.DraftAsync(row.Id) ?? new ProxyDraft { Id = row.Id };
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read that proxy: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Cancel() => _draft = null;
+
+    private async Task SaveAsync()
+    {
+        if (_draft == null) return;
+
+        if (string.IsNullOrWhiteSpace(_draft.Url))
+        {
+            _error = "a proxy needs a URL";
+            return;
+        }
+
+        if (!ValidId(_draft.Id))
+        {
+            _error = _draft.IsNew
+                ? "the id is required: 1–64 characters of letters, digits, dot, dash or underscore (an agent stores this string when it routes here)"
+                : "the id read back from the engine is not valid: " + (_draft.Id ?? "(blank)");
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            bool adding = _draft.IsNew;
+
+            string id = await Proxies.SaveAsync(_draft);
+
+            _message = (adding ? "Added " : "Saved ") + id + ".";
+            _draft = null;
+
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Save failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestDraftAsync() => await ProbeAsync(_draft?.Url);
+
+    private async Task TestAsync(ProxyRow row) => await ProbeAsync(row.Url);
+
+    private async Task ProbeAsync(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            ProbeResult result = await Proxies.TestAsync(url);
+
+            if (result.State == "up")
+                _message = $"[{url}] {result.Detail}";
+            else
+                _error = $"[{url}] {result.Detail}";
+        }
+        catch (Exception exc)
+        {
+            _error = "Test failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>Two clicks: removing a proxy the engine is still routing to is not something to undo by accident.</summary>
+    private async Task DeleteAsync(ProxyRow row)
+    {
+        if (_confirmDelete != row.Id)
+        {
+            _confirmDelete = row.Id;
+            return;
+        }
+
+        _confirmDelete = null;
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Proxies.DeleteAsync(row.Id);
+
+            _message = $"Deleted {row.Id}.";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            // The engine refuses while an agent still selects it, and names them — that is the message to show.
+            _error = "Delete refused: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static IEnumerable<string> Flags(ProxyCapabilities capabilities)
+    {
+        if (capabilities.Vision) yield return "vision";
+        if (capabilities.Reasoning) yield return "reasoning";
+        if (capabilities.Tools) yield return "tools";
+        if (capabilities.JsonSchema) yield return "json";
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

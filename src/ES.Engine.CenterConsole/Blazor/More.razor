@@ -1,0 +1,79 @@
+@page "/more"
+
+@*
+    More — everything that is not one of the five destinations, grouped by what you are trying to do.
+    Four groups, and each row says plainly whether it is here yet: a row that looks live and 404s is worse than a
+    row that admits it is not built.
+*@
+
+<div class="page">
+    <h1>More</h1>
+
+    @foreach (Group group in Groups)
+    {
+        <h2 class="muted">@group.Title</h2>
+
+        <div class="cards">
+            @foreach (Row row in group.Rows)
+            {
+                @if (row.Href == null)
+                {
+                    <div class="card" style="opacity:.55">
+                        <strong>@row.Label</strong>
+                        <div class="muted" style="font-size:12px">@row.Note</div>
+                    </div>
+                }
+                else
+                {
+                    @* NavLink, not <a href>: a raw href makes the WebView do a full page load, which throws away the
+                       Blazor circuit and re-initialises the app. *@
+                    <NavLink class="card" href="@row.Href" style="text-decoration:none">
+                        <strong>@row.Label</strong>
+                        <div class="muted" style="font-size:12px">@row.Note</div>
+                    </NavLink>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly Group[] Groups =
+    {
+        new("Agents", new[]
+        {
+            new Row("Sessions", "Threads, transcripts, and starting an agent", "/sessions"),
+            new Row("Skills", "The skill library and its keys", "/skills"),
+            new Row("Engine", "Agent definitions: the prompt, the limits, the tools", "/engine"),
+            new Row("LLM Proxy", "Routing and endpoints", null)
+        }),
+        new("Credentials", new[]
+        {
+            // ⚠️ The credentials page is complete on the device (it talks to the engine over this phone's own
+            // TLS channel), and it is where a certificate is ISSUED. Importing one is still the Setup screen:
+            // that needs the platform keystore, which is not this page's business.
+            new Row("Skills and keys", "Set, rotate and remove an engine's credentials", "/credentials"),
+            new Row("Certificates", "Issue one here, import it on the Setup screen", "/credentials")
+        }),
+        new("Files", new[]
+        {
+            new Row("Files", "Walk a host's filesystem", "/files"),
+            new Row("S3", "Push from the phone to object storage", null)
+        }),
+        new("Devices", new[]
+        {
+            new Row("EC2", "Instances, start and stop", null),
+            new Row("SMS", "The phone's message inbox", null)
+        }),
+        new("This device", new[]
+        {
+            new Row("Certificates", "Import, rename and revoke — on the Setup screen for now", null),
+            new Row("Profile", "Connections and preferences", null)
+        })
+    };
+
+    private sealed record Group(string Title, Row[] Rows);
+
+    /// <summary>A row with no <paramref name="Href"/> is not built yet, and says why in its note.</summary>
+    private sealed record Row(string Label, string Note, string? Href);
+}

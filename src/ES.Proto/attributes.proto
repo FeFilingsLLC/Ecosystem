@@ -1,0 +1,17 @@
+﻿syntax = "proto3";
+
+import "timekeeping.proto";
+
+option csharp_namespace = "Fe.Proto.Attributes";
+option java_package = "fe.proto.attributes";
+
+// A key value pair
+message Attribute {
+	string key = 1;
+	string value = 2;
+}
+
+// An attribute map
+message AttributeMap {
+	repeated Attribute pairs = 1;
+}

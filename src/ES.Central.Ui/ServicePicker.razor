@@ -1,0 +1,54 @@
+@inject ICentralHost Host
+@inject NavigationManager Nav
+
+@*
+    Switches which instance of ONE KIND a page is talking to. It reloads rather than swapping channels under
+    a live circuit, and it is per kind: choosing a different proxy must not change which engine you are
+    looking at on another page.
+
+    Layout note: the explanation lives in title= tooltips, not in text beside the controls — this row sits at
+    the top of every page and a paragraph here would push the actual content down on a tablet.
+*@
+@{
+    IReadOnlyList<ConsoleService> options = Host.Services(Kind);
+    ConsoleService active = Host.Active(Kind);
+}
+
+<span class="svc-picker" title="@Tip">
+    <span class="svc-label">@Label</span>
+
+    @if (options.Count == 0)
+    {
+        <a class="pill warn" href="/services" title="Nothing is registered for this kind yet.">add one</a>
+    }
+    else
+    {
+        <select @onchange="OnChange" title="@Tip">
+            @foreach (ConsoleService service in options.Where(s => s.Enabled || s.Id == active?.Id))
+            {
+                <option value="@service.Id" selected="@(service.Id == active?.Id)">@service.Label — @service.Endpoint</option>
+            }
+        </select>
+    }
+
+    <a class="svc-manage" href="/services" title="Add, test, hide or remove services">⚙</a>
+</span>
+
+@code {
+    [Parameter] public ServiceKind Kind { get; set; } = ServiceKind.Engine;
+
+    [Parameter] public string Label { get; set; } = "Engine";
+
+    [Parameter] public string Tip { get; set; } = "Which instance this page is looking at.";
+
+    private void OnChange(ChangeEventArgs args)
+    {
+        string id = args.Value?.ToString();
+
+        if (string.IsNullOrWhiteSpace(id) || id == Host.Active(Kind)?.Id)
+            return;
+
+        Host.Select(Kind, id);
+        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+    }
+}

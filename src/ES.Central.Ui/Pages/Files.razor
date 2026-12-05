@@ -1,0 +1,376 @@
+﻿@page "/files"
+@using Microsoft.AspNetCore.Components.Forms
+@using System.IO
+@using System.Linq
+@inject ICentralHost Host
+
+<PageTitle>Files — Ecosystem Central</PageTitle>
+
+<ServicePicker Kind="ServiceKind.Engine" Label="Engine" Tip="Which engine this page drives. An engine runs agent threads and executes their tools." />
+
+<h1>Files</h1>
+<p class="lede">
+    The engine's own file browser, over the same roots the agents work in. Nothing outside those roots is
+    reachable from here — the console's own <span class="mono">~/.secrets</span> and
+    <span class="mono">/etc</span> are not on the list and cannot be reached even by mistake. A symbolic
+    link is shown but never followed, an upload will not quietly replace a file, and a delete moves a
+    file — or a whole directory, which asks twice — to the trash rather than erasing it.
+</p>
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="notice bad">@_error</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_notice))
+{
+    <div class="notice">@_notice</div>
+}
+
+<div class="row">
+    <button class="btn ghost" @onclick="RefreshAsync" disabled="@_busy">Refresh</button>
+    <button class="btn ghost" @onclick="UpAsync" disabled="@(string.IsNullOrEmpty(_parent) || _busy)">Up</button>
+    <span class="mono small">@_path</span>
+</div>
+
+@if (_roots.Count > 0)
+{
+    <div class="row">
+        <span class="small muted">Roots</span>
+        @foreach (var root in _roots)
+        {
+            <button class="btn ghost small" @onclick="() => LoadAsync(root)" disabled="@_busy">@root</button>
+        }
+    </div>
+}
+
+<div class="row">
+    <label class="small muted">Upload into this directory</label>
+    <InputFile OnChange="UploadAsync" />
+    @if (!string.IsNullOrWhiteSpace(_uploadNote))
+    {
+        <span class="small muted">@_uploadNote</span>
+    }
+    else
+    {
+        <span class="small muted">@MaxUploadLabel max. A name already here is refused, not replaced.</span>
+    }
+</div>
+
+@if (_entries.Count == 0 && !_busy)
+{
+    <div class="notice">This directory is empty.</div>
+}
+else
+{
+    @if (_truncated)
+    {
+        <div class="notice">
+            Showing @_entries.Count of @_total entries. The rest are in the directory — the listing is cut
+            to keep it drawable. Narrow the path to see them.
+        </div>
+    }
+
+    <table class="grid">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Size</th>
+                <th>Modified</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var entry in _entries)
+            {
+                <tr>
+                    <td>
+                        @if (entry.Blocked)
+                        {
+                            <span class="pill bad">link</span>
+                            <span class="mono">@entry.Name</span>
+                            <div class="muted small">@entry.BlockedReason</div>
+                        }
+                        else if (entry.IsDirectory)
+                        {
+                            <button class="btn ghost small" @onclick="() => LoadAsync(entry.Path)" disabled="@_busy">
+                                @(entry.Name)/
+                            </button>
+                        }
+                        else
+                        {
+                            <span class="mono">@entry.Name</span>
+                        }
+                    </td>
+                    <td class="small muted">@SizeLabel(entry)</td>
+                    <td class="small muted">@entry.Modified</td>
+                    <td>
+                        @if (entry.Blocked)
+                        {
+                            @* A link is listed, and nothing is done to it — not opened, downloaded or deleted. *@
+                        }
+                        else if (entry.IsDirectory)
+                        {
+                            @if (_pendingDelete == entry.Path)
+                            {
+                                <button class="btn danger small" @onclick="() => DeleteAsync(entry)" disabled="@_busy">
+                                    Move to trash (with contents)
+                                </button>
+                                <button class="btn ghost small" @onclick="() => _pendingDelete = null">Keep</button>
+                            }
+                            else
+                            {
+                                <button class="btn ghost small" @onclick="() => _pendingDelete = entry.Path" disabled="@_busy">
+                                    Delete
+                                </button>
+                            }
+                        }
+                        else
+                        {
+                            <a class="btn ghost small" href="@DownloadHref(entry)">Download</a>
+
+                            @if (_pendingDelete == entry.Path)
+                            {
+                                <button class="btn danger small" @onclick="() => DeleteAsync(entry)" disabled="@_busy">
+                                    Move to trash
+                                </button>
+                                <button class="btn ghost small" @onclick="() => _pendingDelete = null">Keep</button>
+                            }
+                            else
+                            {
+                                <button class="btn ghost small" @onclick="() => _pendingDelete = entry.Path" disabled="@_busy">
+                                    Delete
+                                </button>
+                            }
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    /// <summary>
+    /// The engine's own cap is the authority; this one exists so the console refuses a file before it
+    /// drags the bytes through the circuit. Kept in step with EngineBrowser.MAX_UPLOAD_BYTES.
+    /// </summary>
+    const long MaxUploadBytes = 25165824;
+
+    static readonly string MaxUploadLabel = $"{MaxUploadBytes / 1048576} MB";
+
+    List<FileRow> _entries = new List<FileRow>();
+    List<string> _roots = new List<string>();
+
+    string _path = string.Empty;
+    string _parent = string.Empty;
+    string _error;
+    string _notice;
+    string _uploadNote;
+    string _pendingDelete;
+
+    bool _busy;
+    bool _truncated;
+    int _total;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync(string.Empty);
+    }
+
+    async Task RefreshAsync() => await LoadAsync(_path);
+
+    async Task UpAsync() => await LoadAsync(_parent);
+
+    /// <summary>
+    /// Draw a directory. One directory per call: the engine never walks a tree nobody asked to see.
+    /// </summary>
+    async Task LoadAsync(string path)
+    {
+        _busy = true;
+        _error = null;
+        _pendingDelete = null;
+
+        try
+        {
+            FileListing listing = await Host.ListDirectoryAsync(path);
+
+            if (!listing.Ok)
+            {
+                _error = listing.Error;
+
+                return;
+            }
+
+            _path = listing.Path;
+            _parent = listing.Parent;
+            _entries = listing.Entries.ToList();
+            _truncated = listing.Truncated;
+            _total = listing.Total;
+
+            // The engine says which roots it allows, so this page never invents a path of its own.
+            if (_roots.Count == 0)
+                _roots = (listing.Roots ?? Array.Empty<string>()).ToList();
+        }
+        catch (Exception exc)
+        {
+            _error = $"The engine could not be asked: {exc.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Send one file into the directory being drawn.
+    /// </summary>
+    async Task UploadAsync(InputFileChangeEventArgs args)
+    {
+        _error = null;
+        _notice = null;
+
+        var file = args.File;
+
+        if (file == null)
+            return;
+
+        if (file.Size == 0)
+        {
+            _error = "That file is empty, and an empty file is more likely a mistake than an intent.";
+
+            return;
+        }
+
+        if (file.Size > MaxUploadBytes)
+        {
+            _error = $"That file is {file.Size / 1048576} MB, over the {MaxUploadLabel} this browser sends.";
+
+            return;
+        }
+
+        // The browser's name is used as a NAME, never as a path: the last segment only, and the engine
+        // resolves and re-checks whatever it is handed.
+        string name = Path.GetFileName(file.Name);
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            _error = "That file arrived without a usable name.";
+
+            return;
+        }
+
+        string target = _path.TrimEnd('/') + "/" + name;
+        string uploaded = null;
+
+        try
+        {
+            _uploadNote = $"sending {name}…";
+
+            using var source = file.OpenReadStream(MaxUploadBytes);
+            using var memory = new MemoryStream();
+
+            await source.CopyToAsync(memory);
+
+            FileOpResult result = await Host.UploadFileAsync(target, memory.ToArray());
+
+            if (!result.Ok)
+            {
+                _error = result.Message;
+
+                return;
+            }
+
+            uploaded = $"{name} — {result.Message}";
+        }
+        catch (Exception exc)
+        {
+            _error = $"That upload failed: {exc.Message}";
+
+            return;
+        }
+        finally
+        {
+            _uploadNote = null;
+        }
+
+        // Reloaded first, then the notice: a listing refresh clears the banner, so the confirmation has to
+        // come after it or it is never seen.
+        await LoadAsync(_path);
+
+        _notice = uploaded;
+    }
+
+    /// <summary>
+    /// Move one file — or one whole directory — to the trash. Two clicks, because there is no JavaScript
+    /// confirm on this page and a destructive button that acts on one click is a button that acts by
+    /// accident. A directory takes its contents with it; the second click says so.
+    /// </summary>
+    async Task DeleteAsync(FileRow entry)
+    {
+        _busy = true;
+        _error = null;
+        _notice = null;
+
+        string deleted = null;
+
+        try
+        {
+            FileOpResult result = await Host.DeleteFileAsync(entry.Path);
+
+            if (!result.Ok)
+            {
+                _error = result.Message;
+
+                return;
+            }
+
+            deleted = $"{entry.Name}: {result.Message}. Nothing was erased — move it back with the shell if it was a mistake.";
+        }
+        catch (Exception exc)
+        {
+            _error = $"That delete failed: {exc.Message}";
+
+            return;
+        }
+        finally
+        {
+            _busy = false;
+            _pendingDelete = null;
+        }
+
+        await LoadAsync(_path);
+
+        _notice = deleted;
+    }
+
+    /// <summary>
+    /// A plain link, so the browser's own download machinery does the work — no JavaScript, no circuit.
+    /// </summary>
+    static string DownloadHref(FileRow entry) => "/files/download?path=" + Uri.EscapeDataString(entry.Path);
+
+    static string SizeLabel(FileRow entry)
+    {
+        if (entry.Blocked)
+            return "—";
+
+        if (entry.IsDirectory)
+            return "dir";
+
+        return Human(entry.Size);
+    }
+
+    static string Human(long bytes)
+    {
+        if (bytes < 1024)
+            return $"{bytes} B";
+
+        if (bytes < 1024 * 1024)
+            return $"{bytes / 1024.0:0.#} KB";
+
+        if (bytes < 1024L * 1024 * 1024)
+            return $"{bytes / 1048576.0:0.#} MB";
+
+        return $"{bytes / 1073741824.0:0.##} GB";
+    }
+}

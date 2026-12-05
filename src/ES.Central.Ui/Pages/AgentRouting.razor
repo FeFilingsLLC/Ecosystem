@@ -1,0 +1,145 @@
+@page "/proxyservers/route"
+@inject IAgentRoutingHost Routing
+@inject IProxyHost Proxies
+
+@*
+    Which proxy each agent tries first, and in what order. The second half of the page that used to be called
+    "Proxy Servers" — a different question from "what proxies exist", and now a different page.
+
+    ⚠️ Adding a proxy to a chain is NOT here. The agent's chain entry carries `proxyconnectionid` — the connection
+    ON that proxy, which is what decides the model — and that id lives on the proxy, not in the engine's catalogue.
+    An "add" built from the catalogue would produce an entry with no model. It needs the proxy's own connection
+    list, which is its own piece of work.
+*@
+
+<PageTitle>Ecosystem Central — Agent routing</PageTitle>
+
+<div class="row">
+    <NavLink href="/proxyservers" class="btn small ghost" style="text-decoration:none">← proxy services</NavLink>
+</div>
+
+<h1>Agent routing</h1>
+
+<p class="lede">
+    Each agent tries its proxies in order and falls to the next when one stops answering. The proxy services
+    themselves are on the <a href="/proxyservers">proxy services</a> page.
+</p>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="row">
+    <button class="btn ghost" @onclick="LoadAsync" disabled="@_busy">Refresh</button>
+</div>
+
+@if (_rows.Count == 0)
+{
+    <p class="muted">@(_busy ? "Reading…" : "The engine reported no agents.")</p>
+}
+else
+{
+    @foreach (AgentRouteRow row in _rows)
+    {
+        <div class="panel form">
+            <div class="row" style="margin-top:0">
+                <strong>@row.Name</strong>
+                <span class="muted small mono">@row.Id</span>
+            </div>
+
+            @if (row.ProxyIds.Count == 0)
+            {
+                <p class="muted small">No proxy selected — this agent cannot run.</p>
+            }
+
+            @for (int i = 0; i < row.ProxyIds.Count; i++)
+            {
+                int index = i;
+                string id = row.ProxyIds[i];
+
+                <div class="row">
+                    <span class="lbl">@(index + 1).</span>
+                    <span class="mono small">@id</span>
+                    <span class="muted small">@Model(id)</span>
+
+                    <button class="btn small ghost" style="margin-left:auto" @onclick="() => MoveAsync(row, index, -1)"
+                            disabled="@(_busy || index == 0)" title="Try this one earlier">↑</button>
+                    <button class="btn small ghost" @onclick="() => MoveAsync(row, index, 1)"
+                            disabled="@(_busy || index == row.ProxyIds.Count - 1)" title="Try this one later">↓</button>
+                    @* ⚠️ The LAST proxy cannot be removed. An agent with an empty chain cannot run, and "add" is not
+                       built yet (a chain entry needs the proxy's own connection id), so removing it would leave no
+                       way back from this page. *@
+                    <button class="btn small ghost" @onclick="() => RemoveAsync(row, index)"
+                            disabled="@(_busy || row.ProxyIds.Count == 1)"
+                            title="@(row.ProxyIds.Count == 1
+                                ? "The last proxy cannot be removed: an agent with none cannot run, and adding one is not built yet"
+                                : "Take it out of this agent's chain")">remove</button>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    private List<AgentRouteRow> _rows = new();
+    private List<ProxyRow> _catalogue = new();
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            _rows = await Routing.ListAsync();
+            _catalogue = await Proxies.ListAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the routing: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string Model(string proxyId) =>
+        _catalogue.FirstOrDefault(p => string.Equals(p.Id, proxyId, StringComparison.OrdinalIgnoreCase))?.Model
+        ?? "not in this engine's list";
+
+    private async Task MoveAsync(AgentRouteRow row, int index, int delta) =>
+        await Act("Moved.", () => Routing.MoveAsync(row.Id, index, delta));
+
+    private async Task RemoveAsync(AgentRouteRow row, int index) =>
+        await Act("Removed from the chain.", () => Routing.RemoveAsync(row.Id, index));
+
+    private async Task Act(string done, Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await action();
+            _message = done;
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            // The engine refuses in its own words — e.g. it will not leave an agent with no proxy. Show that.
+            _error = Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

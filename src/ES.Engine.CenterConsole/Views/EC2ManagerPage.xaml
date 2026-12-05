@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.EC2ManagerPage"
+             Title="EC2Manager">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Frame
+            Grid.Row="0" Grid.Column="0"
+            Grid.ColumnSpan="2">
+            <Border>
+                <Label 
+                    Text="{Binding UsrMsg}"
+                    BackgroundColor="{Binding EC2StatusColor}"/>
+            </Border>
+        </Frame>
+
+        <Frame
+            Grid.Row="1" Grid.Column="0"
+            Grid.RowSpan="2">
+
+            <Border>
+                
+                <ListView
+                    x:Name="InstancesListView"
+                    ItemsSource="{Binding Instances}"
+                    ItemSelected="InstancesListView_ItemSelected">
+                    
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <ViewCell>
+                                <Border
+                                    Margin="5, 5, 5, 5">
+                                    <Grid
+                                        BackgroundColor="{Binding RunningColorStatus}"
+                                        VerticalOptions="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="10*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        
+                                        <Label
+                                            Grid.Column="0"
+                                            Grid.Row="0"
+                                            VerticalOptions="Center"
+                                            Text="{Binding Name}"/>
+                                        
+                                        <ImageButton
+                                            Margin="5"
+                                            MaximumWidthRequest="40"
+                                            Source="start.svg"
+                                            Grid.Column="1"
+                                            Grid.Row="0"
+                                            Command="{Binding StartInstanceCommand}"
+                                            CommandParameter="{Binding InstanceId}"/>
+                                        
+                                        <ImageButton
+                                            Margin="5"
+                                            MaximumWidthRequest="40"
+                                            Source="stop.svg"
+                                            Grid.Column="2"
+                                            Grid.Row="0"
+                                            Command="{Binding StopInstanceCommand}"
+                                            CommandParameter="{Binding InstanceId}"/>
+                                    </Grid>
+                                </Border>
+                            </ViewCell>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                    
+                </ListView>
+                
+            </Border>
+            
+        </Frame>
+
+        <Frame
+            Grid.Row="1" Grid.Column="1"
+            Grid.RowSpan="2">
+
+            <Border
+                BackgroundColor="{Binding EC2StatusColor}">
+
+                <ContentView
+                    x:Name="EC2InfoPane">
+
+                    <Grid
+                        BackgroundColor="{StaticResource DEPP_ABYSS_BLUE}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+
+                        <!--Name-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="0">
+
+                            <Label Text="Name"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="0">
+
+                            <Label Text="{Binding Name}"/>
+
+                        </Border>
+
+                        <!--Description-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="1">
+
+                            <Label Text="Desc"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="1">
+
+                            <Label Text="{Binding Description}"/>
+
+                        </Border>
+
+                        <!--State-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="2">
+
+                            <Label Text="State"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="2">
+
+                            <Label Text="{Binding State}"/>
+
+                        </Border>
+
+                        <!--State Reason-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="3">
+
+                            <Label Text="Reason"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="3">
+
+                            <Label Text="{Binding StateReason}"/>
+
+                        </Border>
+
+                        <!--Launch Time-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="4">
+
+                            <Label Text="Launch"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="4">
+
+                            <Label Text="{Binding LaunchTime}"/>
+
+                        </Border>
+
+                        <!--Public IP-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="5">
+
+                            <Label Text="IP"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="5">
+
+                            <Label Text="{Binding PublicIpAddress}"/>
+
+                        </Border>
+
+                        <!--Rate-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="6">
+
+                            <Label Text="Rate"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="6">
+
+                            <Label Text="{Binding Cost}"/>
+
+                        </Border>
+
+                        <!--CumulativeCost-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="7">
+
+                            <Label Text="Cost"/>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="7">
+
+                            <Label Text="{Binding CumulativeCost}"/>
+
+                        </Border>
+
+                        <!--Tags-->
+                        <Border
+                            Grid.Column="0"
+                            Grid.Row="8">
+
+                            <Label Text="Tags"/>
+                        </Border>
+                        <ListView
+                            Grid.Column="1" Grid.ColumnSpan="3"
+                            Grid.Row="8"
+                            x:Name="TagsListView"
+                            ItemsSource="{Binding Tags}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <ViewCell>
+                                        <Border
+                                            Margin="5, 5, 5, 5">
+                                            <Grid
+                                                VerticalOptions="CenterAndExpand">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="35"/>
+                                                </Grid.RowDefinitions>
+
+
+                                                <Label
+                                                    Grid.Column="0"
+                                                    Grid.Row="0"
+                                                    VerticalOptions="Center"
+                                                    HorizontalOptions="CenterAndExpand"
+                                                    Text="{Binding Key}"/>
+                                                <Label
+                                                    Grid.Column="1"
+                                                    Grid.Row="0"
+                                                    VerticalOptions="Center"
+                                                    HorizontalOptions="CenterAndExpand"
+                                                    Text="{Binding Value}"/>
+
+                                            </Grid>
+                                        </Border>
+                                    </ViewCell>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </ContentView>
+            </Border>
+        </Frame>
+    </Grid>
+    
+</ContentPage>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Blazor.SetupPage"
+             Title="Setup">
+
+    <!--
+        A deliberately plain first version of the first-run screen: connection, trust, certificate, save. It exists
+        so the integrity test has somewhere to paste a CA root and import a P12 — the styled three-step wizard
+        follows with the shell chrome.
+    -->
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="8">
+
+            <Label Text="Connection" FontAttributes="Bold" FontSize="18" />
+
+            <Label Text="host:port — the TLS port where the service answers (engine 9798, board 59896, KB 8713)"
+                   FontSize="11" TextColor="Gray" />
+
+            <Entry x:Name="EngineEnd" Placeholder="engine  192.168.1.109:9798" Keyboard="Url" />
+            <Entry x:Name="RoutineEnd" Placeholder="routine  (optional)" Keyboard="Url" />
+            <Entry x:Name="ProxyEnd" Placeholder="proxy    (optional)" Keyboard="Url" />
+            <Entry x:Name="BoardEnd" Placeholder="board    192.168.1.73:59896" Keyboard="Url" />
+            <Entry x:Name="KbEnd" Placeholder="kb       192.168.1.72:8713" Keyboard="Url" />
+
+            <Label Text="Trust" FontAttributes="Bold" FontSize="18" Margin="0,14,0,0" />
+            <Label Text="Estate CA root (PEM). A server is accepted only if it chains to this."
+                   FontSize="11" TextColor="Gray" />
+            <!--
+                ⚠️ IMPORT THE FILE, DO NOT PASTE THE BLOCK. "Download CA .pem" on the console's Credentials page
+                saves the anchor as a file; asking someone to open it, select-all and paste into a phone editor
+                is how a truncated base64 body becomes a trust failure nobody can explain. The editor stays as
+                a fallback for a key someone only has on paper, but the button is the path the page offers.
+            -->
+            <Button Text="Import CA .pem from this device" Clicked="OnImportCaClicked" />
+            <Editor x:Name="CaRoot" HeightRequest="110" Placeholder="-----BEGIN CERTIFICATE-----" />
+            <Label x:Name="CaStatus" FontSize="11" TextColor="Gray" />
+
+            <Label Text="Certificate" FontAttributes="Bold" FontSize="18" Margin="0,14,0,0" />
+            <Label x:Name="CertLabel" Text="none imported" FontSize="11" TextColor="Gray" />
+            <Entry x:Name="CertName" Placeholder="name, e.g. pixel-9" />
+            <Entry x:Name="CertPassword" Placeholder="P12 password" IsPassword="True" />
+            <Button Text="Import .p12 from this device" Clicked="OnImportClicked" />
+
+            <Button Text="Save and open the console" Clicked="OnSaveClicked" Margin="0,18,0,0" />
+            <Label x:Name="Status" FontSize="13" />
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>
