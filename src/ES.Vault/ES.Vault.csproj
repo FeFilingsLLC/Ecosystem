@@ -15,6 +15,7 @@
     <Nullable>disable</Nullable>
     <InvariantGlobalization>true</InvariantGlobalization>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <!-- AssemblyInfo.cs carries InternalsVisibleTo; see the note in that file. -->
     <RootNamespace>ES.Vault</RootNamespace>
   </PropertyGroup>
 
