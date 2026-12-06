@@ -1,0 +1,138 @@
+# Deploying Ecosystem
+
+A deployment is one directory, one compose file and eight images. This page is the runbook; the design
+rationale is in [tiered-deployment.md](tiered-deployment.md).
+
+## What you need
+
+- A Linux host with **Docker Engine** and **Compose v2** (`docker compose`, not `docker-compose`)
+- 4 GB RAM minimum for the core stack, more if you enable the engine's toolchains
+- An S3-compatible store if you want the vault (MinIO is enough); the rest of the stack does not need it
+- A TLS certificate for the address people will type
+
+## The installation directory
+
+```
+/opt/ecosystem/
+├── docker-compose.yml     ← copied from docker/docker-compose.yml
+├── .env                   ← copied from docker/.env.example, edited
+├── nginx/ecoscratch.conf  ← copied from docker/nginx/ecoscratch.conf
+├── state/                 ← /rt/appData for every service: agents, routines, SQLite, sessions
+├── config/                ← /data/reg: the LinuxRegistry.cfg port map
+├── secrets/               ← credentials. NEVER in git, never in .env
+├── kb/                    ← the knowledge base corpus (a git working copy is recommended)
+└── tls/                   ← the gate's certificate and htpasswd
+```
+
+`state/` and `kb/` are the deployment. Back them up as a pair: the KB's index and the engine's SQLite
+reference each other, and restoring one without the other gives you a stack that starts and misleads.
+
+## 1. Get the files
+
+```bash
+mkdir -p /opt/ecosystem && cd /opt/ecosystem
+base=https://raw.githubusercontent.com/FeFilingsLLC/Ecosystem/main
+curl -fsSLO --create-dirs $base/docker/docker-compose.yml
+curl -fsSL  $base/docker/.env.example -o .env
+mkdir -p state config secrets kb tls nginx
+curl -fsSL $base/docker/nginx/ecoscratch.conf -o nginx/ecoscratch.conf
+```
+
+Edit `.env`. Pin `TAG` to a version — `latest` moves when a tag is cut, and a deployment you did not
+watch should not change underneath you.
+
+## 2. Secrets
+
+Nothing secret belongs in `.env`; that file is read by compose and printed by `compose config`.
+
+| File | What it holds | Needed by |
+|---|---|---|
+| `secrets/objectstore.env` | `S3_ACCESS_KEY=`, `S3_SECRET_KEY=` | vault |
+| `tls/` | certificate + key + `.htpasswd` for the gate | gateway |
+| `config/` | `LinuxRegistry.cfg` — the port map the Linux services read | all services |
+
+Create them with mode 600 and an owner of `10001:10001` (the uid the images run as). The LLM credentials
+are **not** here: they are entered in the console's proxy page and live in `state/llm_connection_cache.cfg`,
+which is why a deployment never needs a model key on disk before first start.
+
+## 3. TLS before the gate starts
+
+```bash
+bash docker/scripts/gen-certs.sh <address-or-ip> <user>
+```
+
+The console has **no login of its own**. This certificate and this htpasswd are the entire
+authentication, so the gate is not started by a plain `up` — it is a compose profile:
+
+```bash
+docker compose --profile tls up -d
+```
+
+For anything on the public internet, use a publicly trusted certificate (Let's Encrypt or a commercial
+one). The script's self-signed certificate is honest and correct for a LAN, and browsers will warn for
+exactly the right reason.
+
+## 4. First start
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+The one-shot `seed` service runs first and copies the shipped defaults into `state/` and `config/`
+**only where a file does not already exist**. It exits 0 whether or not it did anything: "already
+configured" is a success.
+
+```bash
+docker compose ps                       # every service should be running, seed exited 0
+curl -fsS http://127.0.0.1:8099/ >/dev/null && echo console up
+```
+
+To build from source instead of pulling (a development host):
+
+```bash
+docker compose build && docker compose up -d
+```
+
+## 5. What must not be published
+
+| Port | What | Exposure |
+|---|---|---|
+| `443` (`GATE_PORT`) | the console, KB and vault behind the gate | the only port that should face anything untrusted |
+| `8443`, `8444` | project board, knowledge base on their own ports | your call; they have their own auth |
+| `59798` | routine HTTP trigger | narrow to the caller, never the internet |
+| `9797`, `59797`, `59898`, `8720` | engine, routine manager, LLM proxy, vault | **never published** |
+
+The three gRPC services have no authentication of their own, and the engine's tools are arbitrary code
+execution as the service user (`uid 10001`). They are `expose`d inside the compose network only. Treat
+publishing one as handing out a shell.
+
+## 6. Update
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Pinning `TAG` is how you choose what you get. A merge to `main` publishes `:main`; a `v*` tag publishes
+the version and moves `:latest`.
+
+## 7. Roll back
+
+```bash
+# in .env:  TAG=0.1.0     (the version that worked)
+docker compose pull && docker compose up -d
+```
+
+Images are immutable, so a rollback is a tag change and a recreate. **State does not roll back**: if the
+new version ran long enough to write `state/`, restore the backup pair (`state/` + `kb/`) or accept the
+new data.
+
+## When it will not start
+
+| Symptom | Usually |
+|---|---|
+| a service restarts in a loop, `docker compose logs <svc>` shows no listener | `config/LinuxRegistry.cfg` missing — the seed did not run; `docker compose up seed` |
+| vault exits immediately, log names `objectstore.env` | `secrets/objectstore.env` absent, unreadable, or owned by the wrong uid |
+| gate returns 502 | the console is not up yet; the gate does not wait for it |
+| gate serves a certificate warning | you are typing a different address than the certificate's SAN |
+| KB starts and refuses to serve | the corpus has no index; the image builds one on first start, give it a minute |

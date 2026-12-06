@@ -28,6 +28,7 @@ today.
 
 | | |
 |---|---|
+| Deploying | [`docs/deploy.md`](docs/deploy.md) — the runbook: install directory, secrets, TLS, first start, update, rollback |
 | Design docs | [`docs/tiered-deployment.md`](docs/tiered-deployment.md) — company / team / workstation tiers |
 | Planned layout | `src/` (the .NET projects and solution), `docker/` (images, compose, bootstrap), `docs/` |
 | Shared libraries | [`FeFilingsLLC/FeCore`](https://github.com/FeFilingsLLC/FeCore) — the `Fe.*` packages this builds on |

@@ -39,7 +39,7 @@ services:
     build:
       <<: *build
       target: seed
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-seed:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-seed:${TAG:-latest}
     container_name: ecosystem-seed
     restart: "no"
     networks: [harness]
@@ -56,7 +56,7 @@ services:
     build:
       <<: *build
       target: llmproxy
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-llmproxy:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-llmproxy:${TAG:-latest}
     container_name: ecosystem-llmproxy
     depends_on:
       seed: { condition: service_completed_successfully }
@@ -87,7 +87,7 @@ services:
         # 1 = ripgrep, jq, node and JDK 21 in the engine, so an agent can inventory a repository and
         # build a mod. ON by default here: reading other people's code is what this stack is for.
         WITH_REPO_TOOLS: ${WITH_REPO_TOOLS:-1}
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-esengine:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-esengine:${TAG:-latest}
     container_name: ecosystem-esengine
     depends_on:
       seed: { condition: service_completed_successfully }
@@ -134,7 +134,7 @@ services:
     build:
       <<: *build
       target: esroutine
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-esroutine:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-esroutine:${TAG:-latest}
     container_name: ecosystem-esroutine
     depends_on:
       seed: { condition: service_completed_successfully }
@@ -165,7 +165,7 @@ services:
     build:
       <<: *build
       target: eskb
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-eskb:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-eskb:${TAG:-latest}
     container_name: ecosystem-eskb
     depends_on:
       seed: { condition: service_completed_successfully }
@@ -195,7 +195,7 @@ services:
     build:
       <<: *build
       target: escentral
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-escentral:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-escentral:${TAG:-latest}
     container_name: ecosystem-escentral
     depends_on:
       esengine: { condition: service_started }
@@ -233,7 +233,7 @@ services:
     build:
       <<: *build
       target: esprojects
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-esprojects:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-esprojects:${TAG:-latest}
     container_name: ecosystem-esprojects
     depends_on:
       seed: { condition: service_completed_successfully }
@@ -265,7 +265,7 @@ services:
     build:
       <<: *build
       target: vault
-    image: ${REGISTRY:-ecosystem-local}/ecosystem-vault:${TAG:-prod}
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-vault:${TAG:-latest}
     container_name: ecosystem-vault
     depends_on:
       seed: { condition: service_completed_successfully }
