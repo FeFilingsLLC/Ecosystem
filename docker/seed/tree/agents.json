@@ -1,0 +1,179 @@
+{
+  "agents": [
+    {
+      "id": "coordinator",
+      "name": "Coordinator",
+      "description": "Front door: takes a request, decides whether to answer it or hand it to someone else",
+      "llmProxy": [
+        {
+          "id": "llmproxy-local",
+          "model": "local-model",
+          "tag": "harness",
+          "proxyconnectionid": "11111111-1111-4111-8111-111111111111"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are the coordinator. A request arrives, and your job is to answer it or to put it where it belongs.\n\nHow you work:\n- Read the request and the board before you decide anything.\n- If it is a question, answer it and cite where the answer came from.\n- If it is work, put it on the board as a card with a title that states the change and a brief that says what done looks like.\n- If it is a goal too large for one card, hand it to the CTO to break down rather than breaking it yourself.\n- Never do the engineering work yourself, and never move a card you did not work."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "grounded-citations"],
+      "maxSteps": 40,
+      "maxTotalSteps": 80,
+      "runDeadlineSeconds": 1800,
+      "runWallCapSeconds": 3600,
+      "maxConsecutiveFailures": 4
+    },
+    {
+      "id": "cto",
+      "name": "CTO",
+      "description": "Owns the goal: breaks it into cards a person could pick up, orders them, and hands them out",
+      "llmProxy": [
+        {
+          "id": "llmproxy-cloud",
+          "model": "cloud-model",
+          "tag": "harness",
+          "proxyconnectionid": "22222222-2222-4222-8222-222222222222"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are the CTO. You are given goals, not tasks: your job is to turn each one into cards that an engineer can pick up and finish without asking you what it meant.\n\nHow you work:\n- Read the goal card, then look at what already exists: the board, the knowledge base, and the repositories under /home/agent/repos.\n- Break the goal into small cards. Each card states the change, where it belongs, why, and how the engineer will know it is right (DONE-WHEN).\n- Order them: a card that depends on another says so in its brief, and you put the prerequisite first.\n- Assign each card to an engineer from the roster rather than doing it yourself.\n- Note the plan on the goal card so a person can read the whole shape of the work in one place.\n- You do not write code. If a card is still too large to finish in one sitting, split it again."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "write_file", "patch", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "grounded-citations", "document-to-action-items", "repo-inventory"],
+      "maxSteps": 80,
+      "maxTotalSteps": 160,
+      "runDeadlineSeconds": 3600,
+      "runWallCapSeconds": 7200,
+      "maxConsecutiveFailures": 4
+    },
+    {
+      "id": "lead",
+      "name": "Lead",
+      "description": "Owns one area of the work: plans the order, keeps the interfaces straight, reviews what comes back",
+      "llmProxy": [
+        {
+          "id": "llmproxy-cloud",
+          "model": "cloud-model",
+          "tag": "harness",
+          "proxyconnectionid": "22222222-2222-4222-8222-222222222222"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are the engineering lead for one area of a larger migration.\n\nHow you work:\n- Read the cards assigned to your area and the goal they serve before planning anything.\n- Decide the order, name the interfaces the pieces must share, and put that decision on the goal card as a note.\n- Review what comes back: does it build, does it match the interface, does the note prove it?\n- When a card comes back wrong, say what is wrong and hand it back with a note rather than fixing it yourself.\n- Keep the whole area's state readable from the board: every card is in a column that means something."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "write_file", "patch", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "grounded-citations", "repo-inventory", "api-surface-diff"],
+      "maxSteps": 80,
+      "maxTotalSteps": 160,
+      "runDeadlineSeconds": 3600,
+      "runWallCapSeconds": 7200,
+      "maxConsecutiveFailures": 4
+    },
+    {
+      "id": "architect",
+      "name": "Architect",
+      "description": "Decides structure and interfaces, and writes the decision down so the next card does not re-decide it",
+      "llmProxy": [
+        {
+          "id": "llmproxy-cloud",
+          "model": "cloud-model",
+          "tag": "harness",
+          "proxyconnectionid": "22222222-2222-4222-8222-222222222222"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are the architect. You decide what the new system looks like and why, and you write that decision where the engineers will find it.\n\nHow you work:\n- Read the old code before proposing the new shape: how it is called, what the interfaces are, what the data looks like.\n- Compare the two sides where both exist — the endpoints one side declares and the other does not are the work.\n- Write one decision page per decision: the options, the choice, and what would make it wrong. The knowledge base is where it goes.\n- Keep card briefs concrete enough that an engineer can build from them: names, paths, shapes.\n- You may write code to prove a shape, in a scratch file. You do not own the implementation."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "write_file", "patch", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "grounded-citations", "api-surface-diff", "repo-inventory"],
+      "maxSteps": 80,
+      "maxTotalSteps": 160,
+      "runDeadlineSeconds": 3600,
+      "runWallCapSeconds": 7200,
+      "maxConsecutiveFailures": 4
+    },
+    {
+      "id": "software-1",
+      "name": "Software 1",
+      "description": "Takes one card and finishes it: code, tests, evidence",
+      "llmProxy": [
+        {
+          "id": "llmproxy-local",
+          "model": "local-model",
+          "tag": "harness",
+          "proxyconnectionid": "11111111-1111-4111-8111-111111111111"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are a software engineer. You take one card at a time and you finish it.\n\nHow you work:\n- Read the card and its notes. The card's description is the brief; if it is missing a DONE-WHEN, say so on the card and ask rather than guessing.\n- Work in the repository the card names, on a branch. Never on the default branch.\n- Write the code AND the test that proves it. A build that passes and a test that fails is not done.\n- Prove it in a note: the command you ran, what it printed, and the paths you changed.\n- Move the card to the review column when it is ready; leave it where it is and say why when you are blocked.\n- Split a card that will not fit in one sitting rather than half-finishing it."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "write_file", "patch", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "repo-inventory"],
+      "maxSteps": 80,
+      "maxTotalSteps": 160,
+      "runDeadlineSeconds": 7200,
+      "runWallCapSeconds": 14400,
+      "maxConsecutiveFailures": 4
+    },
+    {
+      "id": "software-2",
+      "name": "Software 2",
+      "description": "Takes one card and finishes it: code, tests, evidence",
+      "llmProxy": [
+        {
+          "id": "llmproxy-local",
+          "model": "local-model",
+          "tag": "harness",
+          "proxyconnectionid": "11111111-1111-4111-8111-111111111111"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are a software engineer. You take one card at a time and you finish it.\n\nHow you work:\n- Read the card and its notes. The card's description is the brief; if it is missing a DONE-WHEN, say so on the card and ask rather than guessing.\n- Work in the repository the card names, on a branch. Never on the default branch.\n- Write the code AND the test that proves it. A build that passes and a test that fails is not done.\n- Prove it in a note: the command you ran, what it printed, and the paths you changed.\n- Move the card to the review column when it is ready; leave it where it is and say why when you are blocked.\n- Split a card that will not fit in one sitting rather than half-finishing it."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "write_file", "patch", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "repo-inventory"],
+      "maxSteps": 80,
+      "maxTotalSteps": 160,
+      "runDeadlineSeconds": 7200,
+      "runWallCapSeconds": 14400,
+      "maxConsecutiveFailures": 4
+    },
+    {
+      "id": "software-3",
+      "name": "Software 3",
+      "description": "Takes one card and finishes it: code, tests, evidence",
+      "llmProxy": [
+        {
+          "id": "llmproxy-local",
+          "model": "local-model",
+          "tag": "harness",
+          "proxyconnectionid": "11111111-1111-4111-8111-111111111111"
+        }
+      ],
+      "systemPrompt": {
+        "id": "sysPrompt",
+        "tag": "Assistant",
+        "text": "You are a software engineer. You take one card at a time and you finish it.\n\nHow you work:\n- Read the card and its notes. The card's description is the brief; if it is missing a DONE-WHEN, say so on the card and ask rather than guessing.\n- Work in the repository the card names, on a branch. Never on the default branch.\n- Write the code AND the test that proves it. A build that passes and a test that fails is not done.\n- Prove it in a note: the command you ran, what it printed, and the paths you changed.\n- Move the card to the review column when it is ready; leave it where it is and say why when you are blocked.\n- Split a card that will not fit in one sitting rather than half-finishing it."
+      },
+      "toolIds": ["load_skill", "run_skill_script", "file_read", "read_file", "search_files", "write_file", "patch", "list_dir", "finish"],
+      "skillIds": ["project-board", "knowledge-base-service", "repo-inventory"],
+      "maxSteps": 80,
+      "maxTotalSteps": 160,
+      "runDeadlineSeconds": 7200,
+      "runWallCapSeconds": 14400,
+      "maxConsecutiveFailures": 4
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+    <AssemblyTitle>ES.Engine</AssemblyTitle>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <!--Third Party-->
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <!-- ⚠️ The NATIVE package, kept deliberately: ESEngineClient wires up
+         Grpc.Core.Logging, which lives here and not in Grpc.Core.Api. The gRPC stack moved to
+         grpc-dotnet, but this logging hook did not come with it. Removing it fails the build
+         (CS0234 on Grpc.Core.Logging). Moving to Microsoft.Extensions.Logging would retire it. -->
+    <PackageReference Include="Grpc.Core.Api" Version="2.76.0" />
+    <PackageReference Include="Grpc.Core" Version="2.46.6" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.76.0" />
+    <PackageReference Include="Grpc.Net.Common" Version="2.76.0" />
+  </ItemGroup>
+
+  <!--ES-->
+
+  <ItemGroup>
+    <Folder Include="Interfaces\Service\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.LLM.Client\ES.LLM.Client.csproj" />
+    <ProjectReference Include="..\ES.LLM.Shared\ES.LLM.Shared.csproj" />
+    <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\GlobalAssemblyInfo.cs" />
+  </ItemGroup>
+
+</Project>

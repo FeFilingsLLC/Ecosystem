@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Board</title>
+<link rel="stylesheet" href="app.css?v=4">
+</head>
+<body>
+
+<!-- Decorative only: the texture layers sit behind everything, take no pointer events, and are
+     hidden from assistive technology. The board is fully usable if they never load. -->
+<div class="paper-grain" aria-hidden="true"></div>
+
+<!-- The unlock bar. The caller token is entered here and kept in this browser only; it is never
+     shipped inside the page, and every API call carries it. -->
+<section id="unlock" class="unlock" hidden>
+  <form id="unlock-form">
+    <label for="token">This board wants the caller token.</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="paste the board token">
+    <button type="submit">Unlock</button>
+  </form>
+  <p class="hint">Through the homelab portal you will not see this bar — the portal's own sign-in covers the board.
+     Otherwise paste the caller token from <code>/rt/appData/projects/token</code> inside this stack's data volume. It stays in this browser.</p>
+</section>
+
+<header class="masthead">
+  <img class="seal-mark" src="assets/wax-seal.png" alt="">
+  <div class="masthead-title">
+    <h1>Project Board</h1>
+    <p class="sub">Long-term work, written down where an agent can reach it.</p>
+  </div>
+  <nav class="boards" id="boards" aria-label="Boards"></nav>
+  <div class="masthead-actions">
+    <button id="new-board" class="btn">New board</button>
+    <button id="engines-open" class="btn ghost" title="The engines this board may call — add, edit, test or remove one">Engines</button>
+    <button id="toggle-archived" class="btn ghost" aria-pressed="false">Show archived</button>
+  </div>
+</header>
+
+<div class="toolbar" id="toolbar" hidden>
+  <strong id="board-title"></strong>
+  <span id="burn-status" class="hint" hidden></span>
+  <button id="burn-stop" class="btn ghost" hidden title="Finish the card in flight, then start no more">Stop burn</button>
+  <span class="spacer"></span>
+  <div class="actions">
+    <div class="action-group">
+      <span class="group-label">Work</span>
+      <button id="burn-down" class="btn" title="Work this board's pending cards one at a time until none are left">Burn Down</button>
+    </div>
+    <div class="action-group">
+      <span class="group-label">Add</span>
+      <button id="add-column" class="btn ghost">Add column</button>
+      <button id="manage-categories" class="btn ghost">Categories</button>
+      <button id="manage-agents" class="btn ghost" title="Which agents this board may assign, per engine">Agents</button>
+      <button id="manage-tiers" class="btn ghost" title="Which class of work each agent may do">Tiers</button>
+    </div>
+    <div class="action-group">
+      <span class="group-label">Board</span>
+      <button id="rename-board" class="btn ghost">Rename board</button>
+      <button id="archive-board" class="btn ghost">Archive board</button>
+      <button id="restore-board" class="btn ghost" hidden>Restore board</button>
+    </div>
+    <div class="action-group danger">
+      <span class="group-label">Danger</span>
+      <button id="delete-board" class="btn ghost" title="Delete this board and everything in it — permanent, cannot be undone">Delete board</button>
+    </div>
+  </div>
+</div>
+
+<dialog id="burn-dialog" class="sheet">
+  <form id="burn-form" method="dialog">
+    <h2>Burn down</h2>
+    <p class="hint">
+      An orchestrator decides the order and splits whatever is too big; each card is then worked by
+      its own assignee, one at a time, until none are left. It is not expected to do the work itself.
+    </p>
+
+    <label for="burn-orchestrator">Orchestrator</label>
+    <select id="burn-engine" title="Which engine the orchestrator — and any card without its own engine — lives on"></select>
+    <select id="burn-orchestrator"></select>
+    <p id="burn-agent-note" class="hint"></p>
+
+    <label>Pending columns <span class="hint">(the cards a burn will work)</span></label>
+    <div id="burn-pending" class="chips"></div>
+
+    <div class="row">
+      <div>
+        <label for="burn-done">Done column</label>
+        <select id="burn-done"></select>
+      </div>
+      <div>
+        <label for="burn-blocked">Park failed cards in</label>
+        <select id="burn-blocked"></select>
+      </div>
+    </div>
+
+    <p id="burn-error" class="error" hidden></p>
+
+    <footer class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="burn-cancel" class="btn ghost">Cancel</button>
+      <button type="button" id="burn-start" class="btn">Start</button>
+    </footer>
+  </form>
+</dialog>
+
+<main id="board" class="board" aria-live="polite"></main>
+
+<p id="placeholder" class="placeholder">No board yet. Make one, and the columns follow.</p>
+
+<!-- Card editor ------------------------------------------------------------------------------------- -->
+<dialog id="card-dialog" class="sheet">
+  <form id="card-form" method="dialog">
+    <h2 id="card-heading">Card</h2>
+
+    <label for="card-title">Title</label>
+    <input id="card-title" required>
+
+    <label for="card-description">Description <span class="hint">(markdown)</span></label>
+    <textarea id="card-description" rows="6"></textarea>
+
+    <div class="row">
+      <div style="flex:1;min-width:0">
+        <label for="card-engine">Engine</label>
+        <select id="card-engine" style="width:100%" title="Which engine's agents this card may be assigned to. Save before Launch if you change it."></select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="card-due">Due</label>
+        <input id="card-due" type="date">
+      </div>
+      <div>
+        <label for="card-agent">Assigned agent</label>
+        <select id="card-agent"></select>
+        <p id="agent-note" class="hint"></p>
+      </div>
+      <div>
+        <label for="card-tier">Tier</label>
+        <select id="card-tier" title="How hard this card is to get right. A labelled card is routed to an agent trusted with that class of work, and refused if it is assigned one that is not.">
+          <option value="">— unlabelled —</option>
+          <option value="mechanical">mechanical — the answer is in the card</option>
+          <option value="standard">standard — implement a written brief</option>
+          <option value="design">design — the shape is the work</option>
+        </select>
+      </div>
+    </div>
+
+    <label>Categories</label>
+    <div id="card-categories" class="chips"></div>
+
+    <label>Attachments <span class="hint">(an image or a text file, up to 24 MiB; the type is read from the bytes)</span></label>
+    <ul id="card-attachments" class="links"></ul>
+    <div class="row">
+      <input id="attachment-file" type="file">
+      <button type="button" id="attachment-add" class="btn">Attach</button>
+    </div>
+
+    <label>Links <span class="hint">(a pointer, never a copy)</span></label>
+    <ul id="card-links" class="links"></ul>
+    <div class="row">
+      <select id="link-kind">
+        <option value="kb">KB page</option>
+        <option value="repo">repo</option>
+        <option value="session">session</option>
+        <option value="url">url</option>
+      </select>
+      <input id="link-target" placeholder="target">
+      <button type="button" id="link-add" class="btn">Add link</button>
+    </div>
+
+    <p id="card-error" class="error" hidden></p>
+
+    <footer class="sheet-actions">
+      <button type="button" id="card-archive" class="btn ghost">Archive</button>
+      <button type="button" id="card-delete" class="btn ghost" title="Delete this card and its notes, links and files — permanent">Delete</button>
+      <button type="button" id="card-restore" class="btn ghost" hidden>Restore</button>
+      <button type="button" id="card-launch" class="btn" title="Start the assigned agent on this card">Launch</button>
+      <button type="button" id="card-plan" class="btn ghost" title="Break this goal into a set of Backlog cards">Plan into cards</button>
+      <span class="spacer"></span>
+      <button type="button" id="card-cancel" class="btn ghost">Cancel</button>
+      <button type="submit" id="card-save" class="btn">Save</button>
+    </footer>
+    <p class="hint" id="card-meta"></p>
+  </form>
+</dialog>
+
+<!-- Categories ------------------------------------------------------------------------------------- -->
+<dialog id="categories-dialog" class="sheet">
+  <div>
+    <h2>Categories</h2>
+    <ul id="category-list" class="links"></ul>
+    <div class="row">
+      <input id="category-name" placeholder="name">
+      <input id="category-colour" placeholder="#8a6d3b" size="9">
+      <button type="button" id="category-add" class="btn">Add category</button>
+    </div>
+    <p id="category-error" class="error" hidden></p>
+    <footer class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="categories-close" class="btn ghost">Close</button>
+    </footer>
+  </div>
+</dialog>
+
+<!-- New board -------------------------------------------------------------------------------------- -->
+<dialog id="board-dialog" class="sheet">
+  <form id="board-form" method="dialog">
+    <h2>New board</h2>
+    <label for="board-name">Name</label>
+    <input id="board-name" required>
+    <label for="board-slug">Slug <span class="hint">(short, from the name if you leave it)</span></label>
+    <input id="board-slug">
+    <label for="board-description">Description</label>
+    <textarea id="board-description" rows="2"></textarea>
+    <footer class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="board-cancel" class="btn ghost">Cancel</button>
+      <button type="submit" class="btn">Create</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Engines this board may call --------------------------------------------------------------- -->
+<dialog id="tiers-dialog" class="sheet">
+  <div>
+    <h2>Tiers</h2>
+    <p class="hint">
+      Which agents may do which class of work. A card labelled <strong>mechanical</strong>,
+      <strong>standard</strong> or <strong>design</strong> is routed to an agent ticked for that tier, and
+      refused if it names one that is not — a tier with nobody ticked refuses rather than widening.
+      Cards with no tier are untouched.
+    </p>
+
+    <div class="row" style="margin-bottom:8px">
+      <div>
+        <label for="tier-engine">Engine</label>
+        <select id="tier-engine" title="Which engine's agents this table shows. Tiers are stored per engine; a card is routed on the engine it names."></select>
+      </div>
+      <p class="hint" style="align-self:flex-end">
+        An agent id belongs to an engine, so the same name on two engines is two entries.
+      </p>
+    </div>
+
+    <table class="grid" id="tier-table">
+      <thead>
+        <tr>
+          <th>Agent</th>
+          <th>Model</th>
+          <th>Load</th>
+          <th title="the answer is already in the card">mechanical</th>
+          <th title="implement a written brief">standard</th>
+          <th title="the SHAPE is the work — a wrong answer costs months">design</th>
+        </tr>
+      </thead>
+      <tbody id="tier-rows"></tbody>
+    </table>
+
+    <p id="tier-error" class="error" hidden></p>
+
+    <div class="row">
+      <button type="button" id="tier-save" class="btn">Save tiers</button>
+      <button type="button" id="tier-refresh" class="btn ghost">Refresh</button>
+      <span class="spacer"></span>
+      <button type="button" id="tiers-close" class="btn ghost">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="engines-dialog" class="sheet">
+  <div>
+    <h2>Engines</h2>
+    <p class="hint">
+      Where this board's agents run. <strong>this engine</strong> is the one the service was started
+      against and cannot be removed; anything else is added here. A card names one of these, and its
+      agent is chosen from that engine's roster.
+    </p>
+
+    <ul id="engine-list" class="links"></ul>
+
+    <label>Add or edit</label>
+    <div class="row">
+      <input id="engine-id" placeholder="id (dozen-prod)" size="14">
+      <input id="engine-label" placeholder="label" size="14">
+      <input id="engine-host" placeholder="host or container" size="16">
+      <input id="engine-port" placeholder="9797" size="6">
+    </div>
+    <p id="engine-edit-note" class="hint" hidden></p>
+    <div class="row">
+      <button type="button" id="engine-save" class="btn">Add engine</button>
+      <button type="button" id="engine-cancel-edit" class="btn ghost" hidden>Stop editing</button>
+      <span class="spacer"></span>
+      <button type="button" id="engine-refresh" class="btn ghost">Refresh</button>
+    </div>
+
+    <p id="engine-error" class="error" hidden></p>
+
+    <footer class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="engines-close" class="btn ghost">Close</button>
+    </footer>
+  </div>
+</dialog>
+
+<!-- Which agents this board may assign, per engine -------------------------------------------- -->
+<dialog id="agents-dialog" class="sheet">
+  <div>
+    <h2>Agents this board may assign</h2>
+    <p class="hint">
+      An empty list means “any agent the engine has”. Restrict it when a board should only hand work to
+      a few of them. The list is per engine: <span class="mono">software-1</span> on one engine is not
+      the same agent as <span class="mono">software-1</span> on another.
+    </p>
+
+    <label for="agents-engine">Engine</label>
+    <select id="agents-engine"></select>
+
+    <label class="chip">
+      <input type="checkbox" id="agents-any">
+      <span>Any agent this engine has</span>
+    </label>
+
+    <ul id="agents-list" class="agents-list"></ul>
+
+    <p id="agents-note" class="hint"></p>
+    <p id="agents-error" class="error" hidden></p>
+
+    <footer class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="agents-close" class="btn ghost">Close</button>
+      <button type="button" id="agents-save" class="btn">Save</button>
+    </footer>
+  </div>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+
+<script src="app.js?v=4" defer></script>
+</body>
+</html>

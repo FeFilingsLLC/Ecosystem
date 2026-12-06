@@ -1,0 +1,498 @@
+﻿syntax = "proto3";
+
+import "attributes.proto";
+import "timekeeping.proto";
+import "clients.proto";
+import "config.proto";
+
+option csharp_namespace = "ES.Proto.Routine";
+option java_package = "es.proto.routine";
+
+/*
+ * The target of this service is to allow
+ * a user to create, schedule, edit, and
+ * execute routines. A routine is a collection
+ * of tasks with commands and parameters. 
+ * The routine may call an LLM or other machine
+ * learning model via LLMProxy. 
+ * Routines can also execute commands that 
+ * interact with the local system, such as file
+ * operations, network requests, or other system
+ * commands.
+ */
+service esroutine {
+	// Send ping to service
+	rpc Ping (PingRequest) returns (PingReply);
+
+	// Get configuration
+	rpc GetConfig (GetConfigRequest) returns (GetConfigReply);
+
+	// Set configuration
+	rpc SetConfig (SetConfigRequest) returns (SetConfigReply);
+
+	// Create a routine
+	rpc CreateRoutine(CreateRoutineRequest) returns (CreateRoutineReply);
+
+	// Delete Routine
+	rpc DeleteRoutine(DeleteRoutineRequest) returns (DeleteRoutineReply);
+
+	// Get Routine
+	rpc GetRoutine(GetRoutineRequest) returns (GetRoutineReply);
+
+	//Enable a routine
+	rpc EnableRoutine(EnableRoutineRequest) returns (EnableRoutineReply);
+	
+	// Disable a routine
+	rpc DisableRoutine(DisableRoutineRequest) returns (DisableRoutineReply);
+
+	// Get list of RoutineIds
+	rpc GetRoutineIds(RoutineIdListRequest) returns (RoutineIdListReply);
+
+	// Update Routine
+	rpc UpdateRoutine(UpdateRoutineRequest) returns (UpdateRoutineReply);
+
+	// Task handler info
+	rpc GetTaskHandlers(TaskHandlerInfoRequest) returns (TaskHandlerInfoReply);
+
+	// The permitted values for every Choice parameter, by set name. The console offers them, and
+	// the routine manager refuses anything else at save time — one source for both, and the sets
+	// live in RoutineValues.cfg so the owner can change them without a redeploy.
+	rpc GetTaskParameterOptions(ParameterOptionsRequest) returns (ParameterOptionsReply);
+
+	// Compile a SPEC into a routine — the same compiler the `routine-authoring` skill drives. The console
+	// uses it so the page and the skill cannot produce different stored shapes; `save` false is a dry run.
+	rpc CompileRoutine(CompileRoutineRequest) returns (CompileRoutineReply);
+
+	// Start a routine now, with a payload for this run. This is how a routine
+	// becomes triggerable: the caller supplies the data, not the stored recipe.
+	rpc TriggerRoutine(TriggerRoutineRequest) returns (TriggerRoutineReply);
+
+	// Stored runs, newest first
+	rpc GetRunList(RunListRequest) returns (RunListReply);
+
+	// One run with its tape and messages
+	rpc GetRun(RunRequest) returns (RunReply);
+
+	// Stop a queued or waiting run
+	rpc CancelRun(CancelRunRequest) returns (CancelRunReply);
+
+	// Start a waiting run again now instead of at its wake time. The operational
+	// answer to "the work was confirmed early" — and the way to exercise a long
+	// wait without living through it.
+	rpc WakeRun(WakeRunRequest) returns (WakeRunReply);
+
+	// Delete a run's record. ⚠️ Not the same as cancelling: a run in flight must be
+	// stopped first, because deleting the record of work still happening leaves the
+	// scheduler with a task it cannot report on.
+	rpc DeleteRun(DeleteRunRequest) returns (DeleteRunReply);
+}
+
+// Task Handler info messages *************//
+
+// Arg list
+message ArgList {
+	repeated string args = 1;
+}
+
+// Task handler cli command to arg list dict
+message CLICommandArgsList {
+	string cliarg = 1;
+	ArgList arglist = 2;
+}
+
+// One parameter of one method: what it is called, which way it travels, and what it expects.
+// A console needs all of this to draw the right control — a Choice as a list of its choices, a
+// Reference as the things that actually exist, a Keys as the values in scope at that step.
+message TaskParameterInfo {
+	string name = 1;
+	string method = 2;
+	string direction = 3;	// "in" or "out"
+	bool required = 4;
+	string kind = 5;		// text | choice | reference | keys | number | duration | datetime | toggle
+	string source = 6;		// a choice set in the handler's config, or a roster in the estate
+	string description = 7;	// the line that tells a person what to put here
+	string example = 8;
+}
+
+// Task Handler Info
+message TaskHandlerInfo {
+	string id = 1;
+	string name = 2;
+	string description = 3;
+	repeated string availablemethods = 4;
+	repeated CLICommandArgsList argsforclicommand = 5;
+	repeated CLICommandArgsList optionalargsforclicommand = 6;
+	repeated CLICommandArgsList outputsforclicommand = 7;
+	repeated TaskParameterInfo parameters = 8;
+}
+//*****************************************//
+
+// Scheduling messages ********************//
+
+// Schedule
+message Schedule {
+	bool repeats = 1;
+	string cron = 2;
+	string lastruntime = 3;
+	string nextruntime = 4;
+}
+//*****************************************//
+
+// Routine messages ***********************//
+
+// Routine Task
+message RoutineTask {
+	string taskid = 1;
+	string command = 2;
+	Configuration parameters = 3;
+}
+
+// Routine message
+message Routine {
+	string routineid = 1;
+	string routinename = 2;
+	string description = 3;
+	bool enabled = 4;
+	Schedule schedule = 5;
+	repeated RoutineTask tasks = 6;
+	bool lastrunsuccess = 9;
+	repeated string lastrunmessages = 10;
+
+	// How this routine starts. "schedule" (cron, the original behaviour),
+	// "triggered" (only when something calls TriggerRoutine), or "both".
+	// Empty means "schedule", so routines written before this field existed keep
+	// running on their cron.
+	string triggermode = 11;
+
+	// Whether runs of this routine may overlap. False (the default) keeps the old
+	// behaviour: a run that is still going makes the next start skip.
+	bool allowconcurrent = 12;
+
+	// How many runs of this routine may be in flight at once. Only meaningful
+	// when allowconcurrent is set; 0 is treated as 1.
+	int32 maxconcurrent = 13;
+
+	// Who to tell when a run FAILS. A target name, the same set `Notify Send` uses and resolved from the same
+	// NotifyConfig.cfg; empty (the default) tells nobody, which is what every routine written before this field
+	// existed does.
+	//
+	// ⚠️ WHY IT LIVES ON THE ROUTINE AND NOT ON A STEP. A step that can stop a run already reaches a person
+	// itself (a Guard does) — but a step that merely FAILS cannot: whatever follows it never runs, because a
+	// failing step ends the run. That left every failure silent, visible only in the runs list, which is
+	// exactly the shape of a routine that has quietly stopped working. The runner knows about every failure and
+	// the handler does not, so the hook belongs at the runner, once, for every handler there is.
+	string notifyonfail = 14;
+
+	// Who wrote this routine — an agent id, or "owner". Recorded for the audit trail: a routine that can push
+	// to main is worth being able to attribute. ⚠️ NEVER an authorisation input: a caller could send any name
+	// it liked, so the rule "an authoring key may only touch drafts" is decided by `draft`, not by this field.
+	string author = 15;
+
+	// True while this routine is a DRAFT — written by a tool or an agent and not yet enabled by the owner.
+	// Creation through the HTTP surface always sets it; enabling clears it. A routine written before this
+	// field existed has draft=false, which is right: it was authored by hand and is live.
+	bool draft = 16;
+}
+
+// One execution of a routine. A Routine is the recipe; this is a run of it.
+//
+// Separate from the routine because a triggered run carries its OWN payload —
+// the client's message, say — and writing that into the stored routine would
+// mean two callers racing over one set of parameters.
+message RoutineRun {
+	string runid = 1;
+	string routineid = 2;
+
+	// queued | running | waiting | done | failed | cancelled
+	string state = 3;
+	string origin = 4;            // schedule | trigger | manual
+	TimeStamp createdtime = 5;
+	TimeStamp startedtime = 6;
+	TimeStamp finishedtime = 7;
+
+	// Which step the run is on, and what it has produced. The tape is the values
+	// passed between steps — the mechanism that lets one step consume what an
+	// earlier one wrote.
+	int32 stepindex = 8;
+	Configuration payload = 9;
+	Configuration tape = 10;
+	repeated string messages = 11;
+
+	// Set when the run is waiting (a step asked to resume later), so the
+	// scheduler can find runs that are due.
+	TimeStamp wakeat = 12;
+
+	// Caller-supplied, from a trigger. Two triggers with the same key are one run.
+	string dedupekey = 13;
+
+	// How many times this run has been routed to another routine. A route that leads
+	// back to itself would otherwise start runs for ever, which is a thing nobody
+	// notices until the box is full.
+	int32 hops = 14;
+}
+
+// Trigger a routine now, with a payload
+message TriggerRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+
+	// Values this run starts with, readable by its steps. This is where an
+	// inbound message goes: never into the stored routine.
+	Configuration payload = 4;
+
+	// Optional. A caller that retries must send the same key or it will trigger
+	// a second run — which for something like an escalation is a real duplicate.
+	string dedupekey = 5;
+}
+
+message TriggerRoutineReply {
+	Status status = 1;
+	string runid = 2;
+
+	// True when the dedupe key matched an existing run, so nothing new started.
+	bool duplicate = 3;
+}
+
+message RunListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;      // optional filter
+	int32 limit = 4;           // 0 = a default page
+}
+
+message RunListReply {
+	Status status = 1;
+	repeated RoutineRun runs = 2;
+	string rundirectory = 3;
+}
+
+message RunRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string runid = 3;
+}
+
+message RunReply {
+	Status status = 1;
+	RoutineRun run = 2;
+}
+
+message CancelRunRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string runid = 3;
+}
+
+message CancelRunReply {
+	Status status = 1;
+}
+
+message WakeRunRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string runid = 3;
+}
+
+message WakeRunReply {
+	Status status = 1;
+}
+
+message DeleteRunRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string runid = 3;
+}
+
+message DeleteRunReply {
+	Status status = 1;
+}
+
+message RoutineList {
+	repeated Routine routines = 1;
+}
+//*****************************************//
+
+
+// Service call messages ******************//
+
+// Update routine request
+message UpdateRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	Routine routine = 3;
+}
+
+// Update routine reply
+message UpdateRoutineReply {
+	Status status = 1;
+
+	// ⚠️ Warnings are not errors. A routine that has something questionable about it is still saveable — the
+	// operator decides — but the reply has to carry the doubt, or the doubt is lost and reappears as a
+	// mystery at 07:00.
+	repeated string warnings = 2;
+}
+
+// Get config request
+message GetConfigRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	repeated string configids = 3;
+}
+
+// Get config reply
+message GetConfigReply {
+	Status status = 1;
+	Configuration configuration = 2;
+}
+
+// Set config request
+message SetConfigRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	Configuration configuration = 3;
+}
+
+// Set config reply
+message SetConfigReply {
+	Status status = 1;
+}
+// Route id list request
+message RoutineIdListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+// Route id list reply
+message RoutineIdListReply {
+	Status status = 1;
+	repeated string routineids = 2;
+}
+
+// Create Routine request
+message CreateRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	Routine routine = 3;
+}
+
+// Create Routine reply
+message CreateRoutineReply {
+	Status status = 1;
+	string routineid = 2;
+
+	// See UpdateRoutineReply: a warning is not a refusal.
+	repeated string warnings = 3;
+}
+
+
+// Delete Routine request
+message DeleteRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+}
+
+// Delete Routine reply
+message DeleteRoutineReply {
+	Status status = 1;
+}
+
+// Get Routine request
+message GetRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+}
+
+// Get Routine reply
+message GetRoutineReply {
+	Status status = 1;
+	Routine routine = 2;
+}
+
+// Enable Routine request
+message EnableRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+}
+
+// Enable Routine reply
+message EnableRoutineReply {
+	Status status = 1;
+}
+
+// Disable Routine request
+message DisableRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+}
+
+// Disable Routine reply
+message DisableRoutineReply {
+	Status status = 1;
+}
+
+message TaskHandlerInfoRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+// A named set of permitted values for a Choice parameter. The name is what a TaskParameterInfo's
+// `source` refers to; the values are what the console offers and what the manager will accept.
+message ParameterOptionSet {
+	string name = 1;
+	repeated string values = 2;
+}
+
+message ParameterOptionsRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+message ParameterOptionsReply {
+	Status status = 1;
+	repeated ParameterOptionSet sets = 2;
+}
+
+message TaskHandlerInfoReply {
+	Status status = 1;
+	repeated TaskHandlerInfo taskhandlers = 2;
+}
+
+// The spec language is documented in the `routine-authoring` skill (SKILL.md) and compiled by
+// `ES.Routine.Manager/RoutineCompiler.cs`. It is deliberately NOT a second shape the page invented.
+message CompileRoutineRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+
+	// The spec, as JSON.
+	string spec = 3;
+
+	// How a DRY RUN is reported; empty for a save, where the routine records "console".
+	string author = 4;
+
+	// false = compile and validate only; true = save the result as a DRAFT.
+	bool save = 5;
+}
+
+message CompileRoutineReply {
+	Status status = 1;
+
+	// The compiled routine as the manager WOULD store it — present on a dry run too, so the page can show
+	// exactly what would be written rather than only saying it worked.
+	Routine routine = 2;
+
+	repeated string errors = 3;
+	repeated string warnings = 4;
+
+	// The timing sentence the compiler wrote into the description.
+	string timing = 5;
+
+	bool saved = 6;
+	bool created = 7;
+}
+//*****************************************//
+

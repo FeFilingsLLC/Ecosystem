@@ -1,0 +1,24 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:blazor="clr-namespace:ES.Engine.CenterConsole.Blazor"
+             x:Class="ES.Engine.CenterConsole.Blazor.MainHostPage"
+             Title="CenterConsole">
+
+    <!-- The styled first-run wizard replaces this; for now it is how a profile gets an address and a certificate. -->
+    <ContentPage.ToolbarItems>
+        <ToolbarItem Text="Setup" Clicked="OnSetupClicked" />
+    </ContentPage.ToolbarItems>
+
+    <!--
+        The whole console, on the phone. One BlazorWebView, routed by Main.razor over the RCL's pages.
+        The shell chrome (tab bar, profile switcher) is deliberately not here yet: this page exists to prove the
+        pages render on a device and that the certificate check refuses what it should.
+    -->
+    <BlazorWebView HostPage="wwwroot/index.html">
+        <BlazorWebView.RootComponents>
+            <RootComponent Selector="#app" ComponentType="{x:Type blazor:Main}" />
+        </BlazorWebView.RootComponents>
+    </BlazorWebView>
+
+</ContentPage>

@@ -1,0 +1,1130 @@
+@page "/kb"
+@using Microsoft.AspNetCore.Components.Forms
+@inject ICentralHost Host
+@inject IKbHost Store
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>Ecosystem Central — Knowledge base</PageTitle>
+
+<ServicePicker Kind="ServiceKind.KnowledgeBase" Label="KB"
+               Tip="Which knowledge base this page reads and writes. The corpus and its index stay on the box that owns them; the console only asks over HTTP, server-side." />
+
+<h1>Knowledge base</h1>
+
+<PageTitle>Ecosystem Central — Knowledge base</PageTitle>
+
+@* Where ask goes: the proxy and the connection ladder, editable here and on the KB box itself. *@
+<KbAskPanel />
+
+
+@if (Host.Active(ServiceKind.KnowledgeBase) == null)
+{
+    <div class="notice bad">
+        No knowledge base is registered. Add one on the <a href="/services">Services</a> page.
+    </div>
+}
+else
+{
+    <p class="muted small">
+        <span class="mono">@Host.Active(ServiceKind.KnowledgeBase).Endpoint</span> —
+        @if (_capabilitiesKnown)
+        {
+            if (_capWrite)
+            {
+                <span class="pill ok" title="The service says writes are allowed; the edit controls are live">write enabled</span>
+            }
+            else
+            {
+                <span class="pill warn" title="The service refuses writes (@_capReason); the page stays read-only instead of failing on click">read-only — @_capReason</span>
+            }
+        }
+        else
+        {
+            <span class="pill off">checking…</span>
+        }
+        <a href="/services" title="Add or remove KB services">manage</a>
+    </p>
+
+    @if (_error != null) { <div class="notice bad">@_error</div> }
+    @if (_message != null) { <div class="notice">@_message</div> }
+
+    <div class="row">
+        <input class="grow" placeholder="search the corpus…" @bind="_query" @bind:event="oninput"
+               title="Full-text search over the indexed corpus" />
+        <button class="btn" @onclick="SearchAsync" disabled="@_busy" title="Search">@(_busy ? "Working…" : "Search")</button>
+        <button class="btn ghost" @onclick="LoadCorpusAsync" disabled="@_busy" title="Read the document list again">Refresh</button>
+        <button class="btn ghost" @onclick="ShowRecentAsync" disabled="@_busy" title="Every recent change in the corpus, with the files each commit touched">Recent changes</button>
+        <button class="btn ghost" @onclick="ShowMapAsync" disabled="@_busy" title="The corpus map (START_HERE)">Map</button>
+        @if (_capWrite)
+        {
+            <button class="btn ghost" @onclick="StartNew" disabled="@_busy" title="Write a new document">New document</button>
+            <button class="btn ghost" @onclick="StartFolder" disabled="@_busy" title="Create an empty folder in the corpus">New folder</button>
+            <button class="btn ghost" @onclick="ShowMediaAsync" disabled="@_busy" title="Images in the corpus: preview, upload, delete">Images</button>
+        }
+    </div>
+
+    @if (_mode == "recent")
+    {
+        <h2>Recent changes</h2>
+
+        <table class="grid">
+            <thead><tr><th>When</th><th>Who</th><th>Commit</th><th>Subject</th><th>Files</th></tr></thead>
+            <tbody>
+                @foreach (KbCommit commit in _recent)
+                {
+                    <tr>
+                        <td class="muted small">@Pretty(commit.Date)</td>
+                        <td class="small">@commit.Author</td>
+                        <td class="mono small">@commit.Short</td>
+                        <td class="small">@commit.Subject</td>
+                        <td class="small">
+                            @foreach (KbFileChange file in commit.Files.Take(8))
+                            {
+                                <button class="btn small ghost" style="margin:1px" @onclick="() => OpenAsync(file.Path)"
+                                        title="Open @file.Path">@file.Status @file.Path</button>
+                            }
+                            @if (commit.Files.Count > 8)
+                            {
+                                <span class="muted">+@(commit.Files.Count - 8) more</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    else
+    {
+        <div class="kb-split">
+            <div class="panel tree-panel">
+                @if (_hits.Count > 0)
+                {
+                    <div class="row" style="margin-top:0">
+                        <span class="lbl">@_hits.Count match(es)</span>
+                        <button class="btn small ghost" @onclick="ClearSearch" title="Back to the document list">clear</button>
+                    </div>
+
+                    @foreach (KbHit hit in _hits)
+                    {
+                        <div style="border-top:1px solid var(--border);padding:6px 0">
+                            <button class="btn small ghost" style="text-align:left" @onclick="() => OpenAsync(hit.Path)"
+                                    title="Read this document">@hit.Path</button>
+                            <div class="muted small">@Truncate(hit.Snippet)</div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="row" style="margin-top:0">
+                        <span class="lbl">Documents</span>
+                        <span class="muted small">@_documents.Count</span>
+                        @if (!_narrow)
+                        {
+                            <button class="btn small ghost nowrap" style="margin-left:auto" @onclick="ExpandAll"
+                                    title="Open every folder">expand</button>
+                            <button class="btn small ghost nowrap" @onclick="CollapseAll"
+                                    title="Close every folder">collapse</button>
+                        }
+                    </div>
+
+                    @if (_narrow)
+                    {
+                        @* One level per screen. A tree indented four deep is unreadable at 400px wide and the
+                           chevrons are smaller than a thumb; a breadcrumb plus one level is the same corpus with
+                           a target you can hit. *@
+                        <div class="kb-crumbs">
+                            <button class="btn small ghost" @onclick="() => GoFolder(string.Empty)"
+                                    title="The whole corpus">corpus</button>
+                            @foreach ((string Name, string Path) crumb in Crumbs)
+                            {
+                                <span class="muted">/</span>
+                                <button class="btn small ghost" @onclick="() => GoFolder(crumb.Path)">@crumb.Name</button>
+                            }
+                        </div>
+
+                        <div class="tree">
+                            @foreach (DocNode node in Level)
+                            {
+                                if (node.IsFolder)
+                                {
+                                    <button class="tree-toggle" @onclick="() => GoFolder(node.Path)"
+                                            title="@node.Path — @node.FileCount document(s)">
+                                        <span class="tree-chevron">▸</span>
+                                        <span class="tree-name">@node.Name</span>
+                                        <span class="tree-count">@node.FileCount</span>
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button class="tree-file @(node.Path == _path ? "active" : "")"
+                                            @onclick="() => OpenAsync(node.Path)" title="@node.Path">
+                                        <span class="tree-name">@node.Name</span>
+                                    </button>
+                                }
+                            }
+
+                            @if (Level.Count == 0)
+                            {
+                                <p class="muted small">Nothing in this folder.</p>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="tree-scroll">
+                            <div class="tree">
+                                <KbTree Nodes="_tree" Depth="0" Selected="@_path" Expanded="_expanded"
+                                        OnOpen="OpenAsync" OnToggle="ToggleFolder" />
+                            </div>
+                        </div>
+                    }
+
+                    @if (_documents.Count == 0)
+                    {
+                        <p class="muted small">The service reported no documents.</p>
+                    }
+                }
+            </div>
+
+            <div class="kb-doc">
+                    @if (_action == "edit" || _action == "new")
+                    {
+                        <div class="panel form">
+                            <div class="row" style="margin-top:0">
+                                <span class="lbl">@(_action == "new" ? "New document" : "Editing " + _formPath)</span>
+                                <button class="btn small ghost" @onclick="CancelForm" title="Discard and close">cancel</button>
+                            </div>
+
+                            @if (_action == "new")
+                            {
+                                <div class="row">
+                                    <span class="lbl">Path</span>
+                                    <input class="grow" @bind="_formPath" placeholder="products/name.md"
+                                           title="A simple .md filename under company/, infrastructure/, operations/ or products/ — the KB refuses anything else, including its own code folders." />
+                                </div>
+                            }
+
+                            <div class="row">
+                                <span class="lbl">Message</span>
+                                <input class="grow" @bind="_formMessage" placeholder="what changed (optional)"
+                                       title="Appended to the commit message, so the history says why" />
+                            </div>
+
+                            <textarea @bind="_formContent" rows="20" style="width:100%"
+                                      title="Markdown. The save refuses if the file changed since you read it."></textarea>
+
+                            <div class="row">
+                                <button class="btn" @onclick="SaveEditAsync" disabled="@_busy"
+                                        title="Write the file, commit it and re-index it">@(_action == "new" ? "Create" : "Save")</button>
+                                <span class="muted small">
+                                    @if (_action == "edit") { <text>base sha @ShortSha(_formBaseSha) — a change made since then is refused, not overwritten.</text> }
+                                </span>
+                            </div>
+                        </div>
+                    }
+                    else if (_action == "move")
+                    {
+                        <div class="panel form">
+                            <div class="row" style="margin-top:0">
+                                <span class="lbl">Move document</span>
+                                <button class="btn small ghost" @onclick="CancelForm" title="Discard and close">cancel</button>
+                            </div>
+                            <div class="row">
+                                <span class="lbl">From</span>
+                                <input class="grow mono" @bind="_formPath" title="Where it is now" />
+                            </div>
+                            <div class="row">
+                                <span class="lbl">To</span>
+                                <input class="grow mono" @bind="_formTo" title="Where it should live" />
+                                <button class="btn" @onclick="DoMoveAsync" disabled="@_busy" title="Move and commit the move">Move</button>
+                            </div>
+                        </div>
+                    }
+                    else if (_action == "mkdir")
+                    {
+                        <div class="panel form">
+                            <div class="row" style="margin-top:0">
+                                <span class="lbl">New folder</span>
+                                <button class="btn small ghost" @onclick="CancelForm" title="Discard and close">cancel</button>
+                            </div>
+                            <div class="row">
+                                <input class="grow mono" @bind="_formPath" placeholder="products/new-folder"
+                                       title="An empty folder under one of the writable roots: company/, infrastructure/, operations/, products/" />
+                                <button class="btn" @onclick="DoMkdirAsync" disabled="@_busy" title="Create it">Create folder</button>
+                            </div>
+                        </div>
+                    }
+                    else if (_action == "media")
+                    {
+                        <div class="panel form">
+                            <div class="row" style="margin-top:0">
+                                <span class="lbl">Images (@_media.Count)</span>
+                                <button class="btn small ghost" @onclick="CancelForm" title="Close the image list">close</button>
+                                <span class="muted small">cap @Size(_mediaMax) · long edge @_mediaDimension px</span>
+                            </div>
+
+                            @if (_media.Count > 0)
+                            {
+                                <table class="grid" style="margin:6px 0">
+                                    <thead><tr><th>Image</th><th>Type</th><th>Size</th><th title="Written by the vision sweep; null means it is still owed">Description</th><th></th></tr></thead>
+                                    <tbody>
+                                        @foreach (KbImage image in _media)
+                                        {
+                                            <tr>
+                                                <td><a class="mono small" href="@Store.MediaUrl(image.Path)" title="Open the image">@image.Path</a></td>
+                                                <td class="mono small">@image.Mime</td>
+                                                <td class="small">@Size(image.Bytes)</td>
+                                                <td class="muted small">@Truncate(image.Description)</td>
+                                                <td class="actions">
+                                                    <button class="btn small ghost" @onclick="() => DeleteMediaAsync(image)" disabled="@_busy"
+                                                            title="Delete this image (committed, like everything else)">✕</button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <p class="muted small">No images yet.</p>
+                            }
+
+                            <div class="row">
+                                <span class="lbl">Upload as</span>
+                                <input class="grow mono" @bind="_mediaPath" placeholder="media/name.png"
+                                       title="The path it will be stored at; a document references it as ![](/media/name.png)" />
+                                <InputFile OnChange="UploadMediaAsync" title="Choose an image to upload" />
+                            </div>
+                        </div>
+                    }
+
+                @if (_path == null)
+                {
+                    <p class="muted">Pick a document on the left, or search.</p>
+                }
+                else
+                {
+                    <div class="row" style="align-items:baseline;margin-top:0">
+                        <h2 class="mono" style="margin:0;font-size:15px;word-break:break-all">@_path</h2>
+                        @if (_stat != null && _stat.Exists)
+                        {
+                            <span class="muted small">@Size(_stat.Bytes) · @PrettyUnix(_stat.Mtime) · sha @ShortSha(_stat.Sha)</span>
+                        }
+                        <button class="btn small ghost" @onclick="ShowHistoryAsync" disabled="@_busy"
+                                title="Every commit that touched this document">History</button>
+                        @if (_capWrite)
+                        {
+                            <button class="btn small ghost" @onclick="StartEdit" disabled="@_busy"
+                                    title="Edit this document; the version you read is the version you overwrite">Edit</button>
+                            <button class="btn small ghost" @onclick="StartMove" disabled="@_busy"
+                                    title="Move or rename this document">Move</button>
+                            <button class="btn small ghost" @onclick="DeleteDocAsync" disabled="@_busy"
+                                    title="@(_confirmDelete ? "Click again to delete it" : "Delete this document (asks once)")">
+                                @(_confirmDelete ? "Confirm delete" : "Delete")
+                            </button>
+                        }
+                    </div>
+
+                    @if (_history != null)
+                    {
+                        <div class="panel">
+                            <div class="row" style="margin-top:0">
+                                <span class="lbl">History of @_path</span>
+                                <button class="btn small ghost" @onclick="() => { _history = null; _revision = null; }" title="Hide the history">hide</button>
+                            </div>
+
+                            <table class="grid" style="margin:6px 0">
+                                <thead><tr><th>When</th><th>Commit</th><th>Who</th><th>Subject</th><th></th></tr></thead>
+                                <tbody>
+                                    @foreach (KbCommit commit in _history)
+                                    {
+                                        <tr>
+                                            <td class="muted small">@Pretty(commit.Date)</td>
+                                            <td class="mono small">@commit.Short</td>
+                                            <td class="small">@commit.Author</td>
+                                            <td class="small">@commit.Subject</td>
+                                            <td class="actions">
+                                                <button class="btn small ghost" @onclick="() => ShowRevisionAsync(commit)"
+                                                        title="Read this version">View</button>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+
+                    @if (_revision != null)
+                    {
+                        <div class="panel">
+                            <div class="row" style="margin-top:0">
+                                <span class="lbl">Revision @_revisionSha of @_path</span>
+                                @if (_capWrite)
+                                {
+                                    <button class="btn small danger" @onclick="RevertAsync" disabled="@_busy"
+                                            title="Write this revision back as a new commit">Revert to this</button>
+                                }
+                                <button class="btn small ghost" @onclick="() => _revision = null" title="Close the revision view">close</button>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="panel" style="overflow:auto;max-height:70vh">
+                        @if (_content == null)
+                        {
+                            <p class="muted">Loading…</p>
+                        }
+                        else if (_path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || _path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <div class="md">@((MarkupString)Render(_revision ?? _content, _path))</div>
+                        }
+                        else
+                        {
+                            <pre style="white-space:pre-wrap;font-size:12.5px">@(_revision ?? _content)</pre>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private List<KbDocument> _documents = new();
+    private List<DocNode> _tree = new();
+    private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
+    private List<KbCommit> _recent = new();
+    private List<KbHit> _hits = new();
+    private List<KbCommit> _history;
+
+    private string _query = string.Empty;
+    private string _mode = "browse";
+    private string _path;
+    private string _content;
+    private string _revision;
+    private string _revisionSha;
+    private KbStat _stat;
+
+    private bool _capWrite;
+    private bool _capabilitiesKnown;
+    private string _capReason = string.Empty;
+
+    // The write controls live in one small state machine: one action at a time, so a half-filled form
+    // cannot be submitted as another one.
+    private string _action;
+    private string _formPath = string.Empty;
+    private string _formTo = string.Empty;
+    private string _formContent = string.Empty;
+    private string _formMessage = string.Empty;
+    private string _formBaseSha;
+    private bool _confirmDelete;
+
+    private List<KbImage> _media = new();
+    private long _mediaMax;
+    private int _mediaDimension;
+    private string _mediaPath = string.Empty;
+
+    /// <summary>True on a phone: the tree becomes one level per screen with a breadcrumb.</summary>
+    private bool _narrow;
+
+    /// <summary>The folder the flat view is showing. Empty is the corpus root.</summary>
+    private string _folder = string.Empty;
+
+    private string _error;
+    private string _message;
+    private bool _busy;
+
+    /// <summary>
+    /// ⚠️ The width is asked of the browser, not inferred from the host. The same page runs in a desktop console
+    /// and in a phone WebView, and only the browser knows how wide it is. A failure here leaves the wide layout,
+    /// which is the one that still works with a mouse.
+    /// </summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _narrow = await JS.InvokeAsync<int>("eval", "window.innerWidth") < 900;
+            StateHasChanged();
+        }
+        catch
+        {
+            _narrow = false;
+        }
+    }
+
+    /// <summary>The children of the folder the flat view is in.</summary>
+    private List<DocNode> Level
+    {
+        get
+        {
+            List<DocNode> nodes = _tree;
+
+            foreach (string part in _folder.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                DocNode next = nodes.FirstOrDefault(n => n.IsFolder && n.Name == part);
+
+                if (next == null) return new List<DocNode>();
+
+                nodes = next.Children;
+            }
+
+            return nodes;
+        }
+    }
+
+    /// <summary>Every folder above the current one, so a thumb can walk back up.</summary>
+    private List<(string Name, string Path)> Crumbs
+    {
+        get
+        {
+            var crumbs = new List<(string, string)>();
+            string[] parts = _folder.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+            for (int i = 0; i < parts.Length; i++)
+                crumbs.Add((parts[i], string.Join("/", parts.Take(i + 1))));
+
+            return crumbs;
+        }
+    }
+
+    private void GoFolder(string path) => _folder = path ?? string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCapabilitiesAsync();
+        await LoadCorpusAsync();
+
+        // A markdown link inside a document is rewritten to /kb?path=…, so a full page load lands here
+        // with the path in the query string. Reading it is what makes cross-document links work.
+        string query = new Uri(Nav.Uri).Query;
+
+        if (query.Length > 1)
+        {
+            foreach (string pair in query.TrimStart('?').Split('&'))
+            {
+                string[] parts = pair.Split('=', 2);
+
+                if (parts.Length == 2 && parts[0] == "path")
+                    await OpenAsync(Uri.UnescapeDataString(parts[1].Replace("+", " ")));
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- reads
+
+    private async Task LoadCapabilitiesAsync()
+    {
+        try
+        {
+(bool write, string reason) = await Store.CapabilitiesAsync();
+
+            _capWrite = write;
+            _capReason = reason;
+            _capabilitiesKnown = true;
+        }
+        catch (Exception exc)
+        {
+            // Unknown is not the same as "off": say so, and let a click find out. This only runs before
+            // any document is open, so there is nothing to lose by reporting it as a notice.
+            _error = $"Could not ask the KB whether it accepts writes: {Short(exc)}";
+        }
+    }
+
+    private async Task LoadCorpusAsync()
+    {
+        _busy = true;
+        _error = null;
+        _mode = "browse";
+
+        try
+        {
+_documents = await Store.ManifestAsync();
+            _tree = DocumentTree.Build(_documents);
+
+            // Folders start CLOSED: a picker you browse, with a count on each folder so a collapsed
+            // branch still says how much is inside. Whatever is open is revealed below. A refresh
+            // after a save keeps the operator's expansion state.
+            if (!string.IsNullOrWhiteSpace(_path)) RevealInTree(_path);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the document list: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OpenAsync(string path)
+    {
+        _busy = true;
+        _error = null;
+        _mode = "browse";
+        _history = null;
+        _revision = null;
+        _content = null;
+        _path = path;
+        RevealInTree(path);
+
+        // On a phone the flat view follows the document, so the breadcrumb above it is where the file lives.
+        _folder = path != null && path.Contains('/') ? path.Substring(0, path.LastIndexOf('/')) : string.Empty;
+
+        try
+        {
+_content = await Store.ReadAsync(path);
+            _stat = await Store.StatAsync(path);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read [{path}]: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_query)) return;
+
+        _busy = true;
+        _error = null;
+        _mode = "browse";
+
+        try
+        {
+_hits = await Store.SearchAsync(_query, 20);
+            _message = _hits.Count == 0 ? $"Nothing matched [{_query}]." : null;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Search failed: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>Opening a document from a search hit or a link must make it visible in the tree.</summary>
+    private void RevealInTree(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        string[] parts = path.Split('/');
+
+        for (int i = 1; i < parts.Length; i++)
+            _expanded.Add(string.Join("/", parts.Take(i)));
+    }
+
+    private void ToggleFolder(string path)
+    {
+        if (!_expanded.Add(path))
+            _expanded.Remove(path);
+    }
+
+    private void CollapseAll() => _expanded.Clear();
+
+    private void ExpandAll()
+    {
+        foreach (string folder in DocumentTree.FolderPaths(_tree))
+            _expanded.Add(folder);
+    }
+
+    private void ClearSearch()
+    {
+        _hits.Clear();
+        _message = null;
+    }
+
+    private async Task ShowRecentAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+_recent = await Store.RecentAsync(30);
+            _mode = "recent";
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the recent changes: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ShowMapAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+_mode = "browse";
+            _path = "START_HERE.md";
+            _history = null;
+            _revision = null;
+            _content = await Store.MapAsync();
+            _stat = await Store.StatAsync(_path);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the corpus map: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ShowHistoryAsync()
+    {
+        if (_path == null) return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+_history = await Store.HistoryAsync(_path);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the history of [{_path}]: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ShowRevisionAsync(KbCommit commit)
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+_revision = await Store.RevisionAsync(_path, commit.Sha);
+            _revisionSha = commit.Short;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read revision {commit.Short}: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RevertAsync()
+    {
+        if (_path == null || _revisionSha == null) return;
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+KbWriteResult result = await Store.RevertAsync(_path, _revisionSha);
+
+            _message = $"Reverted [{_path}] to {_revisionSha}" + (result.Commit != null ? $" (commit {result.Commit})." : ".");
+            _revision = null;
+            _history = null;
+
+            _content = await Store.ReadAsync(_path);
+            _stat = await Store.StatAsync(_path);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Revert failed: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------------------------------------------------------------- writes
+
+    private void StartEdit()
+    {
+        if (_path == null || _content == null) return;
+
+        _action = "edit";
+        _formPath = _path;
+        _formContent = _content;
+        _formBaseSha = _stat?.Sha;
+        _formMessage = string.Empty;
+        _error = null;
+        _message = null;
+    }
+
+    private void StartNew()
+    {
+        _action = "new";
+        _formPath = string.Empty;
+        _formContent = string.Empty;
+        _formBaseSha = null;
+        _formMessage = string.Empty;
+        _error = null;
+        _message = null;
+    }
+
+    private void StartMove()
+    {
+        if (_path == null) return;
+
+        _action = "move";
+        _formPath = _path;
+        _formTo = _path;
+        _error = null;
+        _message = null;
+    }
+
+    private void StartFolder()
+    {
+        _action = "mkdir";
+        _formPath = string.Empty;
+        _error = null;
+        _message = null;
+    }
+
+    private void CancelForm()
+    {
+        _action = null;
+        _confirmDelete = false;
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formPath))
+        {
+            _error = "a document needs a path";
+            return;
+        }
+
+        // Create sends no base sha (the service refuses a null sha for a file that already exists, which
+        // is the correct answer to "create" over an existing document). Edit sends the sha it READ.
+        bool creating = _action == "new";
+        string path = _formPath.Trim();
+
+        KbWriteResult result = await WriteAsync(creating ? "Create document" : "Save document",
+            k => k.WriteFileAsync(path, _formContent ?? string.Empty, creating ? null : _formBaseSha, _formMessage));
+
+        if (result == null) return;
+
+        _action = null;
+        _message = $"{(creating ? "Created" : "Saved")} [{path}]" + (result.Commit != null ? $", commit {result.Commit}." : ".");
+        _message += result.Message != null ? " " + result.Message : string.Empty;
+
+        await LoadCorpusAsync();
+        await OpenAsync(path);
+    }
+
+    private async Task DoMoveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formPath) || string.IsNullOrWhiteSpace(_formTo))
+        {
+            _error = "a move needs both a source and a destination";
+            return;
+        }
+
+        string from = _formPath.Trim();
+        string to = _formTo.Trim();
+
+        KbWriteResult result = await WriteAsync("Move document", k => k.MoveAsync(from, to));
+
+        if (result == null) return;
+
+        _action = null;
+        _message = $"Moved [{from}] to [{to}].";
+
+        await LoadCorpusAsync();
+        await OpenAsync(to);
+    }
+
+    private async Task DoMkdirAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formPath))
+        {
+            _error = "a folder needs a path";
+            return;
+        }
+
+        string path = _formPath.Trim();
+
+        KbWriteResult result = await WriteAsync("Create folder", k => k.MakeDirectoryAsync(path));
+
+        if (result == null) return;
+
+        _action = null;
+        _message = $"Created folder [{path}].";
+        await LoadCorpusAsync();
+    }
+
+    /// <summary>
+    /// Two clicks, and the second one is disabled while the first is in flight: deleting a document is
+    /// the one action here that a mis-tap cannot be read back from the board's history in a glance.
+    /// </summary>
+    private async Task DeleteDocAsync()
+    {
+        if (_path == null) return;
+
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            return;
+        }
+
+        string path = _path;
+        string sha = _stat?.Sha;
+
+        KbWriteResult result = await WriteAsync("Delete document", k => k.DeleteAsync(path, sha));
+
+        if (result == null) return;
+
+        _confirmDelete = false;
+        _message = $"Deleted [{path}]" + (result.Commit != null ? $", commit {result.Commit}." : ".");
+
+        _path = null;
+        _content = null;
+        _stat = null;
+        _history = null;
+        _revision = null;
+
+        await LoadCorpusAsync();
+    }
+
+    private async Task ShowMediaAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+(List<KbImage> images, long maxBytes, int maxDimension) = await Store.MediaAsync();
+
+            _media = images;
+            _mediaMax = maxBytes;
+            _mediaDimension = maxDimension;
+            _action = "media";
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not list the images: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task UploadMediaAsync(InputFileChangeEventArgs args)
+    {
+        IBrowserFile file = args.File;
+
+        if (file.Size > _mediaMax && _mediaMax > 0)
+        {
+            _error = $"[{file.Name}] is {Size(file.Size)}; the KB's image cap is {Size(_mediaMax)}.";
+            return;
+        }
+
+        string path = string.IsNullOrWhiteSpace(_mediaPath) ? $"media/{file.Name}" : _mediaPath.Trim();
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            using var buffer = new MemoryStream();
+            await file.OpenReadStream(Math.Max(file.Size, 1) + 1024).CopyToAsync(buffer);
+
+KbWriteResult result = await Store.UploadMediaAsync(path, buffer.ToArray(),
+                string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
+                "uploaded from the console");
+
+            string stored = result.Path ?? path;
+            _message = "Uploaded [" + stored + "]. A document references it as ![](" + MediaRef(stored) + ").";
+            _mediaPath = string.Empty;
+
+            (List<KbImage> images, long maxBytes, int maxDimension) = await Store.MediaAsync();
+            _media = images;
+            _mediaMax = maxBytes;
+            _mediaDimension = maxDimension;
+
+            await LoadCorpusAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Upload failed: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteMediaAsync(KbImage image)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+await Store.DeleteMediaAsync(image.Path);
+
+            _message = $"Deleted [{image.Path}].";
+            (List<KbImage> images, long maxBytes, int maxDimension) = await Store.MediaAsync();
+            _media = images;
+            _mediaMax = maxBytes;
+            _mediaDimension = maxDimension;
+
+            await LoadCorpusAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Delete failed: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>One place for a write's busy/notice handling; null means it failed and said why.</summary>
+    private async Task<KbWriteResult> WriteAsync(string what, Func<IKbHost, Task<KbWriteResult>> action)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            return await action(Store);
+        }
+        catch (Exception exc)
+        {
+            _error = $"{what} failed: {Short(exc)}";
+            return null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------------------------------------------------------------- rendering
+
+    /// <summary>
+    /// Markdown rendered for reading, with two rewrites the browser cannot do itself:
+    ///   * images point at /media/… on the KB box, which the browser has no route to — they go through
+    ///     the console's /kb/media proxy instead;
+    ///   * a relative link to another .md becomes /kb?path=…, resolved against this document's folder,
+    ///     so a cross-reference is clickable rather than a 404 on the console's own origin.
+    /// </summary>
+    private static string Render(string markdown, string documentPath)
+    {
+        if (string.IsNullOrEmpty(markdown)) return string.Empty;
+
+        string html = MarkdownText.ToHtml(markdown);
+
+        html = System.Text.RegularExpressions.Regex.Replace(html,
+            "(\"(?:/)?)(media/)", "$1kb/media/", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        string folder = documentPath != null && documentPath.Contains('/')
+            ? documentPath.Substring(0, documentPath.LastIndexOf('/'))
+            : string.Empty;
+
+        html = System.Text.RegularExpressions.Regex.Replace(html, "href=\"([^\"]+\\.md)(#[^\"]*)?\"", match =>
+        {
+            string target = match.Groups[1].Value;
+            string anchor = match.Groups[2].Value ?? string.Empty;
+
+            if (target.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return match.Value;
+
+            string resolved = Resolve(folder, target);
+
+            return $"href=\"/kb?path={Uri.EscapeDataString(resolved)}{anchor}\"";
+        });
+
+        return html;
+    }
+
+    private static string Resolve(string folder, string relative)
+    {
+        var parts = new List<string>(folder.Length == 0 ? Array.Empty<string>() : folder.Split('/'));
+
+        foreach (string piece in relative.Split('/'))
+        {
+            if (piece.Length == 0 || piece == ".") continue;
+
+            if (piece == "..")
+            {
+                if (parts.Count > 0) parts.RemoveAt(parts.Count - 1);
+                continue;
+            }
+
+            parts.Add(piece);
+        }
+
+        return string.Join("/", parts);
+    }
+
+    // ---------------------------------------------------------------- plumbing
+
+    /// <summary>
+    /// A stored image's path already begins with the media directory ("media/x.png"), and the KB serves
+    /// it at /media/<that path minus the prefix>. ⚠️ The service's own upload reply builds
+    /// ![](/media/media/x.png) from the same value and 404s on itself — the console therefore builds the
+    /// reference, and the service is left alone (verified against the live KB, not guessed).
+    /// </summary>
+    private static string StripMedia(string path) =>
+        path != null && path.StartsWith("media/", StringComparison.Ordinal) ? path.Substring(6) : path;
+
+    private static string MediaRef(string path) => "\"/media/" + StripMedia(path) + "\"";
+
+    private static string ShortSha(string sha) =>
+        string.IsNullOrEmpty(sha) ? "?" : sha.Substring(0, Math.Min(10, sha.Length));
+
+    private static string Truncate(string text) =>
+        string.IsNullOrEmpty(text) ? string.Empty
+        : text.Length <= 140 ? text.Replace('\n', ' ')
+        : text.Substring(0, 140).Replace('\n', ' ') + "…";
+
+    private static string Pretty(string iso)
+    {
+        if (string.IsNullOrWhiteSpace(iso)) return string.Empty;
+
+        return DateTimeOffset.TryParse(iso, out DateTimeOffset parsed)
+            ? parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            : iso;
+    }
+
+    private static string PrettyUnix(long seconds)
+    {
+        if (seconds <= 0) return string.Empty;
+
+        return DateTimeOffset.FromUnixTimeSeconds(seconds).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    }
+
+    private static string Size(long bytes) =>
+        bytes < 1024 ? $"{bytes} B"
+        : bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB"
+        : $"{bytes / (1024.0 * 1024.0):0.#} MB";
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

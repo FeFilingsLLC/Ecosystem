@@ -1,0 +1,402 @@
+﻿@implements IDisposable
+@inject ICentralHost Host
+
+@*
+    Burn-down for one board: work its pending cards one at a time until none are left.
+
+    The COLUMNS ARE CHOSEN PER BURN, not inferred from their names — the boards in use do not agree on
+    what a column is called, and a convention would silently burn the wrong set on the first board that
+    names them differently. The service says the same thing in its own record.
+
+    ⚠️ There is no engine picker here on purpose: POST /boards/{slug}/burn has no engine parameter — the
+    board launches on the engine IT is configured with — so offering a choice would be a control that
+    changes nothing. The agent list below is the board's own roster (/api/v1/agents), which is exactly
+    the list the service validates the choice against.
+*@
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="panel form">
+    @* Three groups instead of two anonymous rows: what the burn IS (state, refresh, stop), who runs it and
+       on which engine, and which columns are the work. The checkboxes in particular were floating free
+       between two selects, so "Pending" read as a setting of the orchestrator rather than of the board. *@
+    <div class="toolbar" style="margin:0">
+        <div class="toolbar-group">
+            <span class="group-label">Burn</span>
+
+            @if (_burn == null)
+            {
+                <span class="muted small">no burn on this board yet</span>
+            }
+            else
+            {
+                <span class="pill @(_active ? "warn" : "off")" title="Running, stopping or paused counts as active; a finished burn is still shown so the outcome is readable">
+                    @_burn.State
+                </span>
+                <span class="small">
+                    @_burn.Completed done · @_burn.Failed parked
+                    @if (_active) { <text> · @_pendingPending pending</text> }
+                    @if (_burn.CurrentCardId.HasValue) { <text> · card #@_burn.CurrentCardId</text> }
+                </span>
+                <span class="muted small">orchestrator @_burn.OrchestratorAgentId</span>
+
+                @* A paused burn is the one state whose sentence matters: nothing is happening, and the
+                   service's own advice is to Stop it to clear it before starting another. *@
+                @if (!string.IsNullOrWhiteSpace(_burn.LastReason))
+                {
+                    <span class="muted small" title="The service's own reason for this burn's state">— @_burn.LastReason</span>
+                }
+
+                @if (_burn.State == "stopping")
+                {
+                    <span class="muted small" title="Stop means 'start no more': the card in flight finishes first. If the run it is waiting on never comes back, End it now closes the burn.">
+                        — waiting for the run to settle
+                    </span>
+                }
+            }
+
+            <button class="btn small ghost" @onclick="RefreshAsync" disabled="@_busy" title="Read the burn's state again">Refresh</button>
+
+            @if (_active && _burn != null)
+            {
+                @* ⚠️ The label has to say what the press will DO, because the press means something different in
+                   each state. `stopping` used to be unreachable advice: the button said "Stop", the service
+                   answered "there is nothing to stop", and the burn sat there. It now ends the burn outright,
+                   so it says so — and the tooltip names the case it exists for: a run that never came back. *@
+                <button class="btn small danger" @onclick="StopAsync" disabled="@_busy"
+                        title="@StopTitle">@StopLabel</button>
+            }
+        </div>
+    </div>
+
+    @if (!_active)
+    {
+        <div class="toolbar" style="margin-bottom:0">
+            <div class="toolbar-group">
+                <span class="group-label">Who</span>
+
+                <span class="lbl" title="Which engine the orchestrator — and any card without an engine of its own — lives on">engine</span>
+                <select @bind="_engineId" @bind:after="ReloadAgentsAsync" style="max-width:22em"
+                        title="The board may call more than one engine; an agent id belongs to one of them">
+                    @foreach (BoardEngineRow engine in _engines.Where(e => e.Enabled || e.Id == _engineId))
+                    {
+                        <option value="@engine.Id">@engine.Label — @engine.Endpoint</option>
+                    }
+                </select>
+
+                <span class="lbl">orchestrator</span>
+                <select @bind="_orchestrator" title="The agent that decides the order and splits what is too big — it is not expected to do the work">
+                    <option value="">— choose an agent —</option>
+                    @foreach (string agent in _agents)
+                    {
+                        <option value="@agent">@agent</option>
+                    }
+                </select>
+            </div>
+
+            <div class="toolbar-group">
+                <span class="group-label">Columns</span>
+
+                <span class="lbl" title="Cards in these columns are the work to be done">pending</span>
+                @foreach (ColumnRow column in Columns)
+                {
+                    <label class="checkrow inline" title="Burn cards in @column.Name">
+                        <input type="checkbox" checked="@_pendingColumns.Contains(column.Id)"
+                               @onchange="e => TogglePending(column.Id, e.Value)" />
+                        @column.Name
+                    </label>
+                }
+
+                <span class="lbl" title="A card here counts as finished, so the loop can end">done</span>
+                <select @bind="_doneColumn" title="The column that means finished">
+                    <option value="0">— choose a column —</option>
+                    @foreach (ColumnRow column in Columns)
+                    {
+                        <option value="@column.Id">@column.Name</option>
+                    }
+                </select>
+
+                <span class="lbl" title="Cards that cannot be worked go here, when a column is chosen">blocked</span>
+                <select @bind="_blockedColumn" title="Where a card goes when it cannot be finished (optional)">
+                    <option value="0">— leave it where it is —</option>
+                    @foreach (ColumnRow column in Columns)
+                    {
+                        <option value="@column.Id">@column.Name</option>
+                    }
+                </select>
+            </div>
+
+            <div class="toolbar-group">
+                <span class="group-label">Run</span>
+                <button class="btn" @onclick="StartAsync" disabled="@_busy" title="Start working the pending cards">Start burn</button>
+            </div>
+        </div>
+
+        @if (_agents.Count == 0)
+        {
+            <p class="muted small">
+                The board could not name an agent on this engine: either its engine could not be asked, or it has no
+                agents (or this board may not assign any of them). A burn is refused in both cases rather than
+                started and left sitting.
+            </p>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string BoardSlug { get; set; }
+    [Parameter] public List<ColumnRow> Columns { get; set; } = new();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private BurnRow _burn;
+    private bool _active;
+    private int _pendingPending;
+    private List<string> _agents = new();
+    private List<BoardEngineRow> _engines = new();
+    private string _engineId = "default";
+
+    private string _orchestrator = string.Empty;
+    private readonly HashSet<long> _pendingColumns = new();
+    private long _doneColumn;
+    private long _blockedColumn;
+
+    private string _error;
+    private string _message;
+    private bool _busy;
+
+    private System.Threading.Timer _timer;
+    private bool _defaultsSet;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Columns.Count > 0 && !_defaultsSet)
+        {
+            // A useful starting point, not a policy: everything but the last column is work, the last one
+            // is where finished cards go. The operator can move any of it before pressing Start.
+            foreach (ColumnRow column in Columns)
+                if (column.Id != Columns[Columns.Count - 1].Id)
+                    _pendingColumns.Add(column.Id);
+
+            _doneColumn = Columns[Columns.Count - 1].Id;
+            _defaultsSet = true;
+        }
+
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (string.IsNullOrWhiteSpace(BoardSlug)) return;
+
+        _busy = true;
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            (bool active, BurnRow burn, long pending) = await api.GetBurnAsync(BoardSlug);
+
+            _burn = burn;
+            _active = active;
+            _pendingPending = (int)pending;
+
+            if (_engines.Count == 0)
+                _engines = await api.ListEnginesAsync();
+
+            // The engines list arrives asynchronously; a board whose default is the only one still shows it.
+            if (_engines.Count == 0)
+                _engines = new List<BoardEngineRow> { new("default", "this engine", string.Empty, true, true) };
+
+            if (_agents.Count == 0)
+                await ReloadAgentsAsync();
+
+            Arm();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the burn: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Polls only while a burn is ACTIVE. A timer that kept ticking on a finished burn would be a
+    /// request every few seconds forever, and the console is not a monitoring system.
+    /// </summary>
+    private void Arm()
+    {
+        if (!_active)
+        {
+            _timer?.Dispose();
+            _timer = null;
+            return;
+        }
+
+        _timer ??= new System.Threading.Timer(async _ =>
+        {
+            try { await InvokeAsync(RefreshAsync); }
+            catch { /* the circuit is gone; nothing to refresh */ }
+        }, null, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(8));
+    }
+
+    /// <summary>Read the orchestrator list for the chosen engine, through the board's own allow-list.</summary>
+    private async Task ReloadAgentsAsync()
+    {
+        _agents.Clear();
+        _orchestrator = string.Empty;
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            (bool _, List<string> agents, bool _) = await api.ListAssignableAsync(BoardSlug, _engineId);
+
+            _agents = agents;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the agents on engine [{_engineId}]: {Short(exc)}";
+        }
+    }
+
+    private void TogglePending(long columnId, object value)
+    {
+        if (value is bool on && on) _pendingColumns.Add(columnId);
+        else _pendingColumns.Remove(columnId);
+    }
+
+    private async Task StartAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_orchestrator))
+        {
+            _error = "pick an orchestrator — the agent that decides the order";
+            return;
+        }
+
+        if (_pendingColumns.Count == 0)
+        {
+            _error = "pick at least one pending column";
+            return;
+        }
+
+        if (_doneColumn == 0)
+        {
+            _error = "pick the column that counts as done — otherwise nothing can ever finish";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            (long id, string state) = await api.StartBurnAsync(BoardSlug, _orchestrator, _engineId,
+                _pendingColumns, new[] { _doneColumn },
+                _blockedColumn == 0 ? (long?)null : _blockedColumn);
+
+            _message = $"Burn {id} started on engine [{_engineId}] — {_orchestrator} is planning the order ({state}).";
+            await RefreshAsync();
+
+            if (OnChanged.HasDelegate) await OnChanged.InvokeAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not start the burn: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string StopLabel => _burn == null
+        ? "Stop"
+        : _burn.State == "stopping" ? "End it now"
+        : _burn.State == "paused" ? "Clear"
+        : "Stop";
+
+    private string StopTitle => _burn == null
+        ? "Stop this burn"
+        : _burn.State == "stopping"
+            ? "Ends the burn now. Stop means 'start no more', so a stopping burn waits for the card in flight — press this when nothing is driving it (the run failed, or it never came back)."
+            : _burn.State == "paused"
+                ? "Clears a paused burn — the service has no resume, and its own message says to stop it before starting another"
+                : "Stop after the card in flight finishes";
+
+    private async Task StopAsync()
+    {
+        if (_burn == null) return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            await api.StopBurnAsync(_burn.Id);
+
+            await RefreshAsync();
+
+            // Say what the service actually did, not what we hoped: a second press on a stopping burn ends
+            // it here, and a person should not have to read the state pill to find that out.
+            _message = _burn?.State == "stopped"
+                ? "Burn ended."
+                : _burn?.State == "stopping"
+                    ? "Stopping — the card in flight will finish first. If nothing is driving it, press End it now."
+                    : "Stopped.";
+
+            _error = null;
+        }
+        catch (Exception exc)
+        {
+            // ⚠️ A burn that finished while the press was in flight is NOT an error. The service refuses a
+            // terminal burn ("there is nothing to stop") and the panel used to paint that as a red failure
+            // even though the thing the person wanted — it ended — had just happened.
+            await RefreshAsync();
+
+            if (_burn != null && !_active)
+            {
+                _message = "That burn had already finished; the panel is up to date.";
+                _error = null;
+            }
+            else
+            {
+                _error = $"Could not stop the burn: {Short(exc)}";
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+
+    public void Dispose() => _timer?.Dispose();
+
+    /// <summary>Open the active board, reporting a failure the way the page already reports everything else.</summary>
+    private IBoardHost OpenBoard()
+    {
+        try
+        {
+            return Host.OpenBoard();
+        }
+        catch (Exception exc)
+        {
+            _error = Short(exc);
+            return null;
+        }
+    }
+}

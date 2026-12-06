@@ -1,0 +1,17 @@
+﻿syntax = "proto3";
+
+import "timekeeping.proto";
+
+option csharp_namespace = "Fe.Proto.Config";
+option java_package = "fe.proto.config";
+
+// A key value pair
+message ConfigPair {
+	string key = 1;
+	string value = 2;
+}
+
+// An attribute map
+message Configuration {
+	repeated ConfigPair pairs = 1;
+}

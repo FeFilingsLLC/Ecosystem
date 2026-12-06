@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- net8.0 to match the services (engine/LLMProxy/routine are all net8.0) and
+         so the Pi deployment can be published self-contained for linux-arm64
+         from the same SDK. Was net9.0 while this was an empty skeleton. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ES.Web.Central</RootNamespace>
+    <AssemblyName>ES.Web.Central</AssemblyName>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.76.0" />
+    <PackageReference Include="Grpc.Core.Api" Version="2.76.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <PackageReference Include="Markdig" Version="0.37.0" />
+  </ItemGroup>
+
+  <!-- gRPC contracts for all three harness services -->
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Harness.Transport\ES.Harness.Transport.csproj" />
+  </ItemGroup>
+
+  <!-- The pages. This project is one host of them; the MAUI app is the other. -->
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Central.Ui\ES.Central.Ui.csproj" />
+  </ItemGroup>
+
+</Project>

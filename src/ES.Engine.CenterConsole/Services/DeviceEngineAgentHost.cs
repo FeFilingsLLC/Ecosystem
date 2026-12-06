@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using ES.Central.Ui;
+using ES.Proto.Agents;
+using ES.Proto.Engine;
+using ES.Proto.Tools;
+using Fe.Proto.Clients;
+using Fe.Proto.TimeKeeping;
+
+namespace ES.Engine.CenterConsole.Services
+{
+    /// <summary>
+    /// The phone's answer to <see cref="IEngineAgentHost"/>: an agent's definition and the tools its connection
+    /// offers, dialled straight from the device.
+    ///
+    /// ⚠️ THE MAPPING IS PER HOST, and this is the device's copy. It is deliberately the same shape as the web
+    /// console's (Harness/ServerEngineAgentHost) rather than shared through the RCL, because the RCL must not
+    /// know a protobuf exists — that rule is what lets the same page compile for android and for a browser.
+    ///
+    /// ⚠️ EVERY FIELD IS CONVERTED IN BOTH DIRECTIONS, including the ones the form cannot edit. The engine
+    /// REPLACES a definition on update, so a mapping that forgot a field would delete it on a save that changed
+    /// nothing — the defect this migration has already paid for four times.
+    /// </summary>
+    public sealed class DeviceEngineAgentHost : IEngineAgentHost
+    {
+        private readonly DeviceCentralHost _central;
+
+        public DeviceEngineAgentHost(DeviceCentralHost central) => _central = central;
+
+        private static ClientId NewClient() => new() { Id = "centerconsole" };
+
+        private static TimeStamp Now() => new() { Unixtime = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+
+        private esengine.esengineClient Engine()
+        {
+            Grpc.Net.Client.GrpcChannel channel = _central.ChannelTo(ServiceKind.Engine, out string error);
+
+            if (channel == null)
+                throw new InvalidOperationException(error);
+
+            return new esengine.esengineClient(channel);
+        }
+
+        public async Task<List<string>> ListIdsAsync()
+        {
+            esengine.esengineClient engine = Engine();
+
+            AgentListReply reply = await Task.Run(() => engine.GetAgentList(
+                new AgentListRequest { Clientid = NewClient(), Timestamp = Now() }));
+
+            Require(reply?.Status, "list the agents");
+
+            return reply.Agentids.ToList();
+        }
+
+        public async Task<AgentDefinition> GetAsync(string id)
+        {
+            esengine.esengineClient engine = Engine();
+
+            AgentResponse reply = await Task.Run(() => engine.GetAgentInfo(
+                new AgentRequest { Clientid = NewClient(), Agentid = id ?? string.Empty, Timestamp = Now() }));
+
+            Require(reply?.Status, $"read agent {id}");
+
+            if (reply.Info?.AgentDefinition == null)
+                throw new InvalidOperationException($"read agent {id}: the engine returned no definition");
+
+            return ToDefinition(reply.Info.AgentDefinition);
+        }
+
+        public async Task<AgentDefinition> SaveAsync(AgentDefinition agent)
+        {
+            if (agent == null)
+                throw new InvalidOperationException("save the agent: nothing to save");
+
+            esengine.esengineClient engine = Engine();
+
+            AgentResponse reply = await Task.Run(() => engine.UpdateAgentInfo(
+                new AgentInfo { AgentDefinition = ToProto(agent) }));
+
+            Require(reply?.Status, $"save agent {agent.Id}");
+
+            return reply.Info?.AgentDefinition == null
+                ? agent.Clone()
+                : ToDefinition(reply.Info.AgentDefinition);
+        }
+
+        public async Task DeleteAsync(string id)
+        {
+            esengine.esengineClient engine = Engine();
+
+            AgentResponse reply = await Task.Run(() => engine.DeleteAgent(
+                new AgentRequest { Clientid = NewClient(), Agentid = id ?? string.Empty, Timestamp = Now() }));
+
+            Require(reply?.Status, $"delete agent {id}");
+        }
+
+        public async Task<List<AgentToolRow>> ToolsAsync(string agentId)
+        {
+            esengine.esengineClient engine = Engine();
+
+            ToolListReply reply = await Task.Run(() => engine.GetToolList(new ToolListRequest
+            {
+                Clientid = NewClient(),
+                Agentid = agentId ?? string.Empty,
+                Timestamp = Now()
+            }));
+
+            Require(reply?.Status, "list the tools");
+
+            return reply.Tools
+                .Select(t => new AgentToolRow(t.Name, t.Description, t.Source))
+                .ToList();
+        }
+
+        private static void Require(Status status, string what)
+        {
+            if (status == null)
+                throw new InvalidOperationException($"{what}: the engine returned nothing");
+
+            if (!status.Success)
+                throw new InvalidOperationException($"{what}: " + string.Join("; ", status.Messages));
+        }
+
+        private static AgentDefinition ToDefinition(Agent agent) => new()
+        {
+            Id = agent.Id ?? string.Empty,
+            Name = agent.Name ?? string.Empty,
+            Description = agent.Description ?? string.Empty,
+            Memory = agent.Memory ?? string.Empty,
+            MaxSteps = agent.MaxSteps,
+            MaxTotalSteps = agent.MaxTotalSteps,
+            RunDeadlineSeconds = agent.RunDeadlineSeconds,
+            RunWallCapSeconds = agent.RunWallCapSeconds,
+            MaxConsecutiveFailures = agent.MaxConsecutiveFailures,
+            SystemPrompt = new AgentPrompt
+            {
+                Id = agent.SystemPrompt?.Id ?? string.Empty,
+                Tag = agent.SystemPrompt?.Tag ?? string.Empty,
+                Text = agent.SystemPrompt?.Text ?? string.Empty,
+                Parts = agent.SystemPrompt?.Parts
+                    .Select(p => new PromptPart(p.Path, p.Mime, p.Size, p.Type, p.Sha256))
+                    .ToList() ?? new List<PromptPart>()
+            },
+            LlmProxy = agent.LlmProxy
+                .Select(c => new AgentProxyChoice
+                {
+                    Id = c.Id ?? string.Empty,
+                    Url = c.Url ?? string.Empty,
+                    Model = c.Model ?? string.Empty,
+                    Tag = c.Tag ?? string.Empty,
+                    ProxyConnectionId = c.Proxyconnectionid ?? string.Empty
+                })
+                .ToList(),
+            ToolIds = agent.ToolIds.ToList(),
+            SkillIds = agent.SkillIds.ToList(),
+            DispatchableAgentIds = agent.DispatchableAgentIds.ToList()
+        };
+
+        private static Agent ToProto(AgentDefinition agent)
+        {
+            var proto = new Agent
+            {
+                Id = agent.Id ?? string.Empty,
+                Name = agent.Name ?? string.Empty,
+                Description = agent.Description ?? string.Empty,
+                Memory = agent.Memory ?? string.Empty,
+                MaxSteps = agent.MaxSteps,
+                MaxTotalSteps = agent.MaxTotalSteps,
+                RunDeadlineSeconds = agent.RunDeadlineSeconds,
+                RunWallCapSeconds = agent.RunWallCapSeconds,
+                MaxConsecutiveFailures = agent.MaxConsecutiveFailures,
+                SystemPrompt = new Prompt
+                {
+                    Id = agent.SystemPrompt?.Id ?? string.Empty,
+                    Tag = agent.SystemPrompt?.Tag ?? string.Empty,
+                    Text = agent.SystemPrompt?.Text ?? string.Empty
+                }
+            };
+
+            // ⚠️ The attachment REFERENCES the prompt already carried. Carried through with every field of the
+            // reference (type, path, mime, size, sha256): this form cannot edit them, so a save must not drop
+            // them — and ContentPart.Content is WIRE ONLY and is deliberately never written to a record.
+            foreach (PromptPart part in agent.SystemPrompt?.Parts ?? new List<PromptPart>())
+            {
+                proto.SystemPrompt.Parts.Add(new ES.Proto.Chat.ContentPart
+                {
+                    Type = part.Type ?? string.Empty,
+                    Path = part.Path ?? string.Empty,
+                    Mime = part.Mime ?? string.Empty,
+                    Size = part.Size,
+                    Sha256 = part.Sha256 ?? string.Empty
+                });
+            }
+
+            foreach (AgentProxyChoice choice in agent.LlmProxy ?? new List<AgentProxyChoice>())
+            {
+                proto.LlmProxy.Add(new ES.Proto.Agents.LLMProxyConnection
+                {
+                    Id = choice.Id ?? string.Empty,
+                    Url = choice.Url ?? string.Empty,
+                    Model = choice.Model ?? string.Empty,
+                    Tag = choice.Tag ?? string.Empty,
+                    Proxyconnectionid = choice.ProxyConnectionId ?? string.Empty
+                });
+            }
+
+            proto.ToolIds.AddRange((agent.ToolIds ?? new List<string>()).Where(id => !string.IsNullOrEmpty(id)));
+            proto.SkillIds.AddRange((agent.SkillIds ?? new List<string>()).Where(id => !string.IsNullOrEmpty(id)));
+            proto.DispatchableAgentIds.AddRange(
+                (agent.DispatchableAgentIds ?? new List<string>()).Where(id => !string.IsNullOrEmpty(id)));
+
+            return proto;
+        }
+    }
+}

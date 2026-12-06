@@ -1,0 +1,310 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.MainPage">
+    <ContentPage.Resources>
+        <ResourceDictionary>
+            <!-- Add more resources here -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Resources/Styles/Colors.xaml" />
+                <ResourceDictionary Source="Resources/Styles/Styles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- Add more resources here -->
+        </ResourceDictionary>
+    </ContentPage.Resources>
+    
+    <!--Outer Frame-->
+    <Frame>
+
+        <!--Main Window Grid-->
+        <Grid BackgroundColor="{Binding ApplicationStatusColor}">
+            
+            <!--12 Cols-->
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="6*"/>
+                <ColumnDefinition Width="12*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12*"/>
+                <ColumnDefinition Width="6*"/>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+
+            <!--12 Rows-->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="2*"/>
+                <RowDefinition Height="2*"/>
+                <RowDefinition Height="3*"/>
+                <RowDefinition Height="6*"/>
+                <RowDefinition Height="12*"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="12*"/>
+                <RowDefinition Height="6*"/>
+                <RowDefinition Height="3*"/>
+                <RowDefinition Height="2*"/>
+                <RowDefinition Height="2*"/>
+            </Grid.RowDefinitions>
+
+            <!--RPC Address Label-->
+            <Border
+                Grid.Column="2" Grid.Row="0"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+                <Label
+                    x:Name="RPCAddressLabel"
+                    Text="{Binding RPCAddressText}"
+                    SemanticProperties.HeadingLevel="Level1"/>
+            </Border>
+            
+            <!--Options Button-->
+            <Border
+                Grid.Column="4" Grid.Row="0"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+                <ImageButton
+                    Margin="5, 7, 5, 7"
+                    x:Name="OptionsButton"
+                    Source="gear.png"
+                    SemanticProperties.Hint="Options"
+                    Command="{Binding OpenOptionsPageCommand}"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>
+            </Border>
+
+            <!--Ping Button-->
+            <Border 
+                Grid.Column="6" Grid.Row="0"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+                <ImageButton
+                    Margin="5, 7, 5, 7"
+                    x:Name="PingButton"
+                    Source="target.png"
+                    SemanticProperties.Hint="Send ping to service"
+                    Command="{Binding PingServerCommand}"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>
+            </Border>
+
+            <!--Ping Result Label-->
+            <Border
+                Grid.Column="8" Grid.Row="0"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+                
+                <Label 
+                    x:Name="ResultsLabel"
+                    Text="{Binding PingResultText}"
+                    SemanticProperties.HeadingLevel="Level1"/>
+
+            </Border>
+
+            <!--Inner Frame-->
+            <Frame 
+                Grid.Column="2" Grid.Row="2"
+                Grid.ColumnSpan="8" Grid.RowSpan="8">
+                <Grid>
+
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!--Log output view-->
+                    <Border
+                        Grid.Column="0" Grid.Row="0">
+
+                        <ListView
+                            x:Name="logOutputEntry"
+                            SelectionMode="None"
+                            ItemsSource="{Binding Logs}">
+
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+
+                                    <ViewCell>
+                                        <StackLayout Orientation="Horizontal">
+                                            <Label Text="{Binding Level}"/>
+                                            <Label Text="{Binding Message}"/>
+                                            <Label Text="{Binding Time}"/>
+                                        </StackLayout>
+                                    </ViewCell>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                            
+                        </ListView>
+
+                    </Border>
+                    
+                    <!--Agent harness view-->
+                    <Border
+                        Grid.Column="1" Grid.Row="0">
+                         
+                    </Border>
+
+                </Grid>
+            </Frame>
+
+            <!-- -->
+            <Border
+                Grid.Column="2" Grid.Row="10"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+            </Border>
+
+            <!--ESEngine Chat-->
+            <Border
+                Grid.Column="4" Grid.Row="10"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+                <ImageButton
+                    Margin="5, 7, 5, 7"
+                    x:Name="ChatButton"
+                    Source="chat.png"
+                    SemanticProperties.Hint="Start chatting with your LLMs"
+                    Command="{Binding OpenChatPageCommand}"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>
+            </Border>
+
+            <!-- -->
+            <Border
+                Grid.Column="6" Grid.Row="10" 
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+            </Border>
+
+            <!-- -->
+            <Border
+                Grid.Column="8" Grid.Row="10"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+            </Border>
+
+            <!-- -->
+            <Border
+                Grid.Column="0" Grid.Row="2"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+                
+            </Border>
+
+            <!--EC2 Page-->
+            <Border
+                Grid.Column="0" Grid.Row="4"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding AWSStatusColor}">
+
+                <ImageButton
+                    x:Name="EC2PageButton"
+                    Source="ec2.png"
+                    SemanticProperties.Hint="Open EC2 page"
+                    Command="{Binding OpenEC2PageCommand}"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>
+            </Border>
+
+            <!-- -->
+            <Border
+                Grid.Column="0" Grid.Row="6"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding AWSStatusColor}">
+
+
+                <ImageButton
+                        Margin="5, 7, 5, 7"
+                        x:Name="RegistryButton"
+                        Source="dictionary.svg"
+                        SemanticProperties.Hint="Open hospital page"
+                        Command="{Binding OpenRegistryPageCommand}"
+                        HorizontalOptions="Center"
+                        VerticalOptions="Center"/>
+            </Border>
+
+            <!-- -->
+            <Border
+                Grid.Column="0" Grid.Row="8"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+            </Border>
+
+            <!--SMS Auto Reply-->
+            <Border
+                Grid.Column="10" Grid.Row="2"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+                <ImageButton
+                    x:Name="SMSAutoReplyButton"
+                    Source="sms.png"
+                    SemanticProperties.Hint="Open SMS page"
+                    Command="{Binding OpenSmsAutoReplayPageCommand}"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>
+            
+            </Border>
+
+            <!--S3 Page-->
+            <Border
+                Grid.Column="10" Grid.Row="4"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding AWSStatusColor}">
+
+                <ImageButton
+                    x:Name="S3PageButton"
+                    Source="s3.png"
+                    SemanticProperties.Hint="Open S3 page"
+                    Command="{Binding OpenS3PageCommand}"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>     
+
+            </Border>
+
+            <!--Routines Page-->
+            <Border
+                Grid.Column="10" Grid.Row="6"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+                <ImageButton
+                    x:Name="RoutinesPageButton"
+                    Source="routines.png"
+                    SemanticProperties.Hint="Open routines page"
+                    Command="{Binding OpenRoutinesPageCommand}"
+                    MinimumHeightRequest="25"
+                    MinimumWidthRequest="125"/>
+            </Border>
+
+            <!-- -->
+            <Border
+                Grid.Column="10" Grid.Row="8"
+                Grid.ColumnSpan="2" Grid.RowSpan="2"
+                BackgroundColor="{Binding ApplicationStatusColor}">
+
+            </Border>
+        </Grid>
+    </Frame>
+</ContentPage>

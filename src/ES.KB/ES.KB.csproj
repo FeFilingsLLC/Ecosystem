@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- net8.0 to match the harness services (engine/LLMProxy/routine are all
+         net8.0) and so the small-host deployment can be published self-contained for
+         linux-arm64 from the same SDK. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ES.KB</RootNamespace>
+    <AssemblyName>ES.KB</AssemblyName>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+    <!-- matches the rest of the harness: the Pi images ship invariant globalization -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <!-- the LLMProxy is spoken to directly, exactly as ES.Web.Central does it -->
+    <PackageReference Include="Grpc.Net.Client" Version="2.76.0" />
+    <PackageReference Include="Grpc.Core.Api" Version="2.76.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <!-- markdown rendering for the Blazor document view -->
+    <PackageReference Include="Markdig" Version="0.37.0" />
+    <!-- the index is an existing SQLite file (FTS5 + float32 vectors); it must be
+         read and written in place, not replaced -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.10" />
+  </ItemGroup>
+
+  <!-- llm_proxy.proto / chat.proto come through here: never edit the generated
+       protos, several are copied in from the FeCore package on every build -->
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ES.KB.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ES.KB calls this to resize an image; it ships WITH the service rather than living in the
+         corpus so it cannot drift from its caller. See KbImage for why a helper and not a library. -->
+    <Content Include="tools/kb_image.py" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- wwwroot is served from the publish directory in deployment, but the build output
+       should carry it too, so running the DLL directly (as the unit does) finds the
+       stylesheet rather than 404-ing on it. -->
+  <ItemGroup>
+    <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,14 @@
+@* A tab that exists in the navigation but whose page has not moved into ES.Central.Ui yet. It says which page
+   and why, so a thumb that lands here learns something instead of reading a 404. *@
+
+<div class="page">
+    <h1>@Title</h1>
+    <div class="notice">
+        <p>@Body</p>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string Body { get; set; } = "";
+}

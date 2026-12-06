@@ -1,0 +1,155 @@
+﻿syntax = "proto3";
+
+option csharp_namespace = "ES.Proto.Chat";
+option java_package = "es.proto.chat";
+
+import "google/protobuf/struct.proto";
+
+message KVTransferParams {
+	string source = 1;
+	string destination = 2;
+}
+
+message LogProbs {
+	repeated string tokens = 1;
+	repeated float token_logprobs = 2;
+	repeated int32 top_logprobs = 3;
+}
+
+message StopReason {
+	string reason = 1;
+	string stop_token = 2;
+
+}
+
+message OpenAIChatChoice {
+	int32 index = 1;
+	ChatMessage message = 2;
+	string finish_reason = 3;
+	StopReason stop_reason = 4;
+	LogProbs logprobs = 5;
+}
+
+message PromptTokensDetails {
+	string text = 1;
+	int32 token_count = 2;
+
+}
+
+message UsageStats {
+	int32 prompt_tokens = 1;
+	int32 completion_tokens = 2;
+	int32 total_tokens = 3;
+	PromptTokensDetails prompt_tokens_details = 4;
+}
+
+message OpenAIChatResponse {
+	string id = 1;
+	string object = 2;
+	string model = 3;
+	repeated OpenAIChatChoice choices = 4;
+	UsageStats usage = 5;
+	int64 created = 6;
+	LogProbs prompt_logprobs = 7;
+	KVTransferParams kv_transfer_params = 8;
+}
+
+// One tool invocation, in the shape OpenAI reads on BOTH sides:
+//
+//   {"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{…}"}}
+//
+// ⚠️ The nesting is load-bearing. This used to be flat ({name, arguments}), which could not be REPLAYED:
+// the engine sends its own history back, so an assistant turn that called a tool has to serialize as the
+// provider's own shape or the backend reads a tool call it does not recognise. Modelling it once here
+// removes the flatten-on-the-way-in step that existed only to paper over the flat form.
+message FunctionCall {
+	string name = 1;
+	string arguments = 2;
+}
+
+message ToolCall {
+	string id = 1;
+	string type = 2;
+	FunctionCall function = 3;
+}
+
+// One callable offered to the model as a native function, in the OpenAI shape:
+// {"type":"function","function":{"name":..,"description":..,"parameters":<JSON Schema>}}.
+//
+// `parameters` is a `google.protobuf.Value` on purpose: a JSON Schema is arbitrary JSON, and modelling
+// it as a message would mean re-specifying JSON Schema in protobuf. The serialized body is what an
+// OpenAI-compatible endpoint reads, so it has to be the schema verbatim.
+message FunctionDefinition {
+	string name = 1;
+	string description = 2;
+	google.protobuf.Value parameters = 3;
+}
+
+message ToolDefinition {
+	string type = 1;
+	FunctionDefinition function = 2;
+}
+
+message ReasoningContent {
+	string type = 1;
+	string content = 2;
+}
+
+// One piece of a message's content — the OpenAI "content array" shape, which is how an image travels.
+//
+// ⚠️ `path` is the STORED form and `content` is the WIRE form. A stored conversation holds the reference;
+// the engine resolves it into `content` immediately before a call. That keeps ONE file policy (the
+// engine's roots, the same ones the shell and the file tools use) and keeps session files small, because
+// a session is machine state we intend to keep and a console drags it to a browser.
+//
+// See plans/START_HERE_engine_multimodal_plan.md.
+message ContentPart {
+	string type = 1;    // "text" | "image" | "document"
+	string text = 2;    // for type="text"
+	string path = 3;    // inside the engine's roots; what a stored conversation keeps
+	string mime = 4;    // sniffed from the bytes, never trusted from an extension
+	int64 size = 5;
+	string sha256 = 6;  // so a changed file is noticed rather than silently re-sent
+	bytes content = 7;  // WIRE ONLY — never written to a session (WireFormat.StripBytes)
+}
+
+message ChatMessage {
+	string role = 1;
+	string content = 2;
+	repeated ReasoningContent reasoning_content = 3;
+
+	// ⚠️ json_name pins the WIRE spelling. Protobuf's JSON form would otherwise emit `toolCalls`, and an
+	// OpenAI-compatible backend reads `tool_calls`.
+	repeated ToolCall tool_calls = 4 [json_name = "tool_calls"];
+
+	// The call this message answers, on a role="tool" message. Pinned for the same reason.
+	string tool_call_id = 5 [json_name = "tool_call_id"];
+
+	// ⚠️ THE MULTIMODAL ADDITION, AND THE PROJECTION IS NOT OPTIONAL. Protobuf's JSON form emits this as
+	// its own array (`parts`), which no OpenAI-compatible backend reads — so a naive publish puts an
+	// ignored sibling field on the wire, the model sees no image, and nothing anywhere says so. The body
+	// builder in OpenAIClient builds `content` from this list BY HAND: a string when there are no
+	// non-text parts (byte-for-byte what it sent before), an array otherwise.
+	//
+	// Empty means the old text-only shape, so every existing message and client is unaffected.
+	repeated ContentPart parts = 6;
+}
+
+message ChatHistory {
+	string id = 1;
+	string model = 2;
+	repeated ChatMessage messages = 3;
+
+	// The tools this turn offers the model, carried on the history because that is the vehicle the engine
+	// and the proxy already share. It is a REQUEST concern: the proxy copies these into the OpenAI body
+	// and the engine never stores them (the session record holds messages, not tools).
+	repeated ToolDefinition tools = 4;
+}
+
+message OpenAIChatRequest {
+	string model = 1;
+	repeated ChatMessage messages = 2;
+
+	// The OpenAI wire field. Built from ChatHistory.tools by the proxy.
+	repeated ToolDefinition tools = 3;
+}

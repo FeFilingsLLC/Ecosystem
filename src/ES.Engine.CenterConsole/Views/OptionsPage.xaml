@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.OptionsPage">
+    
+    <Grid BackgroundColor="{StaticResource ColorFive}">
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!--Member Info-->
+        <Border
+            Grid.Column="0" Grid.Row="0"
+            StrokeThickness="5"
+            BackgroundColor="{StaticResource ColorTwo}">
+
+            <Grid
+                HorizontalOptions="Fill"
+                VerticalOptions="Fill"
+                BackgroundColor="{StaticResource ColorFive}">
+
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="50"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Label
+                    Grid.Row="0" Grid.Column="0"
+                    Grid.ColumnSpan="2"
+                    HorizontalOptions="CenterAndExpand"
+                    Text="Member Info"
+                    FontSize="11"
+                    TextColor="Black"/>
+            </Grid>
+        </Border>
+
+        <!--Networking-->
+        <Border
+            Grid.Column="1" Grid.Row="0"
+            StrokeThickness="5"
+            BackgroundColor="{StaticResource ColorTwo}">
+
+            <Grid
+                HorizontalOptions="Fill"
+                VerticalOptions="Fill"
+                BackgroundColor="{StaticResource ColorFive}">
+
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="25"/>
+                    <RowDefinition Height="25"/>
+                    <RowDefinition Height="25"/>
+                </Grid.RowDefinitions>
+
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Label
+                    Grid.Row="1" Grid.Column="0"
+                    Grid.RowSpan="1" Grid.ColumnSpan="1"
+                    HorizontalOptions="CenterAndExpand"
+                    Text="Networking Info"
+                    FontSize="11"
+                    TextColor="Black"/>
+
+                <Entry
+                    Grid.Row="1" Grid.Column="1"
+                    Grid.RowSpan="1" Grid.ColumnSpan="1"
+                    HorizontalOptions="CenterAndExpand"
+                    Text="{Binding RPCAddressText, Mode=TwoWay, UpdateSourceEventName=TextChanged}"
+                    FontSize="11"
+                    TextColor="Black"/>
+
+            </Grid>
+        </Border>
+
+        <!--Engine Settings-->
+        <Border
+            Grid.Column="0" Grid.Row="1"
+            Grid.ColumnSpan="2"
+            StrokeThickness="5"
+            BackgroundColor="{StaticResource ColorTwo}">
+
+            <Grid
+                HorizontalOptions="Fill"
+                VerticalOptions="Fill"
+                BackgroundColor="{StaticResource ColorFive}">
+
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="50"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Label
+                    Grid.Row="0" Grid.Column="0"
+                    Grid.ColumnSpan="2" 
+                    HorizontalOptions="CenterAndExpand"
+                    Text="Engine Settings"
+                    FontSize="11"
+                    TextColor="Black"/>
+
+                <ListView
+                    x:Name="ConfigurationListView"
+                    Margin="5"
+                    ItemsSource="{Binding ConfigItems}"
+                    Grid.Row="1" Grid.Column="0"
+                    Grid.RowSpan="2" Grid.ColumnSpan="2">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <ViewCell>
+                                <Border
+                                    StrokeThickness="1" Margin="5">
+                                    <Grid 
+                                        HeightRequest="100"
+                                        Margin="3"
+                                        HorizontalOptions="Fill"
+                                        VerticalOptions="Fill"
+                                        BackgroundColor="{StaticResource ColorFive}">
+
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <Label
+                                            Margin="5,0 ,0 ,0"
+                                            Grid.Row="0" Grid.Column="0"
+                                            Text="{Binding Key}"
+                                            TextColor="Black"
+                                            VerticalTextAlignment="Start"
+                                            HorizontalTextAlignment="Center"
+                                            VerticalOptions="Center"
+                                            HorizontalOptions="StartAndExpand"/>
+                                        <Entry
+                                            Grid.Row="0" Grid.Column="1"
+                                            Text="{Binding ValueRep, Mode=TwoWay, UpdateSourceEventName=TextChanged}"
+                                            TextColor="Black"
+                                            VerticalTextAlignment="Center"
+                                            HorizontalTextAlignment="End"
+                                            VerticalOptions="Center"
+                                            HorizontalOptions="StartAndExpand"/>
+
+                                    </Grid>
+                                </Border>
+                            </ViewCell>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+    </Grid>
+</ContentPage>

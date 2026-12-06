@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.LLMProxyView"
+             Title="LLMProxyView">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!--Clients-->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            
+            <!--ConnectionList-->
+            <ListView
+                Grid.Column="0"
+                Grid.Row="0"
+                x:Name="LLMProxyClientListView"
+                ItemsSource="{Binding LLMProxyClients}">
+
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <ViewCell>
+                            <StackLayout Orientation="Horizontal" Spacing="5" Padding="5">
+                                <Label Text="{Binding Identifier}" TextColor="Black" FontSize="Medium"/>
+                                <Label Text="{Binding ConnectionUri}" TextColor="Black" FontSize="Medium"/>
+                                <Label Text="{Binding Status}" TextColor="{Binding StatusColor}" FontSize="Medium"/>
+                            </StackLayout>
+                        </ViewCell>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+
+        </Grid>
+
+        <!--MCP-->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!--Connection List-->
+            <ListView
+                Grid.Column="0"
+                Grid.Row="0"
+                x:Name="MCPClientsListView"
+                ItemsSource="{Binding MCPServerClients}">
+
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <ViewCell>
+                            <StackLayout Orientation="Horizontal" Spacing="5" Padding="5">
+                                <Label Text="{Binding Identifier}" TextColor="Black" FontSize="Medium"/>
+                                <Label Text="{Binding ConnectionUri}" TextColor="Black" FontSize="Medium"/>
+                                <Label Text="{Binding Status}" TextColor="{Binding StatusColor}" FontSize="Medium"/>
+                            </StackLayout>
+                        </ViewCell>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+        </Grid>
+
+        <!--LLM Inference-->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!--Connection List-->
+            <ListView
+                Grid.Column="0"
+                Grid.Row="0"
+                x:Name="LLMInferenceListView"
+                ItemsSource="{Binding LLMInferenceClients}">
+
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <ViewCell>
+                            <StackLayout Orientation="Horizontal" Spacing="5" Padding="5">
+                                <Label Text="{Binding Identifier}" TextColor="Black" FontSize="Medium"/>
+                                <Label Text="{Binding ConnectionUri}" TextColor="Black" FontSize="Medium"/>
+                                <Label Text="{Binding Status}" TextColor="{Binding StatusColor}" FontSize="Medium"/>
+                            </StackLayout>
+                        </ViewCell>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+        </Grid>
+    </Grid>
+</ContentPage>

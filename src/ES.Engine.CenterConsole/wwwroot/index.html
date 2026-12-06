@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="utf-8" />
+    <!-- Same page, phone-shaped: no zoom (a double-tap is a mis-tap on a dropdown), and the viewport reaches
+         under the status bar so a sticky row can sit against the top edge. -->
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>CenterConsole</title>
+    <base href="/" />
+    <!-- ⚠️ THE CONSOLE'S OWN STYLESHEET, served out of the RCL. A second copy here would drift the moment either
+         host changed a class, and the pages are the same pages. -->
+    <link href="_content/ES.Central.Ui/css/site.css" rel="stylesheet" />
+    <!-- The phone's own chrome: the tab bar and the rail. Page styling stays in the RCL. -->
+    <link href="css/shell.css" rel="stylesheet" />
+</head>
+
+<body>
+    <div id="app">
+        <div class="muted" style="padding:1rem">Starting…</div>
+    </div>
+
+    <div id="blazor-error-ui">
+        Something failed. <a href="" class="reload">Reload</a>
+        <a class="dismiss">✕</a>
+    </div>
+
+    <script src="_framework/blazor.webview.js" autostart="false"></script>
+</body>
+
+</html>

@@ -1,0 +1,12 @@
+﻿syntax = "proto3";
+
+option csharp_namespace = "ES.Proto.Git";
+option java_package = "es.proto.git";
+
+message GitCommit {
+
+}
+
+message GitCommitListResponse {
+	  repeated GitCommit commits = 1;
+}

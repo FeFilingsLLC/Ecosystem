@@ -1,0 +1,47 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--Build x64 for local Docker testing and Arm64 for the RPi deployment-->
+    <RuntimeIdentifier Condition="'$(Configuration)'=='Debug'">linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Configuration)'=='Release'">linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Configuration)'=='RaspPi4Service'">linux-arm64</RuntimeIdentifier>
+    
+    <SelfContained>true</SelfContained>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ProduceReferenceAssembly>True</ProduceReferenceAssembly>
+    <GenerateDocumentationFile>False</GenerateDocumentationFile>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <PackageReference Include="Grpc.Core" Version="2.46.6" />
+    <PackageReference Include="Grpc.Core.Api" Version="2.76.0" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.76.0" />
+    <PackageReference Include="Grpc.Net.Common" Version="2.76.0" />
+    <PackageReference Include="Stef.ModelContextProtocol.SemanticKernel" Version="0.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.LLM.RpcWrapper\ES.LLM.RpcWrapper.csproj" />
+  </ItemGroup>
+
+  <!-- xcopy is Windows-only and the deployment folders are referenced by their
+       real casing (ESRoutine/ESEngine, not esroutine/esengine), so the copy is
+       gated on Windows and a portable copy is used elsewhere. -->
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(OS)' == 'Windows_NT'">
+
+    <!--Copy to the Docker deployment-->
+    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\LLMProxy\src\$(Configuration)\ /qsekiy" />
+
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Harness.Transport\ES.Harness.Transport.csproj" />
+  </ItemGroup>
+
+</Project>

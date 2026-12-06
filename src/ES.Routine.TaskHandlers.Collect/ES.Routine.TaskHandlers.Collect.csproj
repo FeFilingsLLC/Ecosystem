@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Routine.Interfaces\ES.Routine.Interfaces.csproj" />
+    <!-- Collect can send the document it built, through Notify's own targets: who, not how. Reusing the
+         handler keeps the transport in one place — this names a person, NotifyConfig.cfg decides how. -->
+    <ProjectReference Include="..\ES.Routine.TaskHandlers.Notify\ES.Routine.TaskHandlers.Notify.csproj" />
+  </ItemGroup>
+
+</Project>

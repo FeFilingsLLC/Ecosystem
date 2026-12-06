@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+option csharp_namespace = "Fe.Proto.Clients";
+option java_package = "fe.proto.clients";
+
+// A Client Id
+message ClientId {
+	string id = 1;
+}
+
+// Ping request
+message PingRequest {
+    ClientId clientid = 1;
+}
+
+// Ping reply
+message PingReply {
+    Status status = 1;
+    string version = 2;
+
+    // Who answered, in the service's own words. An address is not an identity: the same proxy has a different
+    // address from every box that talks to it, so a caller holding only an address cannot say which service it
+    // reached, or whether it reached the one it meant. A service with nothing to say leaves this empty and the
+    // caller says "unnamed" rather than inventing a name.
+    string name = 3;
+}
+
+// General SBEngine status
+//  information
+message Status {
+	bool success = 1;
+	repeated string messages = 2;
+}

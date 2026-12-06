@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Routine.Interfaces\ES.Routine.Interfaces.csproj" />
+    <!-- Guard tells a person that the run stopped, through Notify's own targets. It has to do
+         it itself: a guard that stops the run is the LAST step that runs, so a Notify step
+         after it never gets the chance. Reusing the handler keeps "who, not how" in one place
+         — Guard names a person, NotifyConfig.cfg decides the transport. -->
+    <ProjectReference Include="..\ES.Routine.TaskHandlers.Notify\ES.Routine.TaskHandlers.Notify.csproj" />
+  </ItemGroup>
+
+</Project>

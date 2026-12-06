@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+option csharp_namespace = "Fe.Proto.TypeResolution";
+option java_package = "fe.proto.typeresolution";
+
+// CoreAttribute
+message CoreAttribute {
+	string datatypeid = 1;
+	string key = 2;
+	string value = 3;
+}

@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.ChatPage"
+             Title="ChatPage">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        
+        <!--Active chats-->
+        <ListView
+            Grid.Column="0"
+            Grid.ColumnSpan="2"
+            Grid.Row="0"
+            Margin="5"
+            ItemsSource="{Binding Chats}"
+            SelectedItem="{Binding SelectedChat, Mode=TwoWay}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <Label Text="{Binding Name}"/>
+                        </Grid>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        
+        <!--Add, remove, save-->
+        <StackLayout Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="3" Orientation="Horizontal" HorizontalOptions="Center">
+            <Button WidthRequest="35" Text="Add" Command="{Binding NewChatHistoryCommand}"/>
+            <Button WidthRequest="35" Text="Remove" Command="{Binding DeleteChatHistoryCommand}" CommandParameter="{Binding SelectedChat}"/>
+            <Button WidthRequest="35" Text="Save" Command="{Binding SaveChatHistoryCommand}" CommandParameter="{Binding SelectedChat}"/>
+        </StackLayout>
+
+        <ListView
+            Margin="5"
+            Grid.Column="0"
+            Grid.ColumnSpan="6"
+            Grid.Row="1"
+            Grid.RowSpan="2"
+            HasUnevenRows="True"
+            ItemsSource="{Binding SelectedChat.Chats}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="4*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Label TextColor="Blue" Grid.Column="0" Grid.Row="0" Text="{Binding Role}" Margin="15" VerticalTextAlignment="Start" VerticalOptions="Start"/>
+                            <Label Grid.Column="1" Grid.Row="0" LineBreakMode="WordWrap" Text="{Binding Content}" Margin="15" HorizontalOptions="Start"/>
+                        </Grid>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <Editor Grid.Column="1" Grid.Row="3" Grid.ColumnSpan="4" Text="{Binding NewMessageContent, Mode=TwoWay}" Placeholder="Type a message..." HorizontalOptions="Center"/>
+        <Button WidthRequest="75" Grid.Column="5" Grid.Row="3"  Text="Send" Command="{Binding SendMessageCommand}" CommandParameter="{Binding NewMessageContent}"/>
+
+        <!--MCP Info List-->
+        <ListView
+            Margin="5"
+            Grid.Column="2"
+            Grid.ColumnSpan="2"
+            Grid.Row="0"
+            ItemsSource="{Binding MCPInfos}"
+            SelectionMode="None">
+            <ListView.HeaderTemplate>
+                <DataTemplate>
+                    <StackLayout Padding="5">
+                        <Label Text="MCP" FontAttributes="Bold" HorizontalOptions="Center" />
+                        <Button Text="Manage" Command="{Binding ManageMCPCommand}"/>
+                    </StackLayout>
+                </DataTemplate>
+            </ListView.HeaderTemplate>
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Label Text="{Binding Name}"/>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <!--LLM Connection List-->
+        <ListView
+            Margin="5"
+            Grid.Column="4"
+            Grid.ColumnSpan="2"
+            Grid.Row="0"
+            ItemsSource="{Binding LLMConnections}"
+            SelectedItem="{Binding SelectedLLMConnection, Mode=TwoWay}">
+
+            <ListView.HeaderTemplate>
+                <DataTemplate>
+                    <StackLayout Padding="5">
+                        <Label Text="LLM" FontAttributes="Bold" HorizontalOptions="Center" />
+                        <Button Text="Manage" Command="{Binding ManageLLMCommand}"/>
+                    </StackLayout>
+                </DataTemplate>
+            </ListView.HeaderTemplate>
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Label Text="{Binding Model}"/>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</ContentPage>

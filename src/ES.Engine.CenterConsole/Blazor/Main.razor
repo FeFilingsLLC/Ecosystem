@@ -1,0 +1,99 @@
+@using ES.Engine.CenterConsole.Blazor
+@using Microsoft.AspNetCore.Components.Routing
+@inject NavigationManager Nav
+@inject IRoutineHost Routines
+
+@*
+    The root component and the whole of this app's routing, plus the phone chrome.
+
+    ⚠️ The tab bar is Blazor, not a MAUI Shell TabBar. Five native tabs would mean five BlazorWebViews, five
+    circuits, five copies of the page state, and a re-init every time a thumb moved. One circuit and a <nav>
+    switches a page in milliseconds and keeps a scroll position. The platform cost is that the bar does not get
+    the OS's own tab styling — paid deliberately, and revisited if it reads wrong on the device.
+
+    ⚠️ AdditionalAssemblies IS NOT OPTIONAL. A Router scans only its own assembly for [Route] unless it is told
+    otherwise, so without it every page from ES.Central.Ui compiles and then 404s.
+*@
+
+<div class="shell">
+    <main class="shell-main">
+        <Router AppAssembly="@typeof(Main).Assembly"
+                AdditionalAssemblies="new[] { typeof(ES.Central.Ui.ICentralHost).Assembly }">
+            <Found Context="routeData">
+                <RouteView RouteData="@routeData" />
+            </Found>
+            <NotFound>
+                <div class="notice bad">There is no page at this address.</div>
+            </NotFound>
+        </Router>
+    </main>
+
+    <nav class="shell-tabs">
+        @foreach (Tab tab in Tabs.All)
+        {
+            @* The class is built here, not inline: Razor's attribute parser cannot take nested double quotes, and
+               class="shell-tab @(x ? "on" : "")" fails with RZ9986 rather than doing something useful. *@
+            string cls = IsOn(tab.Href) ? "shell-tab on" : "shell-tab";
+
+            <NavLink class="@cls" href="@tab.Href" Match="NavLinkMatch.All">
+                <span class="dot">@tab.Glyph</span>
+                <span>@tab.Label</span>
+                @if (tab.Href == "/routines" && _failed > 0)
+                {
+                    @* A count, not a dot: "something failed" is a mark you learn to ignore. *@
+                    <span class="tab-badge">@_failed</span>
+                }
+            </NavLink>
+        }
+    </nav>
+</div>
+
+@code {
+    private int _failed;
+
+    /// <summary>
+    /// The failure count is read once, after the first render, and never blocks the shell: a tab bar that waits
+    /// on a network call is a tab bar that does not appear when the estate is unreachable.
+    /// </summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _failed = await Routines.FailedCountAsync();
+            StateHasChanged();
+        }
+        catch
+        {
+            // Unreachable is a state the pages report; the badge simply stays empty.
+        }
+    }
+
+    private string CurrentPath => Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].TrimEnd('/');
+
+    private bool IsOn(string href)
+    {
+        string here = CurrentPath;
+
+        return href == "/" ? here.Length == 0 : here.StartsWith(href.TrimStart('/'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The five destinations, in the owner's order. A tab whose page has not moved into the RCL yet points at a
+    /// page that says so, rather than at a 404 or at a lie.
+    /// </summary>
+    private static class Tabs
+    {
+        public static readonly Tab[] All =
+        {
+            new("/", "Overview", "◉"),
+            new("/board", "Board", "▤"),
+            new("/kb", "KB", "▣"),
+            new("/routines", "Routines", "↻"),
+            new("/more", "More", "⋯")
+        };
+    }
+
+    private sealed record Tab(string Href, string Label, string Glyph);
+}

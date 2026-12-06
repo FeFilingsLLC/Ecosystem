@@ -1,0 +1,540 @@
+@page "/view"
+@using ES.KB.Api
+@using ES.KB.Media
+@using ES.KB.Options
+@using ES.KB.Repo
+@using Markdig
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@inject KbWriteService Writes
+@inject KbMediaService Media
+@inject KbOptions Options
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>@(_path ?? "Document") — FeFilings knowledge base</PageTitle>
+
+@if (_path is null)
+{
+    <h1>No document</h1>
+    <p>Pick one from <a href="/browse">Browse</a> or <a href="/">Search</a>.</p>
+}
+else
+{
+    <h1 class="mono">@_path</h1>
+
+    <div class="row">
+        @if (CanWrite && !_editing)
+        {
+            <button @onclick="StartEdit">Edit</button>
+        }
+        @if (_editing)
+        {
+            <button class="primary" @onclick="Save" disabled="@_busy">Save</button>
+            <button @onclick="TogglePreview">@(_preview ? "Back to editing" : "Preview")</button>
+            <button @onclick="CancelEdit" disabled="@_busy">Cancel</button>
+        }
+        @if (CanWrite)
+        {
+            <button class="danger" @onclick="Delete" disabled="@_busy">Delete</button>
+            <button @onclick="() => _renaming = !_renaming" disabled="@_busy">Rename</button>
+        }
+        <span class="small dim">
+            @if (_sha is not null)
+            {
+                <text>sha @_sha</text>
+            }
+            else
+            {
+                <text>not in the index</text>
+            }
+        </span>
+    </div>
+
+    @if (!CanWrite)
+    {
+        <p class="dim small">Writes are off, so the edit controls are hidden. Reason: @_writeReason</p>
+    }
+
+    @if (_error is not null)
+    {
+        <p class="bad">@_error</p>
+    }
+    @if (_notice is not null)
+    {
+        <p class="good small">@_notice</p>
+    }
+
+    @if (_conflict is not null)
+    {
+        <div class="panel">
+            <strong class="bad">This document changed while you were editing.</strong>
+            <p class="small">The version on disk is now <span class="mono">@_conflict</span>; you started from <span class="mono">@_baseSha</span>.</p>
+            <div class="row">
+                <button @onclick="LoadTheirs">Load theirs (discard my edits)</button>
+                <button class="danger" @onclick="OverwriteMine">Overwrite with mine</button>
+            </div>
+        </div>
+    }
+
+    @if (_renaming)
+    {
+        <div class="panel">
+            <form class="search" @onsubmit="Rename" @onsubmit:preventDefault>
+                <input type="text" @bind="_newPath" placeholder="operations/new-name.md" />
+                <button type="submit" disabled="@_busy">Rename</button>
+            </form>
+            <p class="small dim">The old path's index rows are dropped and the new one indexed, in one commit.</p>
+        </div>
+    }
+
+    @if (CanWrite)
+    {
+        @* An image is stored the moment it is chosen — bytes on disk under media/, committed then
+           and there — because a markdown reference to a file nobody uploaded is a broken link.
+           ⚠️ It lives OUTSIDE the editor deliberately: uploading a picture to a page is not an
+           editing action, and leaving the only file picker behind Edit meant the capability existed
+           and could not be found. *@
+        <div class="row">
+            <InputFile OnChange="UploadImage" disabled="@_busy"
+                       accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" />
+            <span class="small dim">
+                @(_editing && !_preview
+                    ? $"stored under {Options.MediaDir}/ and inserted at the caret"
+                    : $"stored under {Options.MediaDir}/ and added at the end of this document")
+            </span>
+        </div>
+        @if (_mediaNote is not null)
+        {
+            <p class="@(_mediaError ? "bad" : "good") small">@_mediaNote</p>
+        }
+    }
+
+    @if (_editing && !_preview)
+    {
+        <p class="small dim">Editing. Files are committed to git on save, one commit per save.</p>
+
+        <textarea @bind="_buffer" id="kbeditor" spellcheck="false"></textarea>
+        <form class="search" @onsubmit="Save" @onsubmit:preventDefault>
+            <input type="text" @bind="_message" placeholder="why this change (goes in the commit message)" />
+        </form>
+    }
+    else
+    {
+        <article class="md">
+            @((MarkupString)Markdown.ToHtml((_editing ? _buffer : _content) ?? "", Pipeline))
+        </article>
+    }
+
+    @if (_revision is not null)
+    {
+        <div class="panel">
+            <div class="spread">
+                <strong>Revision @_revisionSha</strong>
+                <button @onclick="() => _revision = null">Close</button>
+            </div>
+            <pre class="snippet">@_revision</pre>
+        </div>
+    }
+
+    <h2>History</h2>
+    @if (_history.Count == 0)
+    {
+        <p class="small dim">No commits touch this path.</p>
+    }
+    else
+    {
+        <table>
+            <thead>
+                <tr><th>Commit</th><th>When</th><th>Who</th><th>Subject</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var c in _history)
+                {
+                    <tr>
+                        <td class="mono">@c.Short</td>
+                        <td class="small">@Pretty(c.Date)</td>
+                        <td class="small">@c.Author</td>
+                        <td class="small">@c.Subject</td>
+                        <td class="row">
+                            <button @onclick="() => ViewRevision(c.Sha)">View</button>
+                            @if (CanWrite && c.Sha != _headSha)
+                            {
+                                <button @onclick="() => Revert(c.Sha)">Revert to</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+@code {
+    [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "path")]
+    [Microsoft.AspNetCore.Components.Parameter]
+    public string? PathParam { get; set; }
+
+    // One pipeline for the whole app. Markdig's default is CommonMark only, which leaves
+    // every pipe table in the corpus as literal text — and this knowledge base leans on
+    // tables hard (host inventories, port maps, door lists). The service this replaced
+    // rendered them, so rendering them is part of matching it, not an extra.
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
+
+    private string? _path;
+    private string? _content;
+    private string? _buffer;
+    private string? _sha;
+    private string? _baseSha;
+    private string? _headSha;
+    private string? _message;
+    private string? _newPath;
+    private string? _error;
+    private string? _notice;
+    private string? _conflict;
+    private string? _revision;
+    private string? _revisionSha;
+    private string? _writeReason;
+
+    private bool _editing;
+    private bool _preview;
+    private bool _renaming;
+    private bool _busy;
+    private string? _mediaNote;
+    private bool _mediaError;
+
+    private List<GitCommitInfo> _history = new();
+
+    private bool CanWrite;
+
+    // Public because Blazor requires component parameters to be public. The value is
+    // the circuit's INITIAL request, which is where Nginx's X-KB-User lives.
+    [Microsoft.AspNetCore.Components.CascadingParameter]
+    public Microsoft.AspNetCore.Http.HttpContext? Ctx { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        CanWrite = Writes.WriteAllowed(false).Allowed;
+        _writeReason = Writes.WriteAllowed(false).Reason;
+
+        if (PathParam == _path) return;
+
+        _path = PathParam;
+        _editing = false;
+        _preview = false;
+        _renaming = false;
+        _conflict = null;
+        _error = null;
+        _notice = null;
+        _revision = null;
+        _buffer = null;
+        _baseSha = null;
+        _message = null;
+        _newPath = null;
+
+        await Reload();
+    }
+
+    private async Task Reload()
+    {
+        if (_path is null) return;
+
+        var full = KbEndpoints.SafeJoin(Options.Root, _path);
+        _content = null;
+        _sha = null;
+
+        if (full is not null && File.Exists(full))
+        {
+            _content = await File.ReadAllTextAsync(full);
+            _sha = ES.KB.Markdown.MarkdownChunker.ShaOfFile(full);
+        }
+
+        try { _history = Writes.Git.History(_path, 50).ToList(); }
+        catch { _history = new List<GitCommitInfo>(); }
+        _headSha = _history.Count > 0 ? _history[0].Sha : null;
+
+        _baseSha = _sha;
+        _buffer = _content;
+    }
+
+    private string Actor()
+        => Writes.Actor(Ctx?.Request.Headers[Options.UserHeader]);
+
+    /// <summary>
+    /// Store a chosen image, then drop its reference in at the caret.
+    ///
+    /// The bytes go to disk and to git HERE rather than on Save: a markdown reference points
+    /// at a file that has to exist, so deferring the upload to Save would leave a window where
+    /// the document's commit names an image that no commit contains.
+    ///
+    /// The path is derived from the document's own directory inside media/, so
+    /// infrastructure/home-network.md puts its images at media/infrastructure/… — while every
+    /// image still lives under the one media/ root the scope guards.
+    /// </summary>
+    private async Task UploadImage(InputFileChangeEventArgs e)
+    {
+        _mediaNote = null;
+        _mediaError = false;
+
+        var file = e.File;
+        if (file is null) return;
+
+        if (file.Size > Options.MaxMediaBytes)
+        {
+            _mediaError = true;
+            _mediaNote = $"that file is {file.Size:N0} bytes and the cap is {Options.MaxMediaBytes:N0}. "
+                       + "Nothing was stored.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            using var source = file.OpenReadStream(Options.MaxMediaBytes);
+            using var buffer = new MemoryStream();
+            await source.CopyToAsync(buffer);
+
+            var rel = MediaPathFor(file.Name);
+            var outcome = await Media.SaveAsync(rel, buffer.ToArray(), null, Actor(), default);
+
+            if (!outcome.Ok)
+            {
+                _mediaError = true;
+                _mediaNote = outcome.Error;
+                return;
+            }
+
+            var reference = $"![{ReferenceLabel(file.Name)}](/{outcome.Path})";
+
+            var verb = outcome.Action == "replace" ? "replaced" : "stored";
+            // A re-upload of IDENTICAL bytes commits nothing, and git says so by returning no
+            // commit — worth saying plainly rather than printing an empty commit id.
+            var what = outcome.Commit is null
+                ? "identical to what was already stored, so there was nothing to commit"
+                : $"commit {outcome.Commit}";
+
+            if (_editing && !_preview)
+            {
+                var updated = await JS.InvokeAsync<string?>("kbInsertAtCursor", "#kbeditor", reference);
+                if (updated is not null) _buffer = updated;   // keep @bind in step with the DOM
+
+                _mediaNote = $"{verb} {outcome.Path} ({outcome.Mime}, {outcome.Bytes:N0} bytes — {what}). "
+                           + "The reference still needs saving with the document.";
+                return;
+            }
+
+            // NOT editing: put the reference at the END of the document and commit it, because
+            // "I uploaded an image to this page" means the page shows it. ⚠️ The base sha is the one
+            // this page was LOADED with, so a document changed underneath is a 409 telling the
+            // operator to reload — never a silent overwrite of somebody else's edit.
+            var appended = (_content ?? "").TrimEnd() + "\n\n" + reference + "\n";
+
+            var saved = await Writes.WriteFileAsync(_path!, appended, _sha,
+                                                    $"add image {file.Name}", Actor());
+
+            if (saved.Ok)
+            {
+                _mediaNote = $"{verb} {outcome.Path} ({outcome.Mime}, {outcome.Bytes:N0} bytes — {what}) "
+                           + $"and added at the end of the document — commit {saved.Commit}.";
+
+                await Reload();
+            }
+            else if (saved.Code == 409)
+            {
+                _mediaError = true;
+                _mediaNote = $"{verb} {outcome.Path}, but this document changed since the page was "
+                           + "loaded, so the reference was NOT added. Reload and add it again — the "
+                           + "image itself is stored and does not need uploading twice.";
+            }
+            else
+            {
+                _mediaError = true;
+                _mediaNote = $"{verb} {outcome.Path}, but adding the reference failed: {saved.Error}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _mediaError = true;
+            _mediaNote = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string MediaPathFor(string fileName)
+    {
+        // the base name only, cleaned to something the scope accepts — a browser can send a path
+        var name = Path.GetFileName(fileName);
+        var cleaned = new string(name
+            .Select(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '-')
+            .ToArray()).TrimStart('.', '-');
+        if (cleaned.Length == 0) cleaned = "image";
+
+        var dir = _path is not null && _path.Contains('/')
+            ? _path[..(_path.LastIndexOf('/') + 1)]
+            : "";
+        return $"{Options.MediaDir}/{dir}{cleaned}";
+    }
+
+    private static string ReferenceLabel(string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        if (string.IsNullOrEmpty(stem)) return "image";
+        return stem.Replace('-', ' ').Replace('_', ' ');
+    }
+
+    private void StartEdit()
+    {
+        _editing = true;
+        _preview = false;
+        _buffer = _content ?? "";
+        _baseSha = _sha;
+    }
+
+    private void CancelEdit()
+    {
+        _editing = false;
+        _preview = false;
+        _buffer = _content;
+        _conflict = null;
+        _error = null;
+    }
+
+    private void TogglePreview() => _preview = !_preview;
+
+    private Task LoadTheirs()
+    {
+        _conflict = null;
+        _error = null;
+        _notice = "Loaded the version on disk. Your edits are gone.";
+        _editing = false;
+        _preview = false;
+        return Reload();
+    }
+
+    private async Task Save()
+    {
+        if (_path is null || _buffer is null) return;
+        _busy = true;
+        _error = null;
+        _notice = null;
+        try
+        {
+            var outcome = await Writes.WriteFileAsync(_path, _buffer, _baseSha, _message, Actor());
+            if (outcome.Ok)
+            {
+                _conflict = null;
+                _editing = false;
+                _preview = false;
+                _notice = $"Saved — commit {outcome.Commit}{(outcome.Reindexed == true ? ", reindexed" : "")}.";
+                await Reload();
+            }
+            else if (outcome.Code == 409)
+            {
+                _conflict = outcome.CurrentSha;
+            }
+            else
+            {
+                _error = outcome.Error;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>Force my version over the one on disk: re-send with the sha that is
+    /// actually there now, so the concurrency check passes deliberately.</summary>
+    private async Task OverwriteMine()
+    {
+        _baseSha = _conflict;
+        _conflict = null;
+        await Save();
+    }
+
+    private async Task Delete()
+    {
+        if (_path is null) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var outcome = await Writes.DeleteAsync(_path, _sha, Actor());
+            if (outcome.Ok)
+            {
+                Nav.NavigateTo("/browse");
+            }
+            else
+            {
+                _error = outcome.Error;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Rename()
+    {
+        if (_path is null || string.IsNullOrWhiteSpace(_newPath)) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var outcome = await Writes.MoveAsync(_path, _newPath.Trim(), Actor());
+            if (outcome.Ok)
+            {
+                var target = _newPath.Trim();
+                _renaming = false;
+                Nav.NavigateTo($"/view?path={Uri.EscapeDataString(target)}");
+            }
+            else
+            {
+                _error = outcome.Error;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ViewRevision(string sha)
+    {
+        _revisionSha = sha;
+        _revision = _path is null ? null : Writes.Git.ShowFile(sha, _path);
+        if (_revision is null) _error = "no such revision for that path";
+    }
+
+    private async Task Revert(string sha)
+    {
+        if (_path is null) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var outcome = await Writes.RevertAsync(_path, sha, Actor());
+            if (outcome.Ok)
+            {
+                _notice = $"Reverted to {sha[..Math.Min(7, sha.Length)]} — commit {outcome.Commit}.";
+                _revision = null;
+                await Reload();
+            }
+            else
+            {
+                _error = outcome.Error;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Pretty(string iso)
+        => DateTimeOffset.TryParse(iso, out var d) ? d.ToString("yyyy-MM-dd HH:mm") : iso;
+}

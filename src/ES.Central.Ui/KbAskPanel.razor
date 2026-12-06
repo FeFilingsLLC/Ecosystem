@@ -1,0 +1,391 @@
+@inject ICentralHost Host
+@inject IKbHost Kb
+
+@* Where the knowledge base's ASK goes. Search needs no model; ask does, and the model lives behind the
+   LLMProxy — so this picks the proxy and the order its connections are tried in. The same file is written by
+   the knowledge base's own /settings page; this is the second door onto it. *@
+
+<div class="panel">
+    <div class="ask-grid">
+        <span class="fg-label">KB ask</span>
+
+        <div class="line">
+            @if (_settings == null)
+            {
+                <span class="muted small">reading…</span>
+            }
+            else
+            {
+                <span class="mono small">@_host:@_portText</span>
+                <span class="pill @(_settings.Reachable ? "ok" : "bad")"
+                      title="@(_settings.Reachable ? "The proxy answered a ping" : "The proxy did not answer — check the host and port")">
+                    @(_settings.Reachable ? "reachable" : "unreachable")
+                </span>
+                <span class="muted small">
+                    @(_settings.Connections.Count == 0
+                        ? "no connection chosen — ask refuses with 503"
+                        : $"{_settings.Connections.Count} in the ladder")
+                    · @(_settings.FromFile ? "set on the KB box" : "from the KB's configuration")
+                </span>
+            }
+        </div>
+
+        @if (_known.Count > 0)
+        {
+            <span class="fg-label">Known</span>
+
+            <div class="line">
+                @* Addresses worth trying, from two sources that disagree on purpose: what the console lists (its own
+                   view of the estate, where the estate proxy is 127.0.0.1) and what the knowledge base has actually
+                   reached. The KB's remembered addresses come first, because those are the ones that resolve FROM
+                   the box that has to dial them. *@
+                <select @onchange="PickKnown" style="max-width:34rem">
+                    <option value="">pick a proxy…</option>
+                    @foreach (KnownProxy k in _known)
+                    {
+                        <option value="@k.Endpoint">
+                            @k.Text
+                        </option>
+                    }
+                </select>
+
+                <button class="btn small" @onclick="CheckFromKbAsync" disabled="@_busy"
+                        title="Have the knowledge base dial each address the console knows and report which answered">
+                    Check from the KB
+                </button>
+            </div>
+        }
+
+        <span class="fg-label">Proxy</span>
+
+        @* Inputs and their buttons on one row, the buttons at the end where a hand expects them. *@
+        <div class="line">
+            <input value="@_host" @onchange="e => _host = e.Value?.ToString() ?? string.Empty" size="18"
+                   title="Host or service name of the LLMProxy — no scheme" />
+            <span class="muted small">port</span>
+            <input value="@_portText" @onchange="e => _portText = e.Value?.ToString() ?? string.Empty" size="6"
+                   title="The proxy's gRPC port" style="width:5rem" />
+
+            <span class="spacer"></span>
+
+            <button class="btn small" @onclick="() => LoadAsync()" disabled="@_busy" title="Read the settings again">Refresh</button>
+            <button class="btn small" @onclick="() => LoadConnectionsAsync()" disabled="@_busy"
+                    title="Ask the proxy for every connection it knows, so one can be picked rather than typed">
+                Load connections
+            </button>
+            @* Save stays disabled until the current settings have been read. A save fired while the panel was still
+               empty wrote a host and an empty ladder over the knowledge base's real ones — which reads as "the proxy
+               lost its connections". *@
+            <button class="btn small" @onclick="SaveAsync" disabled="@(_busy || _settings == null)"
+                    title="Write this to the knowledge base's settings file — no restart on either side">Save</button>
+        </div>
+    </div>
+
+    @if (_error != null) { <div class="notice bad">@_error</div> }
+    @if (_message != null) { <div class="notice">@_message</div> }
+
+    @if (_ladder.Count > 0)
+    {
+        <table class="grid compact">
+            <thead>
+                <tr>
+                    <th style="width:2.2rem">#</th>
+                    <th>Connection</th>
+                    <th>Model</th>
+                    <th style="width:9rem; text-align:right">Order · use</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (int i = 0; i < _ladder.Count; i++)
+                {
+                    int index = i;
+                    Known known = KnownFor(_ladder[i]);
+
+                    <tr>
+                        <td class="mono small">@(i + 1)</td>
+                        <td title="@_ladder[i]">@known.Name</td>
+                        <td class="small muted">@known.Model</td>
+                        <td style="text-align:right; white-space:nowrap">
+                            <button class="btn small" @onclick="() => Move(index, -1)" disabled="@(index == 0)" title="Sooner">↑</button>
+                            <button class="btn small" @onclick="() => Move(index, 1)" disabled="@(index == _ladder.Count - 1)" title="Later">↓</button>
+                            <button class="btn small ghost" @onclick="() => Toggle(_ladder[index])"
+                                    title="Stop using this connection. The proxy keeps it and its model is unchanged.">drop</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    else
+    {
+        <p class="muted small" style="margin:0.4rem 0 0">
+            Nothing in the ladder — ask refuses with 503 until a connection is chosen. Load the proxy's
+            connections, then pick one.
+        </p>
+    }
+
+    @if (_available.Count > 0)
+    {
+        <div class="row" style="margin-top:0.6rem">
+            <span class="lbl">Served</span>
+            @foreach (Known c in _available)
+            {
+                bool used = _ladder.Contains(c.Id);
+
+                <button class="btn small @(used ? "" : "ghost")" @onclick="() => Toggle(c.Id)"
+                        title="@(used ? "In use by this knowledge base — press to stop using it (the proxy keeps it)" : "Not used — press to use it")">
+                    @(used ? "✓ " : "")@c.Name@(string.IsNullOrWhiteSpace(c.Model) ? "" : $" · {c.Model}")
+                </button>
+            }
+        </div>
+    }
+
+    <p class="muted small" style="margin:0.5rem 0 0">
+        The models belong to the LLMProxy. This panel only chooses which of the connections it serves the knowledge
+        base uses, and in what order — add, edit or remove a connection on the <b>LLM Proxy</b> page.
+    </p>
+</div>
+
+@code {
+    private KbAskSettings _settings;
+    private List<ConsoleService> _proxies = new();
+
+    /// <summary>One address a person may pick, and how much is actually known about it.</summary>
+    private sealed record KnownProxy(string Endpoint, bool? Reachable, string Text);
+
+    private List<KnownProxy> _known = new();
+    private List<Known> _available = new();
+    private List<string> _ladder = new();
+    private string _host = "";
+    private string _portText = "59898";
+    private string _error;
+    private string _message;
+    private bool _busy;
+
+    /// <summary>What a person needs to see about a connection: the model it resolves to, and the proxy's own
+    /// name for it. The id is a key, not a label — it lives in a tooltip.</summary>
+    private sealed record Known(string Id, string Name, string Model);
+
+    private int _port => int.TryParse(_portText, out int p) ? p : 0;
+
+    private Known KnownFor(string id)
+    {
+        Known found = _available.FirstOrDefault(a => a.Id == id);
+
+        if (found != null) return found;
+
+        KbAskTier tier = _settings?.Tiers?.FirstOrDefault(t => t.Id == id);
+
+        if (tier != null)
+            return new Known(id, tier.Name ?? "connection", tier.Model ?? "model unknown");
+
+        return new Known(id, "unrecognised connection", "—");
+    }
+
+    // Awaited: a fire-and-forget load never calls StateHasChanged, so the panel sat on "reading…"
+    // while the values were already in the fields.
+    protected override async Task OnInitializedAsync()
+    {
+        _proxies = Host.Services(ServiceKind.LlmProxy).Where(p => p.Enabled).ToList();
+
+        await LoadAsync();
+    }
+
+    /// <summary>
+    /// Merge what the KB has reached with what the console lists. A directory entry that the KB has never tried is
+    /// offered as "not checked" rather than assumed good — and an address the KB reached is offered even when the
+    /// console's own list does not contain it, which is the normal case for a LAN address.
+    /// </summary>
+    private void BuildKnown()
+    {
+        List<KnownProxy> built = new();
+
+        foreach (KbAskCandidate c in _settings?.Candidates ?? new List<KbAskCandidate>())
+        {
+            bool fromDirectory = _proxies.Any(p => string.Equals($"{p.Host}:{p.Port}", c.Endpoint, StringComparison.OrdinalIgnoreCase));
+
+            string who = string.IsNullOrWhiteSpace(c.Name) ? "unnamed proxy" : c.Name;
+
+            string text = $"{who} — {c.Endpoint} {(c.Reachable ? "✓" : "✗")} {Age(c.CheckedAt)}"
+                          + (fromDirectory ? "" : "  (not in the console's list)");
+
+            built.Add(new KnownProxy(c.Endpoint, c.Reachable, text));
+        }
+
+        foreach (ConsoleService p in _proxies)
+        {
+            string endpoint = $"{p.Host}:{p.Port}";
+
+            if (built.Any(k => string.Equals(k.Endpoint, endpoint, StringComparison.OrdinalIgnoreCase))) continue;
+
+            built.Add(new KnownProxy(endpoint, null, $"{p.Label} — {endpoint} not checked"));
+        }
+
+        _known = built;
+    }
+
+    private static string Age(DateTime at)
+    {
+        if (at == default) return "";
+
+        TimeSpan gap = DateTime.UtcNow - at;
+
+        return gap.TotalMinutes < 1 ? "just now"
+             : gap.TotalHours < 1 ? $"{(int)gap.TotalMinutes} min ago"
+             : gap.TotalDays < 1 ? $"{(int)gap.TotalHours} h ago"
+             : $"{(int)gap.TotalDays} d ago";
+    }
+
+    private void PickKnown(ChangeEventArgs e)
+    {
+        string value = e.Value?.ToString() ?? "";
+
+        int colon = value.LastIndexOf(':');
+
+        if (colon <= 0) return;
+
+        _host = value[..colon];
+        _portText = value[(colon + 1)..];
+
+        _message = null;
+    }
+
+    /// <summary>
+    /// Hand the console's whole proxy list to the knowledge base and let IT decide which addresses exist. A
+    /// failure here is not a save failure: an operator may still type an address and save it unreachable.
+    /// </summary>
+    private async Task CheckFromKbAsync()
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+List<KbAskCandidate> results = await Kb.ProbeAskCandidatesAsync(
+                _proxies.Select(p => (p.Host, p.Port, p.Label)));
+
+            int reached = results.Count(r => r.Reachable);
+
+            if (reached == 0 && _proxies.All(p => p.Host is "127.0.0.1" or "localhost" or "::1"))
+            {
+                // The honest diagnosis, because this is the normal failure: the console knows only itself.
+                _message = "The console only knows 127.0.0.1, which means \"this box\" to every other box. Add the "
+                         + "proxy under its LAN address on the Proxy Servers page, or type the address and save it.";
+            }
+            else
+            {
+                _message = reached == 0
+                    ? "The knowledge base reached none of the console's proxies — check the addresses from that box."
+                    : $"The knowledge base reached {reached} of {results.Count} address(es).";
+            }
+
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not check the proxies: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+_settings = await Kb.GetAskSettingsAsync();
+
+            _host = _settings.Host;
+            _portText = _settings.Port.ToString();
+            _ladder = _settings.Connections.ToList();
+
+            BuildKnown();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the ask settings: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadConnectionsAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+List<KbAskConnection> found = await Kb.ListAskConnectionsAsync();
+
+            _available = found
+                .Select(c => new Known(c.Id,
+                                       string.IsNullOrWhiteSpace(c.Name) ? c.Model ?? "connection" : c.Name,
+                                       c.Model ?? "model unknown"))
+                .ToList();
+
+            _message = _available.Count == 0
+                ? "The proxy listed no connections — add one on the LLM Proxy page."
+                : $"{_available.Count} connection(s) offered by the proxy.";
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not list the proxy's connections: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Toggle(string id)
+    {
+        if (_ladder.Contains(id)) _ladder.Remove(id);
+        else _ladder.Add(id);
+    }
+
+    private void Move(int index, int delta)
+    {
+        int target = index + delta;
+
+        if (target < 0 || target >= _ladder.Count) return;
+
+        (_ladder[target], _ladder[index]) = (_ladder[index], _ladder[target]);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+await Kb.SaveAskSettingsAsync(_host, _port, _ladder);
+
+            _message = "Saved. Ask uses it on the next question — no restart on either side.";
+
+            // Read back rather than trusting the save's echo: the service is the authority on which file is
+            // driving ask.
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not save: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+}

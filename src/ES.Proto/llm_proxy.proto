@@ -1,0 +1,363 @@
+﻿syntax = "proto3";
+
+import "attributes.proto";
+import "timekeeping.proto";
+import "config.proto";
+import "clients.proto";
+import "chat.proto";
+import "agents.proto";
+
+option csharp_namespace = "ES.Proto.LLM";
+option java_package = "es.proto.llm";
+
+/* 
+ * RPC wrapper service for an OpenAI API compatible REST API
+ * Wrapping the REST API will add some extra security
+ * and allow us to manipulate long conversations, hook
+ * into MCP servers, or add other features and needs
+ * that we may have in the future.
+ */
+service LLMRPC {
+
+	// Send ping to service
+	rpc Ping (PingRequest) returns (PingReply);
+
+	// Get MCP info
+	rpc GetMCPInfo (MCPInfoRequest) returns (MCPInfoReply);
+
+	// Get MCP List
+	rpc GetMCPList (MCPListRequest) returns (MCPListReply);
+
+	// Add an MCPInfo
+	rpc AddMCPInfo (AddMCPInfoRequest) returns (AddMCPInfoReply);
+
+	// Remove MCPInfo
+	rpc RemoveMCPInfo (RemoveMCPInfoRequest) returns (RemoveMCPInfoReply);
+
+	// Get LLM connection info
+	rpc GetLLMConnection (LLMConnectionRequest) returns (LLMConnectionReply);
+
+	// Add LLM connection
+	rpc AddLLMConnection (AddLLMConnectionRequest) returns (AddLLMConnectionReply);
+
+	// Change an EXISTING connection in place. A connection's id is what an agent stores and what
+	// the engine resolves at run time, so repointing a model must never mint a second entry — which
+	// is why this is its own call rather than the add call with an id on it.
+	rpc UpdateLLMConnection (UpdateLLMConnectionRequest) returns (AddLLMConnectionReply);
+
+	// Remove LLM connection
+	rpc RemoveLLMConnection(RemoveLLMConnectionRequest) returns (RemoveLLMConnectionReply);
+
+	// Get LLM connection List
+	rpc GetLLMConnectionList (LLMConnectionListRequest) returns (LLMConnectionListReply);
+
+	// Ask a provider what models it offers, so a console can import a batch of connections
+	// instead of typing one row per model. Only what the endpoint actually publishes comes
+	// back: an OpenAI-compatible /v1/models names its models and little else, while OpenRouter
+	// also publishes modality and price.
+	rpc ListRemoteModels (RemoteModelsRequest) returns (RemoteModelsReply);
+
+	// Ask the model's own endpoint what its context window is, and store the answer on
+	// the connection. Its own call rather than something done on every use, because it
+	// costs a request to the model's endpoint and a console should be able to offer it
+	// as a button.
+	rpc RefreshContextWindow (LLMConnectionRequest) returns (LLMConnectionReply);
+
+	// The service's own settings: how long one attempt may take, how many attempts, how
+	// long to wait between them. Read and written from the console, and written down to
+	// the service's configuration file so they survive a restart.
+	rpc GetConfig (ProxyConfigRequest) returns (ProxyConfigReply);
+	rpc SetConfig (ProxyConfigRequest) returns (ProxyConfigReply);
+
+	// Send chat request to vLLM
+	rpc Chat (ChatRequest) returns (ChatReply);
+
+	// Send tool call
+	rpc ToolCall (ToolCallRequest) returns (ToolCallReply);
+}
+
+message ToolCallRequest {
+	ClientId clientid = 1;
+	string mcpid = 2;
+	string toolname = 3;
+	Configuration inputs = 4;
+}
+
+message ToolCallReply {
+	Status status = 1;
+	string mcpid = 2;
+	string output = 3;
+}
+
+message MCPInfoCache {
+	repeated MCPInfo cache = 1;
+}
+
+message AddMCPInfoRequest {
+	ClientId clientid = 1;
+	string name = 2;
+	string url = 3;
+	repeated Tool tools = 4;
+}
+
+message AddMCPInfoReply {
+	Status status = 1;
+	string id = 2;
+}
+
+message RemoveMCPInfoRequest {
+	ClientId clientid = 1;
+	string id = 2;
+}
+
+message RemoveMCPInfoReply {
+	Status status = 1;
+}
+
+message LLMConnectionList {
+	repeated LLMConnection cache = 1;
+}
+
+message MCPInfo {
+	string id = 1;
+	string name = 2;
+	string url = 3;
+	repeated Tool tools = 4;
+}
+
+message LLMConnection {
+	string id = 1;
+	string url = 2;
+	string apikey = 3;
+	string model = 4;
+	Configuration config = 5;
+
+	// How many tokens this model's context window holds. 0 means "not told", and the
+	// engine falls back to its own default — a connection that declares nothing is not
+	// a connection with no window, and treating it as one would quietly switch context
+	// summarisation off for every agent that uses it.
+	//
+	// It lives here because a window is a property of the model, and this is the
+	// engine's record of a model: the entry an agent's selection resolves to, and the
+	// one the console's Proxy Servers page edits. The proxy's own connection list is on
+	// the proxy, which the engine cannot edit.
+	int32 contextwindow = 6;
+
+	// What this model can DO, and what it costs. Both optional: a connection added before these
+	// existed carries neither, which is why each has its own `declared` flag.
+	Capabilities capabilities = 7;
+	Pricing pricing = 8;
+}
+
+// What a connection's model can DO.
+//
+// Until this existed the only way to tell a vision model from a text one was to read its NAME —
+// and the estate learned the cost of that: a text-only tier handed an image does not fail, it
+// answers about nothing, and the answer gets indexed.
+message Capabilities {
+	// ⚠️ `declared` is not decoration: proto3 cannot tell `false` from "nobody said", so without it
+	// a consumer that selects by capability would treat every connection added before this field
+	// existed as a model that can do nothing at all. Absence means UNDETERMINED, never "no".
+	bool declared = 1;
+
+	bool vision = 2;       // accepts image input
+	bool reasoning = 3;    // emits a chain of thought
+	bool tools = 4;        // function calling
+	bool json_schema = 5;  // structured output / response_format
+}
+
+// Per-token price in USD, as the provider quotes it.
+message Pricing {
+	// ⚠️ Same reason as Capabilities.declared: 0/0 is "free" AND "nobody said", and the estate's
+	// "all free options before paid" rule turns on which one it is.
+	bool declared = 1;
+
+	double prompt_per_token = 2;
+	double completion_per_token = 3;
+}
+
+message RemoteModelsRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+
+	// The CHAT endpoint as it would be stored (`…/v1/chat/completions`); the model list is
+	// derived from it, so the console can paste exactly the URL it would otherwise type by hand.
+	string url = 3;
+	string apikey = 4;
+}
+
+// One model, as its provider described it. A zero value means "the provider did not say".
+message RemoteModel {
+	string id = 1;
+	int32 contextwindow = 2;
+	Capabilities capabilities = 3;
+	Pricing pricing = 4;
+}
+
+message RemoteModelsReply {
+	Status status = 1;
+	repeated RemoteModel models = 2;
+
+	// Which URL answered. The console names it, so a wrong guess about an endpoint's shape reads
+	// as "nothing at that address" rather than as a provider that offers no models.
+	string source = 3;
+}
+
+message AddLLMConnectionRequest {
+	ClientId clientid = 1;
+	string url = 2;
+	string apikey = 3;
+	string model = 4;
+	Configuration config = 5;
+
+	// What the console learned when it imported this model. Undeclared when added by hand.
+	Capabilities capabilities = 6;
+	Pricing pricing = 7;
+
+	// Leave 0 to have the endpoint asked, which is the ordinary case. A value here WINS, for a
+	// provider that reports no window or reports one wrongly — and so that the console's form means
+	// the same thing whether it is adding or editing.
+	int32 contextwindow = 8;
+}
+
+// Change a connection that already exists.
+//
+// ⚠️ `apikey` EMPTY MEANS "LEAVE IT ALONE", not "clear it". The console never renders a stored key
+// back into the form — a secret that goes to a browser and back is a secret with more copies — so a
+// blank field there carries no intent, and reading it as "remove the key" would silently break a
+// working connection the operator was only renaming.
+//
+// `contextwindow` 0 means "not told", which is a state the engine already understands.
+message UpdateLLMConnectionRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+
+	string id = 3;
+	string url = 4;
+	string model = 5;
+	string apikey = 6;
+	int32 contextwindow = 7;
+
+	Capabilities capabilities = 8;
+	Pricing pricing = 9;
+
+	// How this connection's requests are SHAPED: auth scheme, extra headers, query parameters
+	// (api-version), reasoning budget. Missing from this request until an Azure deployment needed it,
+	// which meant the console could set those on a new connection and never change them afterwards.
+	//
+	// ⚠️ MERGED, not replaced: only the transport keys (auth, reasoning_effort, query.*, header.*,
+	// entra.*) are taken from here. Everything else already in the connection's pairs — a description,
+	// anything a person hand-wrote — survives an edit from the console.
+	Configuration config = 10;
+}
+
+message AddLLMConnectionReply {
+	Status status = 1;
+	string id = 2;
+}
+
+message RemoveLLMConnectionRequest {
+	ClientId clientid = 1;
+	string id = 2;
+}
+
+message RemoveLLMConnectionReply {
+	Status status = 1;
+}
+
+// MCP Info request
+message MCPInfoRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string id = 3;
+}
+
+// MCP Info reply
+message MCPInfoReply {
+	Status status = 1;
+	MCPInfo info = 2;
+}
+
+// MCP List request
+message MCPListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+// MCP List reply
+message MCPListReply {
+	Status status = 1;
+	repeated string ids = 2;
+}
+
+// vLLM Connection info request
+message LLMConnectionRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string connectionid = 3;
+}
+
+// LLM Connection info reply
+message LLMConnectionReply {
+	Status status = 1;
+	LLMConnection connection = 2;
+}
+
+// LLM Connection List request
+message LLMConnectionListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+// LLM Connection List reply
+message LLMConnectionListReply {
+	Status status = 1;
+	repeated string ids = 2;
+}
+
+// Chat request
+message ChatRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string connectionid = 3;
+	ChatHistory chat_input = 4;
+}
+
+// Chat reply
+message ChatReply {
+	Status status = 1;
+	ChatHistory chat_response = 2;
+
+	// What the model reported the prompt cost, in tokens. The one honest measure of
+	// how full the context was — the engine's own estimate works in characters, and
+	// under-counts tool results, code and JSON by two to three times.
+	int32 prompt_tokens = 3;
+
+	// How much of that prompt the server did NOT prefill because it recognised a cached
+	// prefix, and how many it did have to read. Reported by vLLM as
+	// usage.prompt_tokens_details.cached_tokens, and by some hosted providers as
+	// usage.prompt_cache_hit_tokens; 0 when the provider says nothing, which is why the
+	// engine logs "unknown" rather than a false 0%.
+	//
+	// ⚠️ This is the ONLY evidence that prefix caching is working. Without it, "the model
+	// feels slow" and "the client keeps invalidating the prefix" are the same report.
+	int32 cached_tokens = 4;
+}
+
+// The service's own settings: to read a set of keys, or to write them.
+//
+// ⚠️ Declared here rather than reusing the engine's ConfigRequest, and not added to the shared
+// clients/config protos either: those are copied into this project from the FeCore package on every
+// build, so an edit there is silently reverted (which is exactly what happened when this was first
+// written). A service's own request belongs in the service's own file.
+message ProxyConfigRequest {
+	ClientId clientid = 1;
+	Configuration config = 2;
+	TimeStamp timestamp = 3;
+}
+
+// The values found, and whether the write reached the file.
+message ProxyConfigReply {
+	Status status = 1;
+	Configuration config = 2;
+}

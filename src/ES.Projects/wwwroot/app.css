@@ -1,0 +1,592 @@
+/* The Project Board — an aged ledger kept in a workshop.
+ *
+ * The palette is declared once, as custom properties, so the look is data rather than sprinkled
+ * hex: a later pass (generated textures and a second theme) changes the values here, not the rules.
+ * No icon glyphs anywhere on purpose — the estate's standing preference, and labels read better.
+ */
+
+:root {
+  --vellum-light: #e8dcc0;
+  --vellum:       #d9c9a3;
+  --vellum-deep:  #cdb98d;
+  --ink:          #2b2318;
+  --iron-gall:    #4a3b2a;
+  --oxide:        #6b5a46;
+  --wax:          #8c2f24;
+  --filings:      #8a8579;
+
+  --paper-line:   rgba(74, 59, 42, 0.22);
+  --paper-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 6px 14px rgba(43, 35, 24, 0.18);
+
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --radius: 3px;
+}
+
+* { box-sizing: border-box; }
+
+/* An author `display` rule beats the user-agent's [hidden] { display: none }, so an element that is
+   hidden in the markup would otherwise still show the moment CSS gives it a display. Say it once. */
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.45;
+  /* The rendered vellum is the ground, with a soft light from the top left over it. It is NOT a
+     repeating tile: a generated texture is not seamless, and tiling one draws a visible grid. */
+  background-color: var(--vellum);
+  background-image:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 250, 235, 0.45), rgba(0, 0, 0, 0) 60%),
+    url("assets/vellum.jpg");
+  background-size: cover, cover;
+  background-attachment: fixed, fixed;
+  background-repeat: no-repeat;
+}
+
+/* The aged page, laid over everything at low opacity — decorative, never in the way. */
+.paper-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: url("assets/aged-overlay.jpg") center / cover no-repeat;
+  opacity: 0.3;
+  mix-blend-mode: multiply;
+}
+
+.masthead, .toolbar, .board, .placeholder, .toasts, .sheet {
+  position: relative;
+  z-index: 1;
+}
+
+.seal-mark {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  transform: rotate(-6deg);
+  filter: drop-shadow(0 2px 3px rgba(43, 35, 24, 0.35));
+}
+
+h1, h2, h3 { font-weight: 600; letter-spacing: 0.01em; margin: 0; }
+
+/* ---- masthead ---------------------------------------------------------------------------------- */
+
+.masthead {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  padding: 1.1rem 1.4rem 0.9rem;
+  border-bottom: 2px solid var(--iron-gall);
+  background: linear-gradient(180deg, rgba(74, 59, 42, 0.1), rgba(0, 0, 0, 0));
+}
+
+.masthead-title h1 {
+  font-size: 1.6rem;
+  border-bottom: 3px double var(--wax);
+  display: inline-block;
+  padding-bottom: 0.1rem;
+}
+
+.masthead-title .sub {
+  margin: 0.35rem 0 0;
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  color: var(--oxide);
+  letter-spacing: 0.03em;
+}
+
+.boards { display: flex; gap: 0.35rem; flex-wrap: wrap; flex: 1; }
+
+.boards .tab {
+  font-family: var(--sans);
+  font-size: 0.82rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--paper-line);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: rgba(255, 252, 244, 0.35);
+  color: var(--iron-gall);
+  cursor: pointer;
+}
+
+.boards .tab[aria-current="true"] {
+  background: rgba(255, 252, 244, 0.85);
+  border-color: var(--iron-gall);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.boards .tab.archived { opacity: 0.55; font-style: italic; }
+
+.masthead-actions { display: flex; gap: 0.4rem; }
+
+/* ---- controls ---------------------------------------------------------------------------------- */
+
+.btn {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  padding: 0.4rem 0.75rem;
+  color: var(--ink);
+  background: linear-gradient(180deg, rgba(255, 252, 244, 0.9), rgba(232, 220, 192, 0.9));
+  border: 1px solid var(--oxide);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.btn:hover { background: rgba(255, 252, 244, 1); }
+
+.btn.ghost { background: transparent; }
+
+.btn[aria-pressed="true"] { background: var(--iron-gall); color: var(--vellum-light); }
+
+input, textarea, select {
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  padding: 0.35rem 0.5rem;
+  color: var(--ink);
+  background: rgba(255, 253, 247, 0.75);
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  width: 100%;
+}
+
+input:focus, textarea:focus, select:focus { outline: 2px solid var(--oxide); outline-offset: 1px; }
+
+/* ---- the board --------------------------------------------------------------------------------- */
+
+.board {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1.2rem;
+  overflow-x: auto;
+  min-height: 55vh;
+}
+
+.placeholder {
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  color: var(--oxide);
+  padding: 0 1.4rem;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 1.4rem 0;
+}
+
+.toolbar strong { font-size: 1.05rem; letter-spacing: 0.01em; }
+
+/* ---- grouped actions ------------------------------------------------------------------------------
+   The header had eight buttons in one strip, so "Burn Down" and "Delete board" looked like siblings.
+   A group is a labelled card of related controls: Work / Add / Board / Danger. */
+.actions { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
+
+.action-group {
+  display: flex; align-items: center; gap: 0.35rem;
+  padding: 0.2rem 0.4rem 0.25rem;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.action-group .group-label {
+  font-size: 0.62rem; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--ink-soft, #6b6355); padding-right: 0.35rem; border-right: 1px solid var(--paper-line);
+  align-self: stretch; display: flex; align-items: center;
+}
+
+.action-group.danger { border-color: rgba(150, 40, 40, 0.45); }
+
+.column {
+  flex: 0 0 20rem;
+  max-width: 20rem;
+  background: linear-gradient(180deg, rgba(255, 252, 244, 0.62), rgba(233, 222, 196, 0.5));
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  box-shadow: var(--paper-shadow);
+  padding: 0.55rem 0.6rem 0.7rem;
+}
+
+/* The deckled top edge. Drawn by hand rather than generated: the rendered torn-edge strip came back
+   a flat band with a faint ragged edge, which is no use as a deckle — the fallback the design names. */
+.column-head::before {
+  content: "";
+  display: block;
+  height: 7px;
+  margin: -0.55rem -0.6rem 0.45rem;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='7' viewBox='0 0 44 7'><path d='M0 7 L0 3 Q3 0.4 7 2.6 Q11 4.8 15 2.4 Q19 0.6 23 2.8 Q27 5 31 2.5 Q35 0.7 39 2.9 Q42 4.6 44 3 L44 7 Z' fill='%234a3b2a'/></svg>") repeat-x left top;
+  background-size: 44px 7px;
+}
+
+.column.drag-over { background: rgba(255, 250, 235, 0.8); }
+.column.drag-over .column-head::before { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='7' viewBox='0 0 44 7'><path d='M0 7 L0 3 Q3 0.4 7 2.6 Q11 4.8 15 2.4 Q19 0.6 23 2.8 Q27 5 31 2.5 Q35 0.7 39 2.9 Q42 4.6 44 3 L44 7 Z' fill='%238c2f24'/></svg>"); }
+
+.column-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--paper-line);
+  cursor: grab;
+}
+
+.column-head h3 { font-size: 1rem; flex: 1; }
+
+.column-head .count {
+  font-family: var(--sans);
+  font-size: 0.7rem;
+  color: var(--oxide);
+}
+
+.column-head button {
+  border: none;
+  background: none;
+  font-family: var(--sans);
+  font-size: 0.68rem;
+  color: var(--oxide);
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0 0.15rem;
+}
+
+.cards { display: flex; flex-direction: column; gap: 0.45rem; margin: 0.5rem 0; min-height: 0.5rem; }
+
+.card {
+  background: rgba(255, 253, 248, 0.92);
+  border: 1px solid var(--paper-line);
+  border-left: 3px solid var(--oxide);
+  border-radius: var(--radius);
+  padding: 0.45rem 0.6rem 0.45rem 0.8rem;
+  cursor: pointer;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+  min-width: 0;
+}
+
+.card:hover { border-left-color: var(--wax); }
+
+.card[draggable="true"] { cursor: grab; }
+
+.card.dragging { opacity: 0.4; }
+
+.card.overdue { border-left-color: var(--wax); }
+
+/* The title is the one thing in a card that can be arbitrarily long, and cards are narrow. Let it break
+   mid-token rather than run off the card: an unbroken word (a URL, `target="_blank"`, a long identifier)
+   would otherwise overflow at narrow widths, which is exactly what the board looked like. The card's own
+   left padding keeps the first letter off its left rule. */
+.card h4 {
+  font-family: var(--serif);
+  font-size: 0.94rem;
+  font-weight: 600;
+  margin: 0 0 0.2rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.card h4 .card-id {
+  display: inline-block;
+  margin-right: 0.35rem;
+  padding: 0 0.3rem;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.06);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+  font-weight: 600;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.card .meta {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  align-items: center;
+  font-family: var(--sans);
+  font-size: 0.68rem;
+  color: var(--oxide);
+}
+
+.card .due.warn { color: var(--wax); font-weight: 600; }
+
+.card .agent {
+  border: 1px solid var(--paper-line);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  background: rgba(74, 59, 42, 0.07);
+}
+
+.card .chip {
+  border-radius: var(--radius);
+  padding: 0.05rem 0.35rem;
+  color: #fff;
+  background: var(--filings);
+}
+
+.card .tracked { font-style: italic; }
+
+/* Click the paper to start a card — the empty space in a column is the affordance. */
+.add-card {
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  color: var(--oxide);
+  text-align: center;
+  padding: 0.5rem;
+  border: 1px dashed var(--paper-line);
+  border-radius: var(--radius);
+  cursor: text;
+}
+
+.add-card:hover { color: var(--ink); border-color: var(--oxide); background: rgba(255, 252, 244, 0.6); }
+
+.new-card-form { display: flex; flex-direction: column; gap: 0.35rem; }
+
+/* ---- sheets (dialogs) -------------------------------------------------------------------------- */
+
+.sheet {
+  border: 1px solid var(--iron-gall);
+  border-top: 4px solid var(--wax);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #f3ead4, var(--vellum-light));
+  color: var(--ink);
+  box-shadow: 0 18px 40px rgba(43, 35, 24, 0.35);
+  width: min(38rem, 92vw);
+  padding: 1.1rem 1.2rem 1.2rem;
+  font-family: var(--serif);
+}
+
+.sheet::backdrop { background: rgba(43, 35, 24, 0.45); }
+
+.sheet h2 {
+  font-size: 1.15rem;
+  border-bottom: 2px solid var(--iron-gall);
+  padding-bottom: 0.3rem;
+  margin-bottom: 0.7rem;
+}
+
+.sheet label {
+  display: block;
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--oxide);
+  margin: 0.6rem 0 0.2rem;
+}
+
+.sheet .row { display: flex; gap: 0.6rem; align-items: flex-end; }
+.sheet .row > * { flex: 1; }
+
+.sheet-actions { display: flex; gap: 0.4rem; align-items: center; margin-top: 1rem; }
+.spacer { flex: 1; }
+
+/* ⚠️ Secondary text is --oxide, NOT --filings: filings grey measures 2.85:1 on this ground, which is
+   below AA, and parchment is already the low-contrast choice. Filings stays for fills. */
+.hint { font-family: var(--sans); font-size: 0.68rem; color: var(--oxide); text-transform: none; letter-spacing: 0; }
+
+.error {
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  color: var(--wax);
+  background: rgba(140, 47, 36, 0.08);
+  border-left: 3px solid var(--wax);
+  padding: 0.4rem 0.55rem;
+  margin: 0.7rem 0 0;
+}
+
+.chips { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+
+.chips label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.78rem;
+  color: var(--ink);
+  background: rgba(255, 253, 247, 0.8);
+  border: 1px solid var(--paper-line);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  margin: 0;
+  cursor: pointer;
+}
+
+.chips input { width: auto; }
+
+.links { list-style: none; margin: 0.3rem 0 0.5rem; padding: 0; }
+
+.links li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  border-bottom: 1px dotted var(--paper-line);
+  padding: 0.25rem 0;
+}
+
+.links .kind { color: var(--oxide); text-transform: uppercase; font-size: 0.65rem; letter-spacing: 0.05em; }
+.links .target { flex: 1; word-break: break-all; }
+
+/* The agents checklist: a grid of ticks, not the link rows above — a chip stretched to the width of a
+   dialog puts its tick in the middle of the line and reads as a column of unrelated boxes. */
+.agents-list {
+  list-style: none;
+  margin: 0.4rem 0 0.6rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.1rem 0.8rem;
+}
+
+.agents-list li {
+  border-bottom: 1px dotted var(--paper-line);
+  padding: 0.3rem 0;
+}
+
+.agents-list label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.agents-list input { width: auto; margin: 0; }
+
+/* ---- unlock + toasts --------------------------------------------------------------------------- */
+
+.unlock {
+  padding: 0.8rem 1.4rem;
+  background: rgba(140, 47, 36, 0.07);
+  border-bottom: 1px solid var(--wax);
+}
+
+.unlock form { display: flex; gap: 0.5rem; align-items: center; max-width: 46rem; }
+.unlock label { font-family: var(--sans); font-size: 0.8rem; white-space: nowrap; }
+.unlock input { flex: 1; }
+.unlock .hint { margin: 0.35rem 0 0; }
+
+.toasts { position: fixed; right: 1rem; bottom: 1rem; display: flex; flex-direction: column; gap: 0.4rem; max-width: 26rem; }
+
+.toast {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius);
+  border-left: 4px solid var(--oxide);
+  background: #f3ead4;
+  color: var(--ink);
+  box-shadow: 0 8px 20px rgba(43, 35, 24, 0.3);
+}
+
+.toast.bad { border-left-color: var(--wax); }
+
+/* ---- the generated ink marks ------------------------------------------------------------------- */
+/* Used ONLY beside a word, and only where a picture genuinely helps scanning — so nothing a person
+   has to act on depends on an icon being understood. Tinted with the text colour through a mask, so
+   one file serves every colour. */
+.mark {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  vertical-align: -0.12em;
+  margin-right: 0.3em;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center; mask-position: center;
+  -webkit-mask-size: contain; mask-size: contain;
+}
+
+.mark.due   { -webkit-mask-image: url(assets/icon-due.png);        mask-image: url(assets/icon-due.png); }
+.mark.tag   { -webkit-mask-image: url(assets/icon-category.png);   mask-image: url(assets/icon-category.png); }
+.mark.clip  { -webkit-mask-image: url(assets/icon-attachment.png); mask-image: url(assets/icon-attachment.png); }
+.mark.chain { -webkit-mask-image: url(assets/icon-link.png);       mask-image: url(assets/icon-link.png); }
+
+/* Iron filings along the board's margin: the rendered speckle cluster, keyed, repeated over the rule. */
+.masthead { border-bottom: none; }
+
+.masthead::after {
+  content: "";
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 12px;
+  background-image: url("assets/iron-speckle.png"), linear-gradient(180deg, var(--iron-gall), var(--iron-gall));
+  background-repeat: repeat-x, no-repeat;
+  background-position: left center, left bottom;
+  background-size: 150px auto, 100% 2px;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+/* Motion stays to a hover-lift, and it goes away when the reader asks it to. */
+.card { transition: transform 0.12s ease, box-shadow 0.12s ease; }
+.card:hover { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(43, 35, 24, 0.18); }
+
+@media (prefers-reduced-motion: reduce) {
+  .card, .card:hover { transition: none; transform: none; }
+}
+
+@media (max-width: 720px) {
+  .masthead { align-items: flex-start; }
+  .column { flex-basis: 78vw; max-width: 78vw; }
+}
+
+/* ---- a card's actions inside a column --------------------------------------------------------------
+   Chips on the left, two labelled groups on the right: MOVE (where it sits) and CARD (archive/delete).
+   Small on purpose — a column of twelve cards does not need twelve big buttons, and the drag is still
+   there for anyone who prefers it. */
+.card .card-actions {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 0.5rem; padding-top: 0.4rem; border-top: 1px dashed var(--paper-line);
+}
+
+.card .card-actions .group {
+  display: flex; align-items: center; gap: 0.15rem; flex-wrap: nowrap; white-space: nowrap;
+  padding-left: 0.5rem; border-left: 1px solid var(--paper-line);
+}
+
+.card .card-actions .group:first-child { border-left: 0; padding-left: 0; }
+.card .card-actions .group:nth-child(2) { margin-left: auto; }
+
+.card .card-actions .g-label {
+  font-size: 0.58rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-soft, #6b6355);
+  margin-right: 0.2rem;
+}
+
+.card .card-actions button {
+  min-width: 1.45rem; padding: 0.1rem 0.3rem; font-size: 0.7rem; line-height: 1.2;
+  background: rgba(255, 255, 255, 0.55); border: 1px solid var(--paper-line); border-radius: 3px;
+  color: inherit; cursor: pointer;
+}
+
+.card .card-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.9); }
+.card .card-actions button:disabled { opacity: 0.35; cursor: default; }
+
+/* A tier chip on the card face: quiet for mechanical/standard, loud for design — the one class of work
+   where being wrong is expensive to undo. */
+.card .meta .tier {
+  font-size: 0.62rem; letter-spacing: 0.1em; text-transform: uppercase;
+  padding: 0.05rem 0.35rem; border-radius: 3px;
+  border: 1px solid var(--paper-line); color: var(--ink-soft, #6b6355);
+}
+
+.card .meta .tier.warn { border-color: rgba(150, 40, 40, 0.45); color: #8a2b2b; }
+
+/* The tiers dialog reuses the board grid, but the tick columns should not stretch. */
+#tier-table td input[type="checkbox"] { margin: 0; }

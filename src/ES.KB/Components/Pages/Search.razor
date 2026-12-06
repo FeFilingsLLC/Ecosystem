@@ -1,0 +1,238 @@
+@page "/"
+@using ES.KB.Index
+@using ES.KB.Llm
+@using ES.KB.Options
+@inject SqliteKbIndex Index
+@inject EmbedClient Embed
+@inject LlmProxyAskClient Ask
+@inject KbOptions Options
+@inject LlmConnectionMap Connections
+
+<PageTitle>Search — FeFilings knowledge base</PageTitle>
+
+<h1>Search</h1>
+
+<p class="lede">
+    Every document is editable — open one from the results to change it, or
+    <a href="/new">add a new one</a>. Images are uploaded from a document's own page.
+</p>
+
+<form class="search" @onsubmit="RunSearch" @onsubmit:preventDefault>
+    <input type="search" @bind="_q" placeholder="search the knowledge base…" />
+    <select @bind="_mode">
+        <option value="hybrid">hybrid</option>
+        <option value="keyword">keyword</option>
+        <option value="semantic">semantic</option>
+    </select>
+    <button type="submit" disabled="@_busy">Search</button>
+    <button type="button" @onclick="RunAsk" disabled="@(_busy || !AskEnabled)">Ask</button>
+</form>
+
+@if (!AskEnabled)
+{
+    <p class="dim small">No ask connection is configured, so Ask is off — retrieval still works.</p>
+}
+
+@if (_error is not null)
+{
+    <p class="bad">@_error</p>
+}
+
+@if (_answer is not null)
+{
+    <div class="panel">
+        <div class="spread">
+            <strong>Answer</strong>
+            <span class="small dim">
+                @if (_tier is not null)
+                {
+                    <text>@TierLabel()</text>
+                }
+                @if (_promptTokens > 0)
+                {
+                    <text> · @_promptTokens prompt tokens</text>
+                }
+            </span>
+        </div>
+        <p class="answer">@_answer</p>
+        @if (_note is not null)
+        {
+            <p class="note small">@_note</p>
+        }
+        @if (_sources.Count > 0)
+        {
+            <div class="sources small dim">
+                sources:
+                @foreach (var s in _sources)
+                {
+                    <div>
+                        <a href="@DocUrl(s.Path)">@s.Path</a> — @s.Heading
+                        <span class="score">(@s.Score.ToString("0.####"))</span>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@if (_searched)
+{
+    <p class="small dim">@_hits.Count result(s) · @_mode</p>
+    @if (_note is not null && _answer is null)
+    {
+        <p class="note small">@_note</p>
+    }
+    @foreach (var h in _hits)
+    {
+        <div class="hit">
+            <div class="spread">
+                <a href="@DocUrl(h.Path)"><strong>@h.Heading</strong></a>
+                <span class="score">@h.Score.ToString("0.####") · @h.Mode</span>
+            </div>
+            <div class="small dim">@h.Path · line @h.StartLine</div>
+            <div class="snippet">@h.Snippet</div>
+        </div>
+    }
+}
+
+@code {
+    private string _q = "";
+    private string _mode = "hybrid";
+    private bool _busy;
+    private bool _searched;
+    private string? _error;
+    private string? _note;
+    private List<SearchHit> _hits = new();
+
+    private string? _answer;
+    private string? _tier;
+    private string? _tierName;
+    private string? _tierModel;
+    private int _promptTokens;
+    private List<(string Path, string Heading, double Score)> _sources = new();
+
+    private bool AskEnabled => Ask.Tiers().Count > 0;
+
+    protected override void OnInitialized()
+        => Index.MinSimilarity = Options.MinSimilarity;
+
+    private static string DocUrl(string path) => $"/view?path={Uri.EscapeDataString(path)}";
+
+    /// <summary>
+    /// Which model answered. The NAME comes from the proxy's own registry
+    /// (LlmConnectionMap) and the rank from the configured order — neither is guessed
+    /// from the tier's position, which is what let the old label say "the inference host" for
+    /// whatever connection happened to sit first.
+    /// </summary>
+    private string TierLabel()
+    {
+        if (_tier is null) return "";
+        var model = _tierModel ?? (_tier.Length > 8 ? _tier[..8] + "…" : _tier);
+        return _tierName is null ? $"answered by {model}" : $"answered by {model} ({_tierName})";
+    }
+
+    private async Task RunSearch()
+    {
+        _busy = true;
+        _error = null;
+        _answer = null;
+        _sources = new();
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_q))
+            {
+                _error = "Type something to search for.";
+                return;
+            }
+
+            float[]? vector = null;
+            string? note = null;
+            if (_mode != "keyword" && Index.HasVectors())
+            {
+                try { vector = await Embed.EmbedAsync(_q); }
+                catch (Exception e) { note = $"embedding failed: {e.Message}"; }
+            }
+
+            var (hits, hybridNote) = Index.HybridSearch(_q, 10, _mode, vector, note);
+            _hits = hits.ToList();
+            _note = hybridNote;
+            _searched = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunAsk()
+    {
+        if (string.IsNullOrWhiteSpace(_q)) { _error = "Type a question first."; return; }
+
+        _busy = true;
+        _error = null;
+        _note = null;
+        _answer = null;
+        try
+        {
+            var (hits, searchNote) = await Retrieve();
+            if (hits.Count == 0)
+            {
+                _answer = "I don't have that in the knowledge base.";
+                _note = searchNote ?? "no passages retrieved";
+                return;
+            }
+
+            // whole passages for the top hits, snippets for the rest, then the tier walk
+            var texts = Index.ChunkTexts(hits.Take(Options.AskFullHits).Select(h => h.RowId));
+            var parts = new List<string>();
+            var used = 0;
+            foreach (var h in hits)
+            {
+                var body = texts.TryGetValue(h.RowId, out var t) ? t : h.Snippet;
+                if (parts.Count > 0 && used + body.Length > Options.AskContextChars) break;
+                parts.Add($"[{h.Path}#{h.Heading}]\n{body}");
+                used += body.Length;
+            }
+
+            var system = "You answer strictly from the CONTEXT passages supplied by the user. "
+                       + "Cite the source of every claim inline as [path#heading]. "
+                       + "If the CONTEXT does not contain the answer, reply exactly: "
+                       + "\"I don't have that in the knowledge base.\" "
+                       + "Never use outside knowledge. Never guess. Be concise.";
+            var user = $"CONTEXT:\n{string.Join("\n\n", parts)}\n\nQUESTION: {_q}";
+
+            var result = await Ask.AskAsync(system, user);
+            if (result.Ok)
+            {
+                _answer = result.Answer;
+                _tier = result.ConnectionId;
+                var answered = await Connections.FindAsync(Ask.Tiers(), result.ConnectionId);
+                _tierName = answered?.Name;
+                _tierModel = answered?.Model;
+                _promptTokens = result.PromptTokens;
+                _sources = hits.Select(h => (h.Path, h.Heading, h.Score)).ToList();
+            }
+            else
+            {
+                _error = result.Error;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task<(List<SearchHit> Hits, string? Note)> Retrieve()
+    {
+        float[]? vector = null;
+        string? note = null;
+        if (Index.HasVectors())
+        {
+            try { vector = await Embed.EmbedAsync(_q); }
+            catch (Exception e) { note = $"embedding failed: {e.Message}"; }
+        }
+        var (hits, hybridNote) = Index.HybridSearch(_q, Options.AskK, "hybrid", vector, note);
+        return (hits.ToList(), hybridNote);
+    }
+}

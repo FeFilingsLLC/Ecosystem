@@ -1,0 +1,275 @@
+﻿@using System.IO
+@using System.Linq
+@inject ICentralHost Host
+
+@*
+    Attaching a file to a run.
+
+    ⚠️ THE CONSOLE SENDS A PATH AND NOTHING ELSE. The engine sniffs the MIME from the BYTES, sets the size
+    and the sha256, and shrinks an image that is over the budget. A console that guessed the type here would
+    be a second, wrong answer to a question the engine already answers — see
+    plans/START_HERE_engine_multimodal_plan.md.
+
+    Files come from the engine's OWN roots (ListDirectory), the same ones the Files page uploads into and the
+    shell and the file tools are bounded by, so a new file is the two-step the owner already has: upload it
+    on the Files page, then name it here.
+
+    The hosted warning is decided by ES.Proto.EndpointLocality — the ONE definition of "local" — reached
+    through the proxy for the connection this run will actually use. A locally hosted connection gets NO
+    warning (the owner's rule); anything the rule cannot place is treated as hosted, because that is the
+    direction that warns.
+*@
+
+<div class="attach">
+    <div class="row">
+        <button class="btn ghost small" @onclick="ToggleAsync" disabled="@Disabled">
+            @(_open ? "Close file picker" : "Attach a file…")
+        </button>
+
+        @if (Paths != null && Paths.Count > 0)
+        {
+            @foreach (var path in Paths.ToList())
+            {
+                var captured = path;
+
+                <span class="checkrow inline">
+                    <span class="mono small">@Path.GetFileName(captured)</span>
+                    <button class="btn ghost small" @onclick="() => RemoveAsync(captured)" disabled="@Disabled"
+                            title="Take this file off the run">remove</button>
+                </span>
+            }
+        }
+        else
+        {
+            <span class="muted small">No files attached.</span>
+        }
+    </div>
+
+    @if (_open)
+    {
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="notice bad">@_error</div>
+        }
+
+        @if (_roots.Count > 0)
+        {
+            <div class="row">
+                <span class="small muted">Roots</span>
+                @foreach (var root in _roots)
+                {
+                    <button class="btn ghost small" @onclick="() => LoadAsync(root)" disabled="@_busy">@root</button>
+                }
+            </div>
+        }
+
+        <div class="row">
+            <button class="btn ghost small" @onclick="UpAsync" disabled="@(_busy || string.IsNullOrEmpty(_parent))">Up</button>
+            <span class="mono small">@(_path.Length == 0 ? "(roots)" : _path)</span>
+            <button class="btn ghost small" @onclick="RefreshAsync" disabled="@_busy">Refresh</button>
+        </div>
+
+        @if (_entries.Count == 0 && !_busy)
+        {
+            <div class="notice small">This directory is empty.</div>
+        }
+        else
+        {
+            <table class="grid">
+                <thead>
+                    <tr><th>Name</th><th>Size</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var entry in _entries)
+                    {
+                        var captured = entry;
+
+                        <tr>
+                            <td>
+                                @if (entry.Blocked)
+                                {
+                                    <span class="pill bad">link</span>
+                                    <span class="mono">@entry.Name</span>
+                                }
+                                else if (entry.IsDirectory)
+                                {
+                                    <button class="btn ghost small" @onclick="() => LoadAsync(entry.Path)" disabled="@_busy">@entry.Name/</button>
+                                }
+                                else
+                                {
+                                    <span class="mono">@entry.Name</span>
+                                }
+                            </td>
+                            <td class="small muted">@(entry.IsDirectory || entry.Blocked ? "—" : Human(entry.Size))</td>
+                            <td>
+                                @if (!entry.Blocked && !entry.IsDirectory)
+                                {
+                                    <button class="btn small" @onclick="() => AddAsync(captured.Path)" disabled="@Disabled">Attach</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    }
+
+    @if (ShouldWarn)
+    {
+        <div class="notice bad">@WarningText()</div>
+    }
+</div>
+
+@code {
+    /// <summary>The parent's list of absolute paths inside the engine's roots. Mutated in place, and <c>Changed</c> is raised, so the page owns it and a re-render sees it.</summary>
+    [Parameter] public List<string> Paths { get; set; }
+
+    /// <summary>Raised whenever a file is added or removed, so the page can recompute anything that depends on the set.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+
+    /// <summary>The proxy connection this run will use (the agent's first selection). Empty means there is no choice to classify, which warns like anything unknown.</summary>
+    [Parameter] public string ConnectionId { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private bool _open;
+    private bool _busy;
+    private string _path = string.Empty;
+    private string _parent = string.Empty;
+    private string _error;
+    private List<string> _roots = new();
+    private List<FileRow> _entries = new();
+
+    // The classified connection, cached per connection id so the proxy is not asked on every render.
+    private string _classifiedFor;
+    private string _resolvedUrl;
+    private bool _local;
+
+    private bool ShouldWarn =>
+        Paths != null && Paths.Count > 0 && !_local;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ConnectionId))
+        {
+            _classifiedFor = null;
+            _resolvedUrl = null;
+            _local = false;
+
+            return;
+        }
+
+        if (!string.Equals(ConnectionId, _classifiedFor, StringComparison.OrdinalIgnoreCase))
+            await ClassifyAsync();
+    }
+
+    private async Task ToggleAsync()
+    {
+        _open = !_open;
+
+        if (_open && _entries.Count == 0 && string.IsNullOrEmpty(_error))
+            await LoadAsync(string.Empty);
+    }
+
+    private async Task RefreshAsync() => await LoadAsync(_path);
+
+    private async Task UpAsync() => await LoadAsync(_parent);
+
+    private async Task LoadAsync(string path)
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            FileListing listing = await Host.ListDirectoryAsync(path);
+
+            if (!listing.Ok)
+            {
+                _error = listing.Error;
+
+                return;
+            }
+
+            _path = listing.Path;
+            _parent = listing.Parent;
+            _entries = listing.Entries.ToList();
+
+            if (_roots.Count == 0)
+                _roots = (listing.Roots ?? Array.Empty<string>()).ToList();
+        }
+        catch (Exception exc)
+        {
+            _error = $"The engine could not be asked: {exc.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task AddAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || Paths == null)
+            return;
+
+        if (!Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+            Paths.Add(path);
+
+        await Changed.InvokeAsync();
+    }
+
+    private async Task RemoveAsync(string path)
+    {
+        Paths?.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+
+        await Changed.InvokeAsync();
+    }
+
+    /// <summary>
+    /// Ask the proxy for the connection's URL and classify it with the estate's ONE locality rule.
+    /// A failure to answer counts as hosted, so the warning errs toward telling a person their file is
+    /// leaving the estate.
+    /// </summary>
+    private async Task ClassifyAsync()
+    {
+        _classifiedFor = ConnectionId;
+        _resolvedUrl = null;
+        _local = false;
+
+        try
+        {
+            ConnectionLocality locality = await Host.DescribeConnectionAsync(ConnectionId);
+
+            _resolvedUrl = locality.Url;
+            _local = locality.IsLocal;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not ask the proxy about the connection: {exc.Message}";
+        }
+    }
+
+    private string WarningText() =>
+        string.IsNullOrWhiteSpace(_resolvedUrl)
+            ? $"{Paths.Count} attached file(s) would be sent to a connection this console cannot place on "
+              + "this network, so they are treated as leaving the estate. Check the model's connection on "
+              + "the LLM Proxy page."
+            : $"{Paths.Count} attached file(s) will be sent to the hosted model at [{_resolvedUrl}], which "
+              + "means the file leaves this estate. A locally hosted connection does not do that.";
+
+    private static string Human(long bytes)
+    {
+        if (bytes < 1024)
+            return $"{bytes} B";
+
+        if (bytes < 1024 * 1024)
+            return $"{bytes / 1024.0:0.#} KB";
+
+        if (bytes < 1024L * 1024 * 1024)
+            return $"{bytes / 1048576.0:0.#} MB";
+
+        return $"{bytes / 1073741824.0:0.##} GB";
+    }
+
+}

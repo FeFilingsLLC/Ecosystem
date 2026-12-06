@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.SmsAutoReplyPage"
+             Title="SmsAutoReplyPage">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!--Conversation List-->
+        <ListView
+            Grid.Column="0" Grid.Row="0"
+            x:Name="conversationsListView"
+            ItemsSource="{Binding Conversations}"
+            ItemSelected="conversationsListView_ItemSelected">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Label
+                                Grid.Column="0" Grid.Row="0"
+                                Text="{Binding Participants}"/>
+                            <Label
+                                Grid.Column="1" Grid.Row="0"
+                                Text="{Binding LastMessage}"/>
+                            <Label
+                                Grid.Column="2" Grid.Row="0"
+                                Text="{Binding LastMessageTime}"/>
+                        </Grid>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>    
+        </ListView>
+        
+        
+        <!--Settings Panel-->
+        <Grid
+            Grid.Column="0" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Label
+                Grid.Column="0" Grid.Row="0"
+                Grid.ColumnSpan="2"
+                Text="Auto Reply Settings"
+                FontSize="Medium"
+                HorizontalOptions="Center" />
+
+            <Label
+                Grid.Column="0" Grid.Row="1"
+                Text="Auto Reply"
+                VerticalOptions="Center" />
+            <Switch
+                Grid.Column="1" Grid.Row="1"
+                IsToggled="{Binding IsAutoReplyEnabled}"
+                VerticalOptions="Center" />
+
+        </Grid>
+        
+        <!--Chat History-->
+        <ListView
+            x:Name="chatListView"
+            Grid.Column="1" Grid.Row="0"
+            Grid.RowSpan="2"
+            ItemsSource="{Binding SmsMessages}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            
+                            <!--TimeStamp-->
+                            <Label
+                                Grid.Column="0" Grid.Row="0"
+                                Text="{Binding TimeStamp}"/>
+                            
+                            <!--Message-->
+                            <Label
+                                Grid.Column="1" Grid.Row="0"
+                                Text="{Binding Message}"
+                                HorizontalOptions="{Binding HAlignment}"/>
+                        </Grid>
+                        
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</ContentPage>

@@ -1,0 +1,317 @@
+@page "/routines"
+@inject IRoutineHost Manager
+@inject NavigationManager Nav
+
+@*
+    The list. A routine is a row you scan, not a form you read: name, when it next runs, whether the last run
+    worked, and one action. Everything else is behind the row.
+
+    ⚠️ The editor is not here yet. Creating and editing a routine is a form over tasks, parameters and triggers,
+    and it is the next piece of this page — the list and the detail are what make it usable in the meantime.
+*@
+
+<PageTitle>Ecosystem Central — Routines</PageTitle>
+
+<h1>Routines</h1>
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="row">
+    <button class="btn ghost" @onclick="LoadAsync" disabled="@_busy" title="Read the routines again">Refresh</button>
+    <NavLink href="/routines/new" class="btn" style="text-decoration:none" title="Write a new routine">New routine</NavLink>
+    <NavLink href="/routines/from-spec" class="btn ghost" style="text-decoration:none"
+             title="Write one from a spec — the same language the routine-authoring skill uses">From a spec</NavLink>
+    <span class="muted small">@_rows.Count routine(s)@(Failed > 0 ? $", {Failed} failed run(s) in the last {_runs.Count}" : "")</span>
+</div>
+
+@*
+    ⚠️ DRAFTS COME FIRST, AND IN THEIR OWN BLOCK. An agent can write a routine; it cannot enable one. So a draft
+    is a decision waiting for the owner, and it has no business sitting in the same list as routines that are
+    simply switched off — those need no decision at all. The block exists so the next scheduled run does not
+    quietly become a routine nobody read.
+*@
+@if (Drafts.Count > 0)
+{
+    <h2>Drafts — written, not scheduled</h2>
+
+    <div class="cards">
+        @foreach (RoutineRow row in Drafts)
+        {
+            <div class="card">
+                <div class="row" style="margin-top:0">
+                    <NavLink href="@("/routines/{Uri.EscapeDataString(row.Id)}")" style="text-decoration:none">
+                        <strong>@row.Name</strong>
+                    </NavLink>
+                    <span class="pill off" title="Not scheduled until it is enabled">draft</span>
+                    <span class="muted small" style="margin-left:auto">@row.Id</span>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(row.Description))
+                {
+                    <div class="muted small">@row.Description</div>
+                }
+
+                <div class="muted small">
+                    @row.TaskCount step(s)
+                    @if (!string.IsNullOrWhiteSpace(row.Cron)) { <text> · @row.Cron</text> }
+                    @if (!string.IsNullOrWhiteSpace(row.Author)) { <text> · written by @row.Author</text> }
+                </div>
+
+                <div class="row">
+                    <button class="btn small" @onclick="() => EnableAndRunAsync(row)" disabled="@_busy"
+                            title="Enable it and start the first run now, so you see it work before the schedule does">
+                        Enable and run now
+                    </button>
+                    <button class="btn small ghost" @onclick="() => ToggleAsync(row)" disabled="@_busy"
+                            title="Schedule it without running it now">Enable</button>
+                    <button class="btn small ghost" @onclick="() => DeleteAsync(row)" disabled="@_busy"
+                            title="Discard this draft">Discard</button>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@if (_busy && _rows.Count == 0)
+{
+    <p class="muted">Reading…</p>
+}
+else if (_rows.Count == 0)
+{
+    <p class="muted">The manager reported no routines.</p>
+}
+else
+{
+    @if (Live.Count > 0)
+    {
+        <h2>Routines</h2>
+    }
+
+    <div class="cards">
+        @foreach (RoutineRow row in Live)
+        {
+            <div class="card">
+                <div class="row" style="margin-top:0">
+                    <NavLink href="@($"/routines/{Uri.EscapeDataString(row.Id)}")" style="text-decoration:none">
+                        <strong>@row.Name</strong>
+                    </NavLink>
+
+                    <span class="pill @(row.Enabled ? "ok" : "off")" title="@(row.Enabled ? "Enabled" : "Disabled")">
+                        @(row.Enabled ? "on" : "off")
+                    </span>
+
+                    @if (!row.LastRunSuccess)
+                    {
+                        <span class="pill bad" title="@string.Join(" · ", row.LastRunMessages)">last run failed</span>
+
+                        @* ⚠️ The reason belongs on the row, not only in a title attribute: a title is a hover,
+                           and this console is read on a tablet. Clamped to one line, full text in the title
+                           and on the routine's own page. *@
+                        @if (!string.IsNullOrWhiteSpace(LastWhy(row)))
+                        {
+                            <div class="why-cell line-1 small">
+                                <span class="why-text" title="@LastWhy(row)">@LastWhy(row)</span>
+                            </div>
+                        }
+                    }
+
+                    <span class="muted small" style="margin-left:auto">@row.TriggerMode</span>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(row.Description))
+                {
+                    <div class="muted small">@row.Description</div>
+                }
+
+                <div class="muted small">
+                    @row.TaskCount step(s)
+                    @if (!string.IsNullOrWhiteSpace(row.Cron)) { <text> · @row.Cron</text> }
+                    @if (!string.IsNullOrWhiteSpace(row.NextRun)) { <text> · next @When(row.NextRun)</text> }
+                </div>
+
+                <div class="row">
+                    <button class="btn small" @onclick="() => TriggerAsync(row)" disabled="@_busy"
+                            title="Start a run now">Run</button>
+                    <button class="btn small ghost" @onclick="() => ToggleAsync(row)" disabled="@_busy"
+                            title="@(row.Enabled ? "Stop it running on its schedule" : "Let it run again")">
+                        @(row.Enabled ? "Disable" : "Enable")
+                    </button>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<RoutineRow> _rows = new();
+    private List<RoutineRunRow> _runs = new();
+    private bool _busy;
+    private string _error;
+    private string _message;
+
+    private int Failed => _runs.Count(r => string.Equals(r.State, "failed", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Set when a routine's own page sends the user here after deleting it.
+    ///
+    /// ⚠️ The absence needs a sentence: landing on a list that simply no longer contains the thing you deleted is
+    /// indistinguishable from a page that failed to load it. The message says what went and what stayed (the runs).
+    /// </summary>
+    [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "deleted")]
+    public string Deleted { get; set; }
+
+    /// <summary>The failure sentence the service wrote, or the last thing it said before it stopped.</summary>
+    private static string LastWhy(RoutineRow row)
+    {
+        if (row.LastRunMessages == null || row.LastRunMessages.Count == 0)
+            return null;
+
+        return row.LastRunMessages.LastOrDefault(m => m.StartsWith("Failed", StringComparison.OrdinalIgnoreCase))
+               ?? row.LastRunMessages.Last();
+    }
+
+    /// <summary>Routines waiting for a decision — written by someone, not scheduled.</summary>
+    private List<RoutineRow> Drafts => _rows.Where(r => r.Draft).ToList();
+
+    /// <summary>Everything that has been enabled at some point; off is a state, not a decision.</summary>
+    private List<RoutineRow> Live => _rows.Where(r => !r.Draft).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+
+        if (!string.IsNullOrWhiteSpace(Deleted))
+            _message = $"Deleted the routine [{Deleted}]. Its run records are kept and still age out with retention.";
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            _rows = await Manager.ListAsync();
+            _runs = await Manager.RunsAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read the routines: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TriggerAsync(RoutineRow row)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await Manager.TriggerAsync(row.Id);
+            _message = $"Started [{row.Name}].";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Trigger failed: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Enable, then start a run — one deliberate act, and the two outcomes are reported.
+    ///
+    /// ⚠️ Enable FIRST and only trigger if it took: a trigger on a routine that is still disabled is refused by
+    /// the manager, and a page that fired blindly would report "enabled" for a routine that did not start.
+    /// </summary>
+    private async Task EnableAndRunAsync(RoutineRow row)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await Manager.SetEnabledAsync(row.Id, true);
+            await Manager.TriggerAsync(row.Id);
+
+            _message = $"[{row.Name}] enabled and started. The first run's record is on the routine's page.";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not enable and run it: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>Discard a draft. A live routine is not deletable from here — that needs the owner, deliberately.</summary>
+    private async Task DeleteAsync(RoutineRow row)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await Manager.DeleteAsync(row.Id);
+            _message = $"Discarded the draft [{row.Name}].";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not discard it: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ToggleAsync(RoutineRow row)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await Manager.SetEnabledAsync(row.Id, !row.Enabled);
+            _message = $"[{row.Name}] is now {(row.Enabled ? "disabled" : "enabled")}.";
+            await LoadAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not change it: " + Short(exc);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+
+    /// <summary>
+    /// The manager stores next-run as an ISO round-trip string with an offset. A phone shows "2026-11-16 04:30",
+    /// not that.
+    /// </summary>
+    private static string When(string iso) =>
+        DateTimeOffset.TryParse(iso, out DateTimeOffset parsed)
+            ? parsed.ToLocalTime().ToString("HH:mm") + (parsed.ToLocalTime().Date == DateTime.Today
+                ? string.Empty
+                : " on " + parsed.ToLocalTime().ToString("MMM d"))
+            : iso;
+}

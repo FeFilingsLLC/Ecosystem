@@ -1,0 +1,38 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ProduceReferenceAssembly>True</ProduceReferenceAssembly>
+    <GenerateDocumentationFile>False</GenerateDocumentationFile>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.Data.SQLSource\ES.Data.SQLSource.csproj" />
+    <ProjectReference Include="..\ES.Engine\ES.Engine.csproj" />
+    <ProjectReference Include="..\ES.MockNetworkHandler\ES.MockNetworkHandler.csproj" />
+    <ProjectReference Include="..\ES.TensorFlow\ES.TensorFlow.csproj" />
+  </ItemGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    
+    <!--Copy build to the test suite folder for the TestSuite Docker container-->
+    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\TestSuite\src\ /qsekiy" />
+    
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="..\GlobalAssemblyInfo.cs" />
+  </ItemGroup>
+</Project>

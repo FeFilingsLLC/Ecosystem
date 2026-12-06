@@ -1,0 +1,662 @@
+﻿@using Microsoft.AspNetCore.Components.Forms
+@using System.Globalization
+@inject ICentralHost Host
+
+@*
+    One card, in full: the editable fields, then its notes, links, events and attachments.
+
+    Everything here is read and written SERVER-SIDE through BoardApi — the browser never gets a route
+    to the board. The card's history is the board's own event log: a note is an event, not a column on
+    the card, so the timeline below IS the notes (and the moves, and the launches), in one order.
+*@
+
+@if (_error != null) { <div class="notice bad">@_error</div> }
+@if (_message != null) { <div class="notice">@_message</div> }
+
+<div class="row" style="align-items:baseline">
+    <button class="btn ghost" @onclick="CloseAsync" title="Back to the board">◀ board</button>
+    <h2 style="margin:0">Card #@CardId</h2>
+    @if (_detail != null)
+    {
+        <span class="pill" title="The service's version of this card; every write states it so two editors cannot silently overwrite each other">v@(_detail.Card.Version)</span>
+        @if (_detail.Card.Archived) { <span class="pill off">archived</span> }
+        <span class="muted small">in @_columnName</span>
+    }
+</div>
+
+@if (_detail == null)
+{
+    <p class="muted">@(_busy ? "Loading…" : "No card loaded.")</p>
+}
+else
+{
+    <div class="panel form">
+        <div class="row">
+            <span class="lbl">Title</span>
+            <input class="grow" @bind="_title" title="The card's title" />
+        </div>
+
+        @* The description IS the card: an agent launched from here reads it, so it is given the width and
+           the height to be read in place instead of a six-line slot you scroll inside. *@
+        <div style="margin-top:10px">
+            <div class="lbl" title="What the card asks for. An agent launched from this card reads this.">Description</div>
+            <textarea @bind="_description" rows="@DescriptionRows" class="card-description"
+                      title="What the card asks for. An agent launched from this card reads this."></textarea>
+        </div>
+
+        <div class="row" style="margin-top:8px">
+            <span class="lbl">Due</span>
+            @* type=date, so the browser supplies the picker and the format; the board stores yyyy-MM-dd
+               and compares it ordinally, which is exactly what the control emits. *@
+            @* ⚠️ Bound as a STRING with a manual handler, not @bind: Blazor's date binder converts with the
+               app's culture, and this console runs under invariant globalization — a real change came back
+               as no change at all. The control emits yyyy-MM-dd, which is exactly what the board stores. *@
+            <input type="date" value="@DueValue" @onchange="OnDueChanged"
+                   title="When this should be done; blank means no due date" />
+            @if (HasOddDue)
+            {
+                <span class="pill warn" title="The board holds a due date that is not an ISO date, so the picker cannot show it. Saving replaces it with what the picker holds.">
+                    stored: @_dueDate
+                </span>
+            }
+            <span class="lbl">Engine</span>
+            <select @bind="_engineId" @bind:after="ChangeEngineAsync" style="max-width:20em"
+                    title="Which engine's agents this card may use. An agent id belongs to one engine — changing this clears the agent.">
+                @foreach (BoardEngineRow engine in _engines.Where(e => e.Enabled || e.Id == _engineId))
+                {
+                    <option value="@engine.Id">@engine.Label — @engine.Endpoint</option>
+                }
+            </select>
+
+            <span class="lbl">Agent</span>
+            <select @bind="_agentId" title="Which engine agent this card belongs to. It is what a launch defaults to.">
+                <option value="">— none —</option>
+                @foreach (string agent in _agents)
+                {
+                    <option value="@agent">@agent</option>
+                }
+                @if (NotOnRoster(_agentId))
+                {
+                    <option value="@_agentId">@_agentId (not on this engine's assignable roster)</option>
+                }
+            </select>
+
+            @* ⚠️ A tier ROUTES the card. Labelled "design" it can only go to an agent the owner trusts with
+               that class of work, and the board refuses the launch rather than guessing. Blank means unlabelled
+               — the behaviour every card had before tiers. *@
+            <span class="lbl">Tier</span>
+            <select @bind="_tier" title="How hard this card is to get right. The board routes a labelled card to an agent trusted with that class of work.">
+                <option value="">— unlabelled —</option>
+                <option value="mechanical">mechanical — the answer is in the card</option>
+                <option value="standard">standard — implement a written brief</option>
+                <option value="design">design — the shape is the work</option>
+            </select>
+        </div>
+
+        @if (_categories.Count > 0)
+        {
+            <div class="row" style="margin-top:8px;flex-wrap:wrap">
+                <span class="lbl">Categories</span>
+                @foreach (CategoryRow category in _categories)
+                {
+                    <label class="checkrow inline" title="Tag this card with @category.Name">
+                        <input type="checkbox" checked="@_categoryIds.Contains(category.Id)"
+                               @onchange="e => ToggleCategory(category.Id, e.Value)" />
+                        @category.Name
+                    </label>
+                }
+            </div>
+        }
+
+        <div class="row" style="margin-top:10px">
+            <button class="btn" @onclick="SaveAsync" disabled="@_busy" title="Write these fields back to the board">@(_busy ? "Working…" : "Save card")</button>
+            @if (_detail.Card.Archived)
+            {
+                <button class="btn ghost" @onclick="() => SetArchivedAsync(false)" disabled="@_busy" title="Restore this card">Restore</button>
+            }
+            else
+            {
+                <button class="btn ghost" @onclick="() => SetArchivedAsync(true)" disabled="@_busy" title="Archive this card">Archive</button>
+            }
+        </div>
+    </div>
+
+    <div class="panel form">
+        <div class="row" style="margin-top:0">
+            <span class="lbl" title="Starts an agent thread whose prompt points at this card. The board adds a note and a session link when it starts, and another note when the run finishes.">Run this card</span>
+            <select @bind="_mode" title="work: do the card. plan: work out the approach first.">
+                <option value="work">work</option>
+                <option value="plan">plan</option>
+            </select>
+            <select @bind="_launchAgent" title="Which agent runs it. The board refuses an agent that is not on its engine's roster.">
+                <option value="">— the card's agent —</option>
+                @foreach (string agent in _agents)
+                {
+                    <option value="@agent">@agent</option>
+                }
+            </select>
+            <button class="btn" @onclick="LaunchAsync" disabled="@_busy" title="Start the run">Launch</button>
+            @if (_agents.Count == 0)
+            {
+                <span class="muted small">the board named no agents — its engine could not be asked, or has none</span>
+            }
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="row" style="margin-top:0">
+            <h3 style="margin:0">Comments</h3>
+            <span class="muted small">@_comments.Count — oldest first, as the work happened</span>
+        </div>
+
+        @if (_comments.Count == 0)
+        {
+            <p class="muted small">Nothing has been said on this card yet — the notes an agent writes, and the
+                ones left here, appear in this order.</p>
+        }
+        else
+        {
+            <div class="comments">
+                @foreach (EventRow item in _comments)
+                {
+                    <div class="comment">
+                        <div class="comment-head">
+                            <span class="pill">@item.Actor</span>
+                            <span class="muted small">@Pretty(item.At)</span>
+                        </div>
+                        <div class="comment-body md">@((MarkupString)MarkdownText.ToHtml(item.After ?? string.Empty))</div>
+                    </div>
+                }
+            </div>
+        }
+
+        <div style="margin-top:10px">
+            <div class="lbl">Add a comment</div>
+            <textarea @bind="_note" rows="4" class="comment-compose"
+                      title="Appended to the card's record; the board keeps it as an event, and an agent reading the card sees it."></textarea>
+            <div class="row" style="margin-top:6px">
+                <button class="btn" @onclick="AddNoteAsync" disabled="@_busy" title="Append the comment">Add comment</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h3 style="margin-top:0">Links</h3>
+
+        @if (_detail.Links.Count == 0)
+        {
+            <p class="muted small">No links.</p>
+        }
+        else
+        {
+            <table class="grid">
+                <thead><tr><th title="kb, repo, session or url">Kind</th><th>Target</th><th>Added</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (LinkRow link in _detail.Links)
+                    {
+                        <tr>
+                            <td><span class="pill">@link.Kind</span></td>
+                            <td class="mono small">@link.Target</td>
+                            <td class="muted small">@Pretty(link.CreatedAt)</td>
+                            <td class="actions">
+                                <button class="btn small ghost" @onclick="() => ArchiveLinkAsync(link)" disabled="@_busy"
+                                        title="Archive this link">✕</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        <div class="row">
+            <select @bind="_linkKind" title="What kind of thing this points at">
+                <option value="kb">kb</option>
+                <option value="repo">repo</option>
+                <option value="session">session</option>
+                <option value="url">url</option>
+            </select>
+            <input class="grow" @bind="_linkTarget" placeholder="target — a KB path, repo, thread id or URL"
+                   title="Where the link points" />
+            <button class="btn small" @onclick="AddLinkAsync" disabled="@_busy" title="Add the link">Add link</button>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h3 style="margin-top:0">Attachments</h3>
+
+        @if (_detail.Attachments.Count == 0)
+        {
+            <p class="muted small">No attachments.</p>
+        }
+        else
+        {
+            <table class="grid">
+                <thead>
+                    <tr><th>File</th><th title="Sniffed type">Type</th><th>Size</th><th>Uploaded</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (AttachmentRow attachment in _detail.Attachments)
+                    {
+                        <tr>
+                            <td>
+                                <a href="/board/attachments/@attachment.Id" title="Download the file through the console">@attachment.Filename</a>
+                            </td>
+                            <td class="mono small">@attachment.Mime</td>
+                            <td class="small">@Size(attachment.Size)</td>
+                            <td class="muted small">@attachment.UploadedBy · @Pretty(attachment.UploadedAt)</td>
+                            <td class="actions">
+                                <button class="btn small ghost" @onclick="() => ArchiveAttachmentAsync(attachment)" disabled="@_busy"
+                                        title="Archive this attachment (the file stays on the board's disk)">✕</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        <div class="row">
+            <InputFile OnChange="UploadAsync" title="Attach a file to this card" />
+        </div>
+    </div>
+
+    <div class="panel">
+        <h3 style="margin-top:0">History</h3>
+        <p class="muted small" style="margin-top:0">Everything except the comments above: moves, launches,
+            edits, links and attachments.</p>
+
+        @if (_historyEvents.Count == 0)
+        {
+            <p class="muted small">Nothing but comments so far.</p>
+        }
+        else
+        {
+            <table class="grid">
+                <thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead>
+                <tbody>
+                    @foreach (EventRow item in _historyEvents)
+                    {
+                        <tr>
+                            <td class="muted small">@Pretty(item.At)</td>
+                            <td class="small event-actor">@item.Actor</td>
+                            <td class="small mono event-action">@item.Action</td>
+                            <td class="small" style="white-space:pre-wrap">@Detail(item)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public long CardId { get; set; }
+    [Parameter] public string BoardSlug { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private CardView _detail;
+    private List<CategoryRow> _categories = new();
+    private List<string> _agents = new();
+    private List<BoardEngineRow> _engines = new();
+    private string _engineId = "default";
+    private readonly HashSet<long> _categoryIds = new();
+
+    private string _title = string.Empty;
+    private string _description = string.Empty;
+    private string _dueDate = string.Empty;
+    private string _agentId = string.Empty;
+    private string _tier = string.Empty;
+    private string _note = string.Empty;
+    private string _linkKind = "kb";
+    private string _linkTarget = string.Empty;
+    private string _columnName = string.Empty;
+    private List<EventRow> _comments = new();
+    private List<EventRow> _historyEvents = new();
+
+    private string _mode = "work";
+    private string _launchAgent = string.Empty;
+
+    private string _error;
+    private string _message;
+    private bool _busy;
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    /// <summary>
+    /// A note is an event on this board, so the card's history and its comments are the SAME stream.
+    /// The page splits it once: comments read as a conversation (oldest first), history keeps the
+    /// moves, launches, edits and links.
+    /// </summary>
+    private void SplitEvents()
+    {
+        List<EventRow> events = _detail?.Events ?? new List<EventRow>();
+
+        _comments = events.Where(e => e.Action != null && e.Action.EndsWith(".note", StringComparison.Ordinal))
+                          .OrderBy(e => e.Id)
+                          .ToList();
+
+        _historyEvents = events.Where(e => e.Action == null || !e.Action.EndsWith(".note", StringComparison.Ordinal))
+                               .OrderByDescending(e => e.Id)
+                               .ToList();
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            _detail = await api.GetCardAsync(CardId);
+            SplitEvents();
+
+            _title = _detail.Card.Title;
+            _description = _detail.Card.Description ?? string.Empty;
+            SetDue(_detail.Card.DueDate);
+            _agentId = _detail.Card.AssignedAgentId ?? string.Empty;
+            _tier = _detail.Card.Tier ?? string.Empty;
+            _engineId = string.IsNullOrWhiteSpace(_detail.Card.EngineId) ? "default" : _detail.Card.EngineId;
+
+            _categoryIds.Clear();
+            foreach (long id in _detail.CategoryIds) _categoryIds.Add(id);
+
+            if (!string.IsNullOrWhiteSpace(BoardSlug))
+            {
+                _categories = await api.ListCategoriesAsync(BoardSlug);
+
+                List<ColumnRow> columns = await api.ListColumnsAsync(BoardSlug, includeArchived: true);
+                _columnName = columns.FirstOrDefault(c => c.Id == _detail.Card.ColumnId)?.Name
+                              ?? $"column #{_detail.Card.ColumnId}";
+
+                _engines = await api.ListEnginesAsync();
+
+                if (_engines.Count == 0)
+                    _engines = new List<BoardEngineRow> { new("default", "this engine", string.Empty, true, true) };
+
+                await LoadAgentsForEngineAsync();
+            }
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read card #{CardId}: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Read the assignable agents for the CURRENT engine (its roster minus this board's allow-list).
+    ///
+    /// ⚠️ It must NOT touch the selection. This used to clear `_agentId` as a side effect, and it is
+    /// called by the load path as well as by the engine picker — so opening a card wiped the assignment
+    /// it had just read, the picker showed "— none —", and pressing Save wrote the empty value back.
+    /// An assignment was not "not persisting": it was being erased by opening the card.
+    /// </summary>
+    private async Task LoadAgentsForEngineAsync()
+    {
+        _agents.Clear();
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            (bool _, List<string> agents, bool _) = await api.ListAssignableAsync(BoardSlug, _engineId);
+
+            _agents = agents;
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not read the agents on engine [{_engineId}]: {Short(exc)}";
+        }
+    }
+
+    /// <summary>
+    /// The engine picker changed. An agent id belongs to ONE engine, so a selection made under the old
+    /// engine is cleared — and only then, because the picker also fires on a re-render that changed
+    /// nothing.
+    /// </summary>
+    private async Task ChangeEngineAsync()
+    {
+        string stored = string.IsNullOrWhiteSpace(_detail?.Card?.EngineId) ? "default" : _detail.Card.EngineId;
+
+        if (!string.Equals(_engineId, stored, StringComparison.OrdinalIgnoreCase))
+            _agentId = string.Empty;
+
+        await LoadAgentsForEngineAsync();
+    }
+
+    private async Task LaunchAsync() =>
+        await RunAsync("Launch", async api =>
+        {
+            (string threadId, string agent, string mode) = await api.LaunchAsync(CardId, _mode, _launchAgent);
+
+            _message = $"Started {agent} in {mode} mode — engine thread {threadId}.";
+            await ReloadAsync(api);
+        });
+
+    // ---------------------------------------------------------------- writes
+
+    private async Task SaveAsync()
+    {
+        if (_detail == null) return;
+
+        if (string.IsNullOrWhiteSpace(_title))
+        {
+            _error = "a card needs a title";
+            return;
+        }
+
+        await RunAsync("Save card", async api =>
+        {
+            await api.UpdateCardAsync(_detail.Card, _title.Trim(), _description, _dueDate, _engineId, _agentId,
+                                      _tier, _categoryIds.ToList());
+            await ReloadAsync(api);
+        });
+    }
+
+    private async Task SetArchivedAsync(bool archived) =>
+        await RunAsync(archived ? "Archive card" : "Restore card", async api =>
+        {
+            await api.SetCardArchivedAsync(_detail.Card, archived);
+            await ReloadAsync(api);
+        });
+
+    private async Task AddNoteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_note)) return;
+
+        await RunAsync("Add comment", async api =>
+        {
+            await api.AddNoteAsync(CardId, _note.Trim());
+            _note = string.Empty;
+            await ReloadAsync(api);
+        });
+    }
+
+    private async Task AddLinkAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_linkTarget)) return;
+
+        await RunAsync("Add link", async api =>
+        {
+            await api.AddLinkAsync(CardId, _linkKind, _linkTarget.Trim());
+            _linkTarget = string.Empty;
+            await ReloadAsync(api);
+        });
+    }
+
+    private async Task ArchiveLinkAsync(LinkRow link) =>
+        await RunAsync("Archive link", async api =>
+        {
+            await api.ArchiveLinkAsync(link.Id);
+            await ReloadAsync(api);
+        });
+
+    private async Task ArchiveAttachmentAsync(AttachmentRow attachment) =>
+        await RunAsync("Archive attachment", async api =>
+        {
+            await api.ArchiveAttachmentAsync(attachment.Id);
+            await ReloadAsync(api);
+        });
+
+    private async Task UploadAsync(InputFileChangeEventArgs args)
+    {
+        IBrowserFile file = args.File;
+
+        // The circuit's ceiling is 32 MB (Program.cs raises it for exactly this), so a larger file is
+        // refused here with a sentence rather than failing at the transport with nothing to read.
+        if (file.Size > 32L * 1024 * 1024)
+        {
+            _error = $"[{file.Name}] is {Size(file.Size)}; the console's upload ceiling is 32 MB.";
+            return;
+        }
+
+        await RunAsync("Upload attachment", async api =>
+        {
+            using var buffer = new MemoryStream();
+            await file.OpenReadStream(32L * 1024 * 1024).CopyToAsync(buffer);
+
+            await api.UploadAttachmentAsync(CardId, file.Name, buffer.ToArray(),
+                                            string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType);
+            await ReloadAsync(api);
+        });
+    }
+
+    private void ToggleCategory(long id, object value)
+    {
+        if (value is bool on && on) _categoryIds.Add(id);
+        else _categoryIds.Remove(id);
+    }
+
+    // ---------------------------------------------------------------- plumbing
+
+    private async Task ReloadAsync(IBoardHost api)
+    {
+        _detail = await api.GetCardAsync(CardId);
+        SplitEvents();
+        _title = _detail.Card.Title;
+        _description = _detail.Card.Description ?? string.Empty;
+        SetDue(_detail.Card.DueDate);
+        _agentId = _detail.Card.AssignedAgentId ?? string.Empty;
+    }
+
+    private async Task RunAsync(string what, Func<IBoardHost, Task> action)
+    {
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            using IBoardHost api = OpenBoard();
+            if (api == null) return;
+
+            await action(api);
+
+            // An action that has something better to say (a thread id, a commit) keeps its own sentence.
+            if (_message == null) _message = $"{what}: done.";
+
+            if (OnChanged.HasDelegate) await OnChanged.InvokeAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"{what} failed: {Short(exc)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (OnClose.HasDelegate) await OnClose.InvokeAsync();
+    }
+
+    private bool NotOnRoster(string agentId) =>
+        !string.IsNullOrWhiteSpace(agentId) && !_agents.Contains(agentId);
+
+    /// <summary>A note is an event whose `after` is the text; everything else is a change, so show a trimmed payload.</summary>
+    private static string Detail(EventRow item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.Action) && item.Action.EndsWith(".note", StringComparison.Ordinal))
+            return item.After ?? string.Empty;
+
+        string text = !string.IsNullOrWhiteSpace(item.After) ? item.After
+                    : !string.IsNullOrWhiteSpace(item.Before) ? item.Before : string.Empty;
+
+        return text.Length <= 160 ? text : text.Substring(0, 160) + "…";
+    }
+
+    /// <summary>
+    /// A date input only understands yyyy-MM-dd; the board's due date is free text, so a stored value
+    /// it cannot show is displayed as a warning instead of being silently dropped on the next save.
+    /// </summary>
+    private string DueValue => IsIsoDate(_dueDate) ? _dueDate : string.Empty;
+
+    private bool HasOddDue => _dueDate.Length > 0 && !IsIsoDate(_dueDate);
+
+    private static bool IsIsoDate(string value) =>
+        value != null && value.Length == 10 && DateTime.TryParseExact(value, "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
+    private void OnDueChanged(ChangeEventArgs args) => _dueDate = args.Value?.ToString() ?? string.Empty;
+
+    private void SetDue(string stored) => _dueDate = stored ?? string.Empty;
+
+    /// <summary>
+    /// How tall the description box should be, in rows, so a card is read without scrolling inside its
+    /// own box. The characters-per-line estimate is deliberately conservative (this page is used at
+    /// tablet widths too); CSS `field-sizing: content` refines it where the browser supports it.
+    /// </summary>
+    private int DescriptionRows
+    {
+        get
+        {
+            string text = _description ?? string.Empty;
+
+            if (text.Length == 0) return 8;
+
+            int lines = text.Count(c => c == '\n') + 1;
+            int wrapped = text.Length / 70;
+
+            return Math.Clamp(lines + wrapped, 8, 60);
+        }
+    }
+
+    private static string Pretty(string iso)
+    {
+        if (string.IsNullOrWhiteSpace(iso)) return string.Empty;
+
+        return DateTimeOffset.TryParse(iso, out DateTimeOffset parsed)
+            ? parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            : iso;
+    }
+
+    private static string Size(long bytes) =>
+        bytes < 1024 ? $"{bytes} B"
+        : bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB"
+        : $"{bytes / (1024.0 * 1024.0):0.#} MB";
+
+    private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+
+    /// <summary>Open the active board, reporting a failure the way the page already reports everything else.</summary>
+    private IBoardHost OpenBoard()
+    {
+        try
+        {
+            return Host.OpenBoard();
+        }
+        catch (Exception exc)
+        {
+            _error = Short(exc);
+            return null;
+        }
+    }
+}

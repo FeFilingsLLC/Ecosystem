@@ -1,0 +1,625 @@
+﻿@page "/skills"
+@page "/skills/{SkillId}"
+@inject ICentralHost Host
+
+<PageTitle>Skills — Ecosystem Central</PageTitle>
+
+<ServicePicker Kind="ServiceKind.Engine" Label="Engine" Tip="Which engine this page drives. An engine runs agent threads and executes their tools." />
+
+<h1>Skills</h1>
+<p class="lede">
+    Procedures an agent can be given. A skill is a folder on the engine —
+    <span class="mono">SKILL.md</span>, plus any scripts and references shipped with it —
+    so a skill can be dropped into an engine image without conversion. Agents that pin a
+    skill carry its text on every run; every other skill stays available by name and the
+    model loads it only when it needs it.
+</p>
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="notice bad">@_error</div>
+}
+
+<div class="row">
+    <button class="btn ghost" @onclick="RefreshListAsync">Refresh</button>
+    <button class="btn" @onclick="NewSkill" disabled="@_saving">New skill</button>
+    <span class="muted small">@_skills.Count skill(s) on this engine</span>
+</div>
+
+@if (_draft == null)
+{
+    @* ---------- list ---------- *@
+    if (_skills.Count == 0)
+    {
+        <div class="notice">
+            No skills on this engine yet. Ship one in the image by adding a folder under
+            <span class="mono">skills/</span> in the engine's app data, or create one here.
+        </div>
+    }
+    else
+    {
+        <table class="grid">
+            <thead>
+                <tr>
+                    <th></th>
+                    <th>Skill</th>
+                    <th>Description</th>
+                    <th>Scripts</th>
+                    <th>References</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var skill in _skills)
+                {
+                    <tr>
+                        <td>
+                            <span class="pill @(skill.Valid ? "ok" : "bad")">@(skill.Valid ? "ok" : "broken")</span>
+                        </td>
+                        <td>
+                            <div>@skill.Name</div>
+                            <div class="muted small mono">@skill.Id</div>
+                        </td>
+                        <td>
+                            <div>@(string.IsNullOrWhiteSpace(skill.Description) ? "(no description)" : skill.Description)</div>
+                            @if (!skill.Valid && !string.IsNullOrWhiteSpace(skill.Error))
+                            {
+                                <div class="small dirty">@skill.Error</div>
+                            }
+                        </td>
+                        <td class="small">@skill.ScriptCount</td>
+                        <td class="small">@skill.ReferenceCount</td>
+                        <td class="actions">
+                            <a class="btn small ghost" href="/skills/@skill.Id">Open</a>
+                            <button class="btn small ghost" @onclick="() => DeleteAsync(skill.Id)" disabled="@_saving">Delete</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+else
+{
+    @* ---------- editor ---------- *@
+    <div class="panel">
+        <div class="kv">
+            <span>Id</span>
+            <b>
+                <input class="grow" @bind="_draft.Id" @bind:event="oninput" disabled="@(!_isNew)" placeholder="skill-id" />
+                <div class="small muted" style="margin-top:4px">
+                    @if (_isNew)
+                    {
+                        <text>The id is the folder name under <span class="mono">skills/</span>. Letters, digits, dot, dash or underscore.</text>
+                    }
+                    else
+                    {
+                        <text>The id is the folder name; it cannot be changed after creation.</text>
+                    }
+                </div>
+            </b>
+        </div>
+
+        <div class="kv">
+            <span>Name</span>
+            <b><input class="grow" @bind="_draft.Name" @bind:event="oninput" placeholder="Procedure name" /></b>
+        </div>
+
+        <div class="kv">
+            <span>Description</span>
+            <b>
+                <input class="grow" @bind="_draft.Description" @bind:event="oninput" placeholder="When to use this procedure" />
+                <div class="small muted" style="margin-top:4px">
+                    This is all the model sees until it loads the skill, so it decides whether the skill
+                    gets used at all. Say when to reach for it.
+                </div>
+            </b>
+        </div>
+
+        <div class="kv">
+            <span>Tags</span>
+            <b><input class="grow" @bind="_tagsText" @bind:event="oninput" placeholder="comma separated" /></b>
+        </div>
+
+        <div class="kv">
+            <span>Procedure</span>
+            <b><textarea class="prompt" style="min-height:260px" @bind="_draft.Body" @bind:event="oninput"></textarea></b>
+        </div>
+
+        <div class="kv">
+            <span>Scripts</span>
+            <b>
+                @for (int i = 0; i < _draft.Scripts.Count; i++)
+                {
+                    var idx = i;
+                    <div class="panel" style="margin:8px 0">
+                        <div class="row">
+                            <input class="grow" @bind="_draft.Scripts[idx].Name" @bind:event="oninput" placeholder="script name, e.g. report.sh" />
+                            <span class="pill">@LanguageOf(_draft.Scripts[idx].Name)</span>
+                            <button class="btn small ghost" @onclick="() => RemoveScript(idx)">Remove</button>
+                        </div>
+                        <textarea class="prompt" style="min-height:120px; margin-top:6px"
+                                  @bind="_draft.Scripts[idx].Content"
+                                  @bind:event="oninput"
+                                  placeholder="script contents"></textarea>
+                    </div>
+                }
+                <button class="btn small ghost" @onclick="AddScript">Add script</button>
+                <div class="small muted" style="margin-top:6px">
+                    Scripts are written to the skill's <span class="mono">scripts/</span> folder. A script
+                    supplied here keeps its contents only if you fill in the box — a blank one is left as
+                    it is on the engine. Runnable: sh, bash, py, js, ps1.
+                </div>
+            </b>
+        </div>
+
+        @if (_draft.References.Count > 0)
+        {
+            <div class="kv">
+                <span>References</span>
+                <b>
+                    @foreach (var reference in _draft.References)
+                    {
+                        <div class="mono small">@reference</div>
+                    }
+                    <div class="small muted" style="margin-top:4px">
+                        Read-only here: reference files are shipped into the image alongside the skill.
+                    </div>
+                </b>
+            </div>
+        }
+
+        @if (!_isNew && _draft != null)
+        {
+            <div class="kv">
+                <span>Configuration</span>
+                <b>
+                    <div class="small muted" style="margin-bottom:4px">
+                        Endpoints and credentials this skill needs, kept in a file the engine owns
+                        (@(string.IsNullOrEmpty(_configMode) ? "no file yet" : "mode " + _configMode)) and
+                        handed to the script as <span class="mono">@_configEnvironment</span>.
+                        <b>Values are write-only here</b> — the engine never returns one, so it cannot
+                        reach this page, the model, or a session log. To read a value back, open the file:
+                        <span class="mono">@_configPath</span>
+                    </div>
+
+                    @if (_configKeys.Count > 0)
+                    {
+                        <div class="checklist" style="max-height:150px">
+                            @foreach (var key in _configKeys)
+                            {
+                                <div class="checkrow">
+                                    <span class="mono">@key.Key</span>
+                                    <span class="pill @(key.IsSet ? "ok" : "bad")">@(key.IsSet ? "set" : "empty")</span>
+                                    <span class="mono muted">••••••••</span>
+                                    <button class="btn small ghost" @onclick="() => DeleteConfigAsync(key.Key)"
+                                            disabled="@_configSaving">Remove</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="small muted">Nothing configured for this skill yet.</div>
+                    }
+
+                    <div class="row" style="margin-top:6px">
+                        <input class="grow" @bind="_newConfigKey" @bind:event="oninput"
+                               placeholder="KEY, e.g. SMTP_PASSWORD" />
+                        <input class="grow" type="password" @bind="_newConfigValue" @bind:event="oninput"
+                               placeholder="value — not shown again after saving" />
+                        <button class="btn small" @onclick="SetConfigAsync" disabled="@_configSaving">Set</button>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(_configError))
+                    {
+                        <div class="small" style="color:#ffc9cb; margin-top:4px">@_configError</div>
+                    }
+
+                    <div class="row" style="margin-top:6px">
+                        <a href="/credentials?skill=@_draft.Id" title="Grouped by credential, with fingerprints and rotation">
+                            Manage credentials for this skill →
+                        </a>
+                    </div>
+
+                    <div class="small muted" style="margin-top:6px">
+                        A script reads these itself, from the file named above. The agent is never told an
+                        endpoint or a credential — if it had to be, a run would write it into the session log.
+                    </div>
+                </b>
+            </div>
+        }
+
+        <div class="row" style="margin-top:10px">
+            @if (_isNew)
+            {
+                <button class="btn" @onclick="SaveAsync" disabled="@_saving">Create skill</button>
+            }
+            else
+            {
+                <button class="btn" @onclick="SaveAsync" disabled="@_saving">Save skill</button>
+            }
+            <button class="btn ghost" @onclick="CloseEditor">Close</button>
+            @if (!_isNew)
+            {
+                <button class="btn ghost" @onclick="() => DeleteAsync(_draft.Id)" disabled="@_saving">Delete</button>
+            }
+            @if (!string.IsNullOrWhiteSpace(_status))
+            {
+                <span class="small saved">@_status</span>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string SkillId { get; set; }
+
+    private List<SkillRow> _skills = new();
+    private SkillDetail _draft;
+    private bool _isNew;
+    private bool _saving;
+    private string _tagsText = "";
+    private string _status;
+
+    // Skill configuration. The VALUES are never held here: the API does not return
+    // them, so the page has nothing to display and nothing to leak.
+    private List<SkillKeyState> _configKeys = new List<SkillKeyState>();
+    private string _configPath = "";
+    private string _configMode = "";
+    private string _configEnvironment = "";
+    private string _configError = null;
+    private string _newConfigKey = "";
+    private string _newConfigValue = "";
+    private bool _configSaving;
+    private string _error;
+
+    private const string NOT_LOADED = "\u0000";
+    private string _loadedSkillId = NOT_LOADED;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedSkillId == SkillId)
+            return;
+
+        _loadedSkillId = SkillId;
+
+        if (string.IsNullOrWhiteSpace(SkillId))
+        {
+            _draft = null;
+            await RefreshListAsync();
+        }
+        else if (_draft == null || _draft.Id != SkillId)
+        {
+            // The editor is a route of its own now, so the list behind it has not been
+            // loaded yet — without this the header reads "0 skill(s)".
+            await RefreshListAsync();
+            await OpenSkillAsync(SkillId);
+        }
+    }
+
+    private async Task RefreshListAsync()
+    {
+        _error = null;
+
+        try
+        {
+            _skills = await Host.ListSkillsAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not list skills: {exc.Message}";
+        }
+    }
+
+    /// <summary>
+    /// The keys this skill has configured, without their values. The API never
+    /// returns a value, so there is nothing here to display or leak.
+    /// </summary>
+    private async Task LoadSkillConfigAsync(string skillId)
+    {
+        _configKeys = new List<SkillKeyState>();
+        _configError = null;
+        _configPath = "";
+        _configMode = "";
+
+        if (string.IsNullOrWhiteSpace(skillId))
+            return;
+
+        try
+        {
+            SkillConfigView config = await Host.GetSkillConfigAsync(skillId);
+
+            if (!config.Ok)
+            {
+                _configError = config.Error;
+
+                return;
+            }
+
+            _configKeys = config.Keys.ToList();
+            _configPath = config.Path;
+            _configMode = config.Mode;
+            _configEnvironment = config.SearchEnvironment;
+        }
+        catch (Exception exc)
+        {
+            _configError = $"Could not read the configuration: {exc.Message}";
+        }
+    }
+
+    private async Task SetConfigAsync()
+    {
+        if (_draft == null || _configSaving)
+            return;
+
+        string key = (_newConfigKey ?? "").Trim();
+
+        if (string.IsNullOrEmpty(key))
+        {
+            _configError = "A key is needed, e.g. SMTP_PASSWORD.";
+
+            return;
+        }
+
+        _configSaving = true;
+        _configError = null;
+
+        try
+        {
+            SkillOpResult stored = await Host.SetSkillConfigAsync(_draft.Id, key, _newConfigValue ?? "");
+
+            if (!stored.Ok)
+            {
+                _configError = stored.Message;
+
+                return;
+            }
+
+            // Clear the value as soon as it is stored: leaving it in a field would put
+            // it back on screen for whoever next walks past this machine.
+            _newConfigKey = "";
+            _newConfigValue = "";
+
+            await LoadSkillConfigAsync(_draft.Id);
+
+            _status = $"configured {key}";
+        }
+        catch (Exception exc)
+        {
+            _configError = $"Could not set the configuration: {exc.Message}";
+        }
+        finally
+        {
+            _configSaving = false;
+        }
+    }
+
+    private async Task DeleteConfigAsync(string key)
+    {
+        if (_draft == null || _configSaving)
+            return;
+
+        _configSaving = true;
+        _configError = null;
+
+        try
+        {
+            SkillOpResult removed = await Host.DeleteSkillConfigAsync(_draft.Id, key);
+
+            if (!removed.Ok)
+            {
+                _configError = removed.Message;
+
+                return;
+            }
+
+            await LoadSkillConfigAsync(_draft.Id);
+
+            _status = $"removed {key}";
+        }
+        catch (Exception exc)
+        {
+            _configError = $"Could not remove the configuration: {exc.Message}";
+        }
+        finally
+        {
+            _configSaving = false;
+        }
+    }
+
+    private async Task OpenSkillAsync(string skillId)
+    {
+        _error = null;
+        _status = null;
+
+        try
+        {
+            // Script bodies come back too: this is an editor, so it must show what
+            // is actually on the engine rather than a blank box.
+            _draft = await Host.GetSkillAsync(skillId);
+            _isNew = false;
+
+            if (_draft != null)
+            {
+                _draft.Name ??= "";
+                _draft.Description ??= "";
+                _draft.Body ??= "";
+            }
+
+            _tagsText = _draft == null ? "" : string.Join(", ", _draft.Tags);
+
+            // Configuration is keyed by skill id, so it can only be read once the skill
+            // is known to exist.
+            await LoadSkillConfigAsync(skillId);
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not load the skill: {exc.Message}";
+        }
+    }
+
+    private void NewSkill()
+    {
+        _isNew = true;
+        _status = null;
+        _error = null;
+        _tagsText = "";
+
+        _configKeys = new List<SkillKeyState>();
+        _configPath = "";
+        _configMode = "";
+        _configError = null;
+        _newConfigKey = "";
+        _newConfigValue = "";
+
+        _draft = new SkillDetail()
+        {
+            Id = "",
+            Name = "",
+            Description = "",
+            Body = "",
+            Valid = true
+        };
+    }
+
+    private void AddScript()
+    {
+        if (_draft == null)
+            return;
+
+        _draft.Scripts.Add(new SkillScriptInfo { Name = "", Content = "" });
+    }
+
+    private void RemoveScript(int index)
+    {
+        if (_draft == null || index < 0 || index >= _draft.Scripts.Count)
+            return;
+
+        _draft.Scripts.RemoveAt(index);
+    }
+
+    private void CloseEditor()
+    {
+        _draft = null;
+        _isNew = false;
+        _status = null;
+        _loadedSkillId = NOT_LOADED;
+
+        _ = RefreshListAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_draft == null || _saving)
+            return;
+
+        _saving = true;
+        _status = null;
+        _error = null;
+
+        try
+        {
+            string id = (_draft.Id ?? "").Trim();
+
+            if (string.IsNullOrEmpty(id))
+            {
+                _error = "A skill needs an id.";
+                return;
+            }
+
+            _draft.Id = id;
+            _draft.Name = string.IsNullOrWhiteSpace(_draft.Name) ? id : _draft.Name.Trim();
+            _draft.Description ??= "";
+            _draft.Body ??= "";
+
+            _draft.Tags.Clear();
+            _draft.Tags.AddRange((_tagsText ?? "")
+                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(t => t.Trim())
+                .Where(t => t.Length > 0)
+                .Distinct());
+
+            // A nameless script row is an unfinished thought, not a file.
+            for (int i = _draft.Scripts.Count - 1; i >= 0; i--)
+            {
+                if (string.IsNullOrWhiteSpace(_draft.Scripts[i].Name))
+                    _draft.Scripts.RemoveAt(i);
+            }
+
+            SkillOpResult saved = await Host.UpdateSkillAsync(_draft.Clone());
+
+            if (!saved.Ok)
+            {
+                _error = saved.Message;
+                return;
+            }
+
+            _draft = saved.Skill ?? _draft;
+            _isNew = false;
+            _status = "saved";
+            _loadedSkillId = _draft.Id;
+            _tagsText = string.Join(", ", _draft.Tags);
+
+            await RefreshListAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not save the skill: {exc.Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteAsync(string skillId)
+    {
+        if (_saving || string.IsNullOrWhiteSpace(skillId))
+            return;
+
+        _saving = true;
+        _error = null;
+
+        try
+        {
+            SkillOpResult deleted = await Host.DeleteSkillAsync(skillId);
+
+            if (!deleted.Ok)
+            {
+                _error = deleted.Message;
+                return;
+            }
+
+            if (_draft != null && _draft.Id == skillId)
+            {
+                _draft = null;
+                _isNew = false;
+                _loadedSkillId = NOT_LOADED;
+            }
+
+            _status = null;
+
+            await RefreshListAsync();
+        }
+        catch (Exception exc)
+        {
+            _error = $"Could not delete the skill: {exc.Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string LanguageOf(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "?";
+
+        int dot = name.LastIndexOf('.');
+
+        return dot < 0 ? "no extension" : name.Substring(dot + 1).ToLowerInvariant();
+    }
+
+}

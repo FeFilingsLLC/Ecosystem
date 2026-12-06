@@ -1,0 +1,86 @@
+﻿@inherits LayoutComponentBase
+@using ES.Web.Central.Services
+@inject ThemeState Themes
+@inject ConsoleNav NavState
+@inject NavigationManager Nav
+
+<div class="layout @(NavState.Hidden ? "nav-hidden" : "")">
+    <aside class="sidebar">
+        <div class="brand">
+            <span class="brand-mark">ES</span>
+            <div class="brand-text">
+                <div class="brand-title">Ecosystem Central</div>
+                <div class="brand-sub">agent harness control</div>
+            </div>
+        </div>
+
+            <button class="nav-toggle" @onclick="ToggleNav"
+                    title="Hide the navigation and give the page the full width (remembered on this box)">
+                <span aria-hidden="true">«</span> hide navigation
+            </button>
+
+        <nav>
+            <NavLink href="/" Match="NavLinkMatch.All">Overview</NavLink>
+            <NavLink href="/engine">Engine</NavLink>
+            <NavLink href="/sessions">Sessions</NavLink>
+            <NavLink href="/skills">Skills</NavLink>
+            <NavLink href="/credentials">Credentials</NavLink>
+            <NavLink href="/files">Files</NavLink>
+            <NavLink href="/routines">Routine Manager</NavLink>
+            <NavLink href="/llmproxy">LLM Proxy</NavLink>
+            <NavLink href="/proxyservers">Proxy Servers</NavLink>
+            <NavLink href="/board">Project Board</NavLink>
+            <NavLink href="/kb">Knowledge Base</NavLink>
+            <NavLink href="/services">Services</NavLink>
+        </nav>
+
+        <div class="sidebar-foot">
+            <label class="theme-pick" title="How the console looks. Applies immediately and is remembered on this box.">
+                <span>Theme</span>
+                <select @onchange="OnThemeChanged" aria-label="Console theme">
+                    @foreach (ThemeChoice theme in ThemeState.Themes)
+                    {
+                        <option value="@theme.Id" selected="@(theme.Id == Themes.Current)" title="@theme.Note">@theme.Name</option>
+                    }
+                </select>
+            </label>
+
+            <div>FeFilings, LLC</div>
+        </div>
+    </aside>
+
+    @if (NavState.Hidden)
+    {
+        @* Without the sidebar there is nowhere left to click, so the way back sits on the page itself. *@
+        <button class="nav-reveal" @onclick="ToggleNav" title="Show the navigation">
+            <span aria-hidden="true">☰</span>
+        </button>
+    }
+
+    <main class="content">
+        @Body
+    </main>
+</div>
+
+@code {
+    private void ToggleNav()
+    {
+        // The layout is inside the Blazor root, so this re-renders in place — no navigation, and the
+        // page keeps its scroll position and any state it is holding.
+        NavState.Toggle();
+    }
+
+    private void OnThemeChanged(ChangeEventArgs args)
+    {
+        string id = args.Value?.ToString();
+
+        if (string.IsNullOrWhiteSpace(id) || id == Themes.Current)
+            return;
+
+        Themes.Select(id);
+
+        // data-theme lives on <html>, outside the Blazor root, so a real navigation is what applies it —
+        // the same pattern the service picker uses. The choice is already stored, so the reload shows it.
+        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+    }
+}

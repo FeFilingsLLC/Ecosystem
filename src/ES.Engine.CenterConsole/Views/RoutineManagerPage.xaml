@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ES.Engine.CenterConsole.Views.RoutineManagerPage"
+             Title="RoutineManagerPage">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        
+        <!--Routine List-->
+        <ListView
+            Grid.Column="0"
+            Grid.Row="0" Grid.RowSpan="3"
+            ItemsSource="{Binding Routines}"
+            SelectedItem="{Binding SelectedRoutine}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <StackLayout Orientation="Horizontal" Padding="10">
+                            <Label Text="{Binding Name}" FontSize="Medium" VerticalOptions="Center"/>
+                            <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalOptions="Center"/>
+                        </StackLayout>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <!--Add and Remove-->
+        <StackLayout
+            Grid.Column="0"
+            Grid.Row="3"
+            Orientation="Horizontal"
+            HorizontalOptions="Fill">
+            <Button Margin="5" Text="Add" HorizontalOptions="Fill" Command="{Binding AddRoutineCommand}"/>
+            <Button Margin="5" Text="Remove" HorizontalOptions="Fill" Command="{Binding RemoveRoutineCommand}"/>
+        </StackLayout>
+        
+        <!--Basic routine info panel-->
+        <Grid
+            Grid.Column="1"
+            Grid.ColumnSpan="3"
+            Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Label
+                Grid.Column="0"
+                Grid.Row="0"
+                Text="Routine Name"
+                FontSize="Small"/>
+            <Entry
+                Grid.Column="1"
+                Grid.Row="0"
+                Text="{Binding SelectedRoutine.Name, Mode=TwoWay}"
+                Placeholder="Enter Routine Name"/>
+
+            <Label
+                Grid.Column="0"
+                Grid.Row="1"
+                Text="Enabled"
+                FontSize="Small"
+                Margin="0,10,0,0"/>
+            <CheckBox
+                Grid.Column="1"
+                Grid.Row="1"
+                IsChecked="{Binding SelectedRoutine.Enabled, Mode=TwoWay}"/>
+            <Button
+                Grid.Column="1"
+                Grid.Row="2"
+                Text="Save"
+                HorizontalOptions="Center"
+                Command="{Binding SaveRoutineCommand}"
+                Margin="0,10,0,0"/>
+            <Button
+                Grid.Column="0"
+                Grid.Row="2"
+                Text="Undo"
+                HorizontalOptions="Center"
+                Command="{Binding UndoChangesCommand}"
+                Margin="0,10,0,0"/>
+        </Grid>
+        
+        <!--Cron Editor-->
+        <StackLayout
+            Grid.Column="1"
+            Grid.ColumnSpan="3"
+            Grid.Row="1"
+            Padding="10">
+            <Label Text="Cron Expression" FontSize="Small"/>
+            <Entry Text="{Binding SelectedRoutine.Schedule.CronExpression, Mode=TwoWay}" Placeholder="Enter Cron Expression"/>
+        </StackLayout>
+        
+        <!--Task List-->
+        <ListView
+            Grid.Column="1"
+            Grid.ColumnSpan="2"
+            Grid.Row="2" Grid.RowSpan="2"
+            ItemsSource="{Binding SelectedRoutine.Tasks}"
+            SelectedItem="{Binding SelectedRoutine.SelectedTask, Mode=TwoWay}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <StackLayout Orientation="Horizontal" Padding="10">
+                            <Label Text="{Binding TaskId}" FontSize="Medium" VerticalOptions="Center"/>
+                            <Button Text="Edit" Command="{Binding EditTaskCommand}"/>
+                        </StackLayout>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <!--Add and Remove Tasks-->
+        <StackLayout
+            Grid.Column="3"
+            Grid.Row="2"
+            Grid.RowSpan="2"
+            Orientation="Vertical"
+            HorizontalOptions="Fill">
+            <Button Margin="5" Text="Add Task" HorizontalOptions="Fill" Command="{Binding AddTaskCommand}"/>
+            <Button Margin="5" Text="Remove Task" HorizontalOptions="Fill" Command="{Binding RemoveTaskCommand}"/>
+        </StackLayout>
+    </Grid>
+</ContentPage>

@@ -1,0 +1,175 @@
+﻿syntax = "proto3";
+
+import "attributes.proto";
+import "chat.proto";
+import "config.proto";
+
+option csharp_namespace = "ES.Proto.Agents";
+option java_package = "es.proto.agents";
+
+// Agentic operation steps
+//  - User sends prompt in chat client
+//  - Prompt over RPC
+//  - ESEngine service matches id to running agent
+//  - Current prompt added to Agent Memory
+//  - Agent.Generate()
+//    - Build full chat history context with prompts in order:
+//      - System 
+//      - Memory (Full User chat History)
+//      - Tools
+//      - Planning
+//      - User
+//    - Chat call to LLM Proxy
+//      - Send Chat history to LLM Proxy connection with planning model name
+//      - Receive planning prompt response
+//      - Parse, and seperate steps into list
+//    - Iterate over steps
+//      - Create Chat History:
+//        - System
+//        - Memory (Inner Step history)
+//        - Tools
+//        - Planning Step
+//      - Send Chat History to LLM Proxy connection with execution model name
+//        - Parse response for tool calls 
+//        - Validate JSON for tool call
+//        - Send tool call
+//        - Recieve tool call output
+//        - Add result to chat history
+//        - Repeat
+//      - If no tool calls
+//        - Add response to chat history
+//        - Return step message to user
+//    - Once steps are complete
+//      - Return final message to user
+
+// Prompt message
+message Prompt {
+	string id = 1;
+	string text = 2;
+	string tag = 3;
+
+	// Files the owner attached to this prompt. REFERENCES (path + mime + size + sha256), not bytes: the
+	// engine resolves them at call time inside the same roots the shell and the file tools use. A hosted
+	// connection warns before sending them off the estate; a locally hosted one does not.
+	// See plans/START_HERE_engine_multimodal_plan.md.
+	repeated ContentPart parts = 4;
+}
+
+// Agent running memory
+message Memory {
+	repeated ChatMessage chathistory = 1;
+	string memoryprompt = 2;
+}
+
+// LLMProxy Connection
+message LLMProxyConnection {
+	string id = 1;
+	string url = 2;
+	string model = 3;
+	string tag = 4;
+
+	// Which connection ON THAT PROXY to use. This is what actually decides the
+	// model: the proxy asks the connection's own model and ignores any model the
+	// caller names, so an agent that selects a proxy service must also say which
+	// of its models it means. An entry with no connection id has no model.
+	//
+	// The proxy's own connection id (a GUID), not the model name — a model can be
+	// re-pointed without every agent that uses it being edited.
+	string proxyconnectionid = 5;
+}
+
+// List of LLMProxy Connections
+message LLMProxyConnectionList {
+	repeated LLMProxyConnection connections = 1;
+}
+
+// Tool description
+message Tool {
+	string id = 1;
+	string name = 2;
+	string description = 3;
+	Configuration inputs = 5;
+}
+
+message ToolList {
+	repeated Tool tools = 1;
+}
+
+// Agent description
+message Agent {
+	string id = 1;
+	string name = 2;
+	string description = 3;
+	repeated LLMProxyConnection llm_proxy = 4;
+	Prompt system_prompt = 5;
+	repeated string tool_ids = 6;
+	// Skills this agent always carries. Their bodies are put in front of the
+	// model before planning. Every other skill on the engine stays available by
+	// name and is loaded on request instead, so a large library costs nothing.
+	repeated string skill_ids = 7;
+
+	// The agent's memory: a short note the OWNER keeps, loaded at the start of every
+	// thread like the system prompt. It is carried on this message so the console can
+	// edit it beside the prompt, but the engine never stores it here — it lives in a
+	// file of its own (/rt/appData/memory/<agent id>.md) so it can also be edited by
+	// hand, and so a memory that loads every run has exactly one home.
+	string memory = 8;
+
+	// The most model turns one run of THIS agent may take. 0 (or absent) means the
+	// engine's default, so an agent needs no entry to keep today's behaviour.
+	//
+	// Sized per agent because the work differs by CLASS, not by taste: an orchestrator
+	// that plans, dispatches, deploys and then documents needs several times the turns
+	// of a worker that edits one file — and one number for the whole roster guarantees
+	// the orchestrator is the one that stops mid-sentence while the workers never
+	// approach it.
+	int32 max_steps = 9;
+
+	// The most model turns this agent's THREAD may take, counting the turns it already had. 0 (or absent)
+	// means no automatic continuation: the run stops at max_steps, as it always has.
+	//
+	// A run that reaches max_steps without finishing continues IN THE SAME THREAD while this total allows,
+	// so steps are counted cumulatively under a hard cap and a stuck run cannot go all night unattended.
+	// When the total is reached the run stops with a reason that names both numbers — and the owner can
+	// always continue the thread BY HAND from the Sessions page, because that is a person deciding, not a
+	// loop: this cap is about what happens unattended, not about what is permitted.
+	int32 max_total_steps = 10;
+
+	// How long one run of this agent may take, in seconds. 0 (or absent) means the engine's own value
+	// (RUNDEADLINESECONDS in esengine.cfg, default 900), so nothing changes the moment this ships.
+	//
+	// ⚠️ The deadline is NOT plain wall clock: time a run spends WAITING is credited back onto it, so a step
+	// that parks the run does not spend its budget. That is what the cap below is for.
+	int32 run_deadline_seconds = 11;
+
+	// The absolute ceiling on this agent's THREAD, over the top of the deadline and across continuations,
+	// because the deadline is exempt while a run waits and is extended at every chunk boundary. 0 (or absent)
+	// means the engine's own value (RUNWALLCAPSECONDS, default 3600).
+	//
+	// ⚠️ Never below the deadline: a cap under the deadline would stop a run before its own deadline could,
+	// which reads as a bug in an agent that was working correctly.
+	int32 run_wall_cap_seconds = 12;
+
+	// The most tool calls that may fail in a row before this agent's run stops. 0 (or absent) means the
+	// engine's default (3), so nothing changes the moment this ships.
+	//
+	// ⚠️ Per agent because a failure is not always a fault: an agent iterating on a BUILD produces a run of
+	// non-zero exits that is the information it is working ON. One number for the roster ends exactly the loop
+	// the guard is least needed for — it stopped the CTO mid-job at three exit 1s while it was fixing C++
+	// compile errors. An agent that must survive a legitimate failure loop raises this; nothing else changes.
+	int32 max_consecutive_failures = 13;
+
+	// The agents THIS agent may hand work to, by id. Empty (or absent) means it may dispatch nobody.
+	//
+	// ⚠️ Per agent, not one list for the engine, because that is what makes the direction of a dispatch a
+	// property of the two agents rather than of an edit to a config file. The CTO's list names its team; the
+	// Operations Officer's names the CTO. Nothing declared means nothing reachable — the same rule the estate
+	// uses for host names — and a name that is not on the caller's own list is refused whether or not it is
+	// dispatchable by somebody else. There is no cycle guard: two agents that each name the other can dispatch
+	// each other, and keeping that sensible is the owner's job, not the engine's.
+	repeated string dispatchable_agent_ids = 14;
+}
+
+message AgentList{
+	repeated Agent agents = 1;
+}

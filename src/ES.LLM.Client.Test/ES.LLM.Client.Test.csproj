@@ -1,0 +1,33 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ProduceReferenceAssembly>True</ProduceReferenceAssembly>
+    <GenerateDocumentationFile>False</GenerateDocumentationFile>
+    <Configurations>Debug;Release</Configurations>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ES.LLM.Client\ES.LLM.Client.csproj" />
+    <ProjectReference Include="..\ES.LLM.RpcWrapper\ES.LLM.RpcWrapper.csproj" />
+    <ProjectReference Include="..\ES.LLM.Shared\ES.LLM.Shared.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="Stef.ModelContextProtocol.SemanticKernel" Version="0.9.0" />
+  </ItemGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+
+    <!--Copy to the Docker deployment-->
+    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\LLMProxyTest\src\ /qsekiy" />
+
+  </Target>
+</Project>

@@ -1,0 +1,126 @@
+/* The phone shell: a bottom tab bar, a left rail on anything wide enough to be a tablet.
+   Only the chrome lives here — the pages are the console's, styled by ES.Central.Ui's site.css. */
+
+:root {
+    --shell-h: 56px;
+}
+
+/* The Blazor view fills the window; the bar sits on top of it rather than pushing it. */
+html, body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+#app {
+    height: 100%;
+}
+
+.shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+.shell-main {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    /* Clears the tab bar and the home indicator: a last row hidden behind the bar is unusable. */
+    padding-bottom: calc(var(--shell-h) + env(safe-area-inset-bottom, 0px));
+}
+
+.shell-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--shell-h);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    display: flex;
+    background: #14161a;
+    border-top: 1px solid #2a2e35;
+    z-index: 50;
+}
+
+.shell-tab {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 11px;
+    line-height: 1.1;
+    color: #8b939f;
+    text-decoration: none;
+    /* 48px of height is the minimum thumb target; the label is the whole target, not just the glyph. */
+    padding: 6px 2px;
+}
+
+.shell-tab.on {
+    color: #e8eaed;
+    font-weight: 600;
+}
+
+.shell-tab .dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+}
+
+/* Tablet: the same five destinations as a rail, and the content is no longer under a bar. */
+@media (min-width: 900px) {
+    .shell {
+        flex-direction: row;
+    }
+
+    .shell-tabs {
+        position: static;
+        flex-direction: column;
+        width: 108px;
+        height: 100%;
+        border-top: 0;
+        border-right: 1px solid #2a2e35;
+        padding-top: 12px;
+    }
+
+    .shell-tab {
+        flex: 0 0 auto;
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 8px;
+        font-size: 13px;
+        padding: 12px;
+    }
+
+    .shell-main {
+        padding-bottom: 0;
+    }
+}
+
+/* The Routines failure count. Sits on the tab, not in the page: it is the reason to go there. */
+.tab-badge {
+    position: absolute;
+    margin-left: 22px;
+    margin-top: -14px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: #c0392b;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+}
+
+.shell-tab {
+    position: relative;
+}

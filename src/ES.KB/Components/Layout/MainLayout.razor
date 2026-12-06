@@ -1,0 +1,25 @@
+@inherits LayoutComponentBase
+
+<div class="wrap">
+    <header>
+        <img class="seal-mark" src="assets/wax-seal.png" alt="" />
+        <div>
+            <a class="brand" href="/">FeFilings knowledge base</a>
+            <p class="sub">The business KB — the same ledger the board is kept in.</p>
+        </div>
+        <nav>
+            <a href="/">Search</a>
+            <a href="/new">New document</a>
+            <a href="/browse">Browse</a>
+            <a href="/changes">Changes</a>
+        </nav>
+    </header>
+
+    <main>
+        @Body
+    </main>
+
+    <footer>
+        <span>Read-only unless the write switch is on.</span>
+    </footer>
+</div>
