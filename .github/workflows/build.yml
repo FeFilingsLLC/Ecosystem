@@ -1,0 +1,32 @@
+name: build
+
+# Everything in Ecosystem restores `FeCore` from nuget.org, so this job is also the standing proof that an
+# outside contributor can clone the repository and build it with nothing but a .NET SDK.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore Ecosystem.sln
+
+      - name: Build
+        run: dotnet build Ecosystem.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Ecosystem.sln -c Release --no-build --logger "console;verbosity=normal"
