@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -12,11 +12,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="FeCore" Version="1.0.1" />
     <!-- FeWin is a Windows-only package and no test here uses it: EngineTestContext deliberately
          wires the Linux implementations (LinuxLogger / LinuxRegistry / LinuxFileSystem). Left
          unconditional it fails to restore on Linux and takes the whole suite with it. -->
-    <PackageReference Include="FeWin" Version="1.0.0.0" Condition="'$(OS)' == 'Windows_NT'" />
+    <PackageReference Include="FeWin" Version="1.0.1" Condition="'$(OS)' == 'Windows_NT'" />
     <PackageReference Include="Google.Protobuf" Version="3.34.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

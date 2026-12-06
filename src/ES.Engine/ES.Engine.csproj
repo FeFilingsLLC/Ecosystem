@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
@@ -9,7 +9,7 @@
 
   <!--Third Party-->
   <ItemGroup>
-    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="FeCore" Version="1.0.1" />
     <PackageReference Include="Google.Protobuf" Version="3.34.1" />
     <!-- ⚠️ The NATIVE package, kept deliberately: ESEngineClient wires up
          Grpc.Core.Logging, which lives here and not in Grpc.Core.Api. The gRPC stack moved to

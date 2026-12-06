@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FeCore" Version="1.0.0.0" GeneratePathProperty="true" />
+    <PackageReference Include="FeCore" Version="1.0.1" GeneratePathProperty="true" />
     <PackageReference Include="Stef.ModelContextProtocol.SemanticKernel" Version="0.9.0" />
     <!-- System.Text.Json comes in transitively (Corvus.Json -> >= 10.0.1); pinning an
          older version here trips NU1605 (package downgrade, warning-as-error). -->
