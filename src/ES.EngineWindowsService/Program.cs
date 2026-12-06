@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Fe.Core;
 using Fe.Core.ClassFactory;
@@ -12,7 +12,7 @@ using Fe.Environment;
 using Serilog.Core;
 using System;
 using Fe.TypeResolution;
-using Fe.Win;
+using esengineWindowsService.Platform;
 
 namespace esengineWindowsService
 {
