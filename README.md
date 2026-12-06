@@ -61,12 +61,16 @@ dotnet build Ecosystem.sln -c Release      # 42 projects
 dotnet test  Ecosystem.sln -c Release      # 832 tests
 ```
 
-Two projects are in the tree but **not** in the solution, because neither builds on a plain SDK:
+One project is in the tree but **not** in the solution:
 
-| Project | Why it is out | Build it with |
+| Project | Why | Build it with |
 |---|---|---|
 | `src/ES.Engine.CenterConsole` | targets `net8.0-android34.0`; needs the `android` workload | `dotnet workload install android`, then build the project directly |
-| `src/ES.EngineWindowsService` | needs the `FeWin` package, not published yet | build `FeCore` first (see below) |
+
+The Windows service **is** in the solution and compiles on any runner: it targets `net8.0-windows` with
+`EnableWindowsTargeting`, so Linux CI catches a compile break even though the binary only runs on Windows.
+It used to depend on `FeWin` (.NET Framework 4.8); that dependency is gone and the three Windows platform
+classes it used now live in `src/ES.EngineWindowsService/Platform/`.
 
 **FeCore is consumed as the `FeCore` package**, not as a project: every project declares
 `<PackageReference Include="FeCore" Version="1.0.0.0" />`. Until those packages are on a feed you can
