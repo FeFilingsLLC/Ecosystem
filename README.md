@@ -44,6 +44,12 @@ start, behind a TLS gate:
 | `8443` | Project board | the board's own bearer token |
 | `8444` | Knowledge base | HTTP basic auth at the gate |
 
+`ES.Vault` is the document-records service: an S3-compatible bucket, a catalog of everything filed with
+a SHA-256 per document, removal that moves to `_trash/` rather than deleting, and a `/verify` that proves
+the bytes are still the bytes filed. Its **folders are data**, kept in the bucket at
+`_folders/folders.json` and created or removed through `/folders` or over the API — a deployment's filing
+scheme is not compiled into the code.
+
 The three gRPC services (engine `9797`, routine manager `59797`, LLM proxy `59898`) are **not published**
 — they have no authentication of their own and the engine's tools are arbitrary code execution as the
 service user. Inside a stack they are reachable only by their compose siblings; across a machine boundary

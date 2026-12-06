@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- The CONFIGURATION selects the RID, so a deploy is one flag and cannot be got wrong: a
+         `-c Release` publish emits a linux-x64 apphost that dies `status=203/EXEC` on the target host. -->
+    <RuntimeIdentifier Condition="'$(Configuration)'=='Debug'">linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Configuration)'=='Release'">linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Configuration)'=='RaspPi4Service'">linux-arm64</RuntimeIdentifier>
+
+    <SelfContained>true</SelfContained>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Configurations>Debug;Release;RaspPi4Service</Configurations>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <RootNamespace>ES.Vault</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The estate's S3 client. 0.0.3.34 is the first version whose listing, streamed get and
+         download are correct — see Fe.S3Client. -->
+    <PackageReference Include="FeCore" Version="1.0.0.0" />
+
+    <!-- ⚠️ Required EXPLICITLY. FeCore's package bundles its assemblies as loose files rather than
+         declaring NuGet dependencies, so nothing pulls the libraries those assemblies need at run
+         time — and Fe.Linux's registry loads Google.Protobuf the moment FeCore's components are
+         registered. Without this line the service dies at start-up with
+         `Could not load file or assembly 'Google.Protobuf'`, thrown from a static path that names
+         nothing about this project. Pinned to the same version the other services use. -->
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+
+    <!-- Same reason, same shape: the S3 client's own assembly needs AWSSDK.S3 at run time and FeCore
+         does not declare it. Pinned to what Fe.S3Client itself references, so the client and its
+         transport cannot drift apart. This one DOES bring AWSSDK.Core with it, because AWSSDK.S3 is
+         a real NuGet package with declared dependencies. -->
+    <PackageReference Include="AWSSDK.S3" Version="4.0.19.4" />
+  </ItemGroup>
+
+</Project>
