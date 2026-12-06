@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
@@ -28,7 +28,6 @@
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
     
     <!--Copy build to the test suite folder for the TestSuite Docker container-->
-    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\TestSuite\src\ /qsekiy" />
     
   </Target>
 

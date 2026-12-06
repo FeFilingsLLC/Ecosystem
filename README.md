@@ -52,6 +52,30 @@ they belong behind a mutual-TLS listener, which the proxy already provides.
 One state directory means one engine: the engine's SQLite (WAL) and its JSON session files assume a
 single writer. Do not scale these services.
 
+## Building
+
+.NET **8 SDK**, any platform:
+
+```bash
+dotnet build Ecosystem.sln -c Release      # 42 projects
+dotnet test  Ecosystem.sln -c Release      # 832 tests
+```
+
+Two projects are in the tree but **not** in the solution, because neither builds on a plain SDK:
+
+| Project | Why it is out | Build it with |
+|---|---|---|
+| `src/ES.Engine.CenterConsole` | targets `net8.0-android34.0`; needs the `android` workload | `dotnet workload install android`, then build the project directly |
+| `src/ES.EngineWindowsService` | needs the `FeWin` package, not published yet | build `FeCore` first (see below) |
+
+**FeCore is consumed as the `FeCore` package**, not as a project: every project declares
+`<PackageReference Include="FeCore" Version="1.0.0.0" />`. Until those packages are on a feed you can
+reach, a clean clone will fail to restore. That is the current blocker on "clone and build", and it is
+tracked in `docs/tiered-deployment.md` §11.
+
+Assemblies are **unsigned** here. The private tree signs with a key that lives outside it; a public
+repository cannot carry a private signing key.
+
 ## Contributing
 
 `main` is protected: changes arrive as pull requests, not direct pushes. See

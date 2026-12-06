@@ -788,8 +788,11 @@ namespace ES.Engine.Service
                 if (target == null)
                     return "curl wants a URL";
 
-                if (!Regex.IsMatch(target, @"^https?://(192\.168\.1\.\d{1,3}|127\.0\.0\.1|localhost)([:/]|$)",
-                                    RegexOptions.IgnoreCase))
+                // Any PRIVATE network, not one subnet: the estate is the operator's, and a probe is
+                // allowed where it can reach a host the operator already controls. Loopback included.
+                if (!Regex.IsMatch(target,
+                        @"^https?://(127\.0\.0\.1|localhost|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})([:/]|$)",
+                        RegexOptions.IgnoreCase))
                     return "a probe reaches the estate, not the internet";
             }
 

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
@@ -27,7 +27,6 @@
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
 
     <!--Copy to the Docker deployment-->
-    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\LLMProxyTest\src\ /qsekiy" />
 
   </Target>
 </Project>

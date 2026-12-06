@@ -200,18 +200,25 @@ public class PortedBehaviourTests
     [Fact]
     public void Tier_order_is_the_list_when_given_and_the_single_id_otherwise()
     {
+        // KbAskSettings persists its overrides beside the corpus, so the test gives it somewhere
+        // writable instead of the container path KbOptions defaults to (/kb).
+        string root = Path.Combine(Path.GetTempPath(), "kb-tier-" + Guid.NewGuid().ToString("N"));
+
         var listed = new KbOptions
         {
+            Root = root,
             AskConnectionIds = new List<string> { "evo", "openrouter-a", "openrouter-b" },
         };
-        using (var c = new ES.KB.Llm.LlmProxyAskClient(listed))
+        using (var c = new ES.KB.Llm.LlmProxyAskClient(listed, new KbAskSettings(listed)))
             Assert.Equal(new[] { "evo", "openrouter-a", "openrouter-b" }, c.Tiers());
 
-        var single = new KbOptions { AskConnectionId = "only" };
-        using (var c = new ES.KB.Llm.LlmProxyAskClient(single))
+        var single = new KbOptions { Root = root, AskConnectionId = "only" };
+        using (var c = new ES.KB.Llm.LlmProxyAskClient(single, new KbAskSettings(single)))
             Assert.Equal(new[] { "only" }, c.Tiers());
 
-        using (var c = new ES.KB.Llm.LlmProxyAskClient(new KbOptions()))
+        var empty = new KbOptions { Root = root };
+
+        using (var c = new ES.KB.Llm.LlmProxyAskClient(empty, new KbAskSettings(empty)))
             Assert.Empty(c.Tiers());
     }
 

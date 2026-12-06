@@ -21,7 +21,7 @@ namespace ES.Routine.TaskHandlers.CollectTask
     /// to concatenate text.
     ///
     /// <code>
-    /// Collect Into   CollectFrom=KbVerifyFrontDoor,KbVerifyOrin,KbVerifyEngineHost
+    /// Collect Into   CollectFrom=KbVerifyFrontDoor,KbVerifyKbHost,KbVerifyEngineHost
     ///                CollectFormat=sections
     ///                CollectOutputKey=KbVerifyDigest
     ///                CollectNotify=Owner
@@ -40,7 +40,7 @@ namespace ES.Routine.TaskHandlers.CollectTask
     ///
     /// ⚠️ <b>Five steps writing one key is not five values.</b> The tape keeps one pair per key, so five host
     /// steps that all write <c>KbVerifyResult</c> leave only the last one. Name the values distinctly per step
-    /// (<c>KbVerifyOrin</c>, <c>KbVerifyEngineHost</c>, …) and collect the names.
+    /// (<c>KbVerifyKbHost</c>, <c>KbVerifyEngineHost</c>, …) and collect the names.
     /// </summary>
     public class CollectTaskHandler : IRoutineTaskHandler
     {
@@ -253,7 +253,7 @@ namespace ES.Routine.TaskHandlers.CollectTask
             if (raw.Length == 0)
             {
                 error = $"{FROM_PARAM} is required and was empty. Name the values to gather "
-                        + "(e.g. CollectFrom=KbVerifyOrin,KbVerifyEngineHost, or CollectFrom=children after a "
+                        + "(e.g. CollectFrom=KbVerifyKbHost,KbVerifyEngineHost, or CollectFrom=children after a "
                         + "ForEach Over step).";
 
                 return false;

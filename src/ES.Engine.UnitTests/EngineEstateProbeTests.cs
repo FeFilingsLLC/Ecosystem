@@ -14,7 +14,7 @@ namespace ES.Engine.UnitTests
     public class EngineEstateProbeTests
     {
         private const string Declared =
-            "optiplex-two=192.0.2.109,orin-nano=192.0.2.72,pi-one=192.0.2.114,pi-two=192.0.2.73";
+            "optiplex-two=10.11.12.109,orin-nano=10.11.12.72,pi-one=10.11.12.114,pi-two=10.11.12.73";
 
         // ---------------------------------------------------------------- the reads that must work
 
@@ -42,7 +42,7 @@ namespace ES.Engine.UnitTests
         [InlineData("sudo -n journalctl -u esengine -n 20")]
         [InlineData("sudo -n ss -lntp")]
         [InlineData("sudo -n nginx -t")]
-        [InlineData("curl -s http://192.0.2.72:8707/search?q=nginx")]
+        [InlineData("curl -s http://10.11.12.72:8707/search?q=nginx")]
         public void A_read_only_probe_is_allowed(string command)
         {
             Assert.Null(EngineEstate.Refuse(command));
@@ -155,14 +155,14 @@ namespace ES.Engine.UnitTests
         {
             Assert.True(EngineEstate.Resolve(Declared, "optiplex-two", out string name, out string address, out _));
             Assert.Equal("optiplex-two", name);
-            Assert.Equal("192.0.2.109", address);
+            Assert.Equal("10.11.12.109", address);
         }
 
         [Fact]
         public void Host_names_are_case_insensitive_and_survive_spacing()
         {
             Assert.True(EngineEstate.Resolve(Declared, "  ORIN-NANO ", out _, out string address, out _));
-            Assert.Equal("192.0.2.72", address);
+            Assert.Equal("10.11.12.72", address);
         }
 
         [Fact]
@@ -178,7 +178,7 @@ namespace ES.Engine.UnitTests
         {
             // The point of naming is that the model chooses from the owner's list. A model that can
             // type addresses can reach anything on the network.
-            Assert.False(EngineEstate.Resolve(Declared, "192.0.2.109", out _, out _, out string error));
+            Assert.False(EngineEstate.Resolve(Declared, "10.11.12.109", out _, out _, out string error));
             Assert.Contains("is an address", error);
         }
 
@@ -194,13 +194,13 @@ namespace ES.Engine.UnitTests
         public void A_malformed_entry_does_not_become_a_host()
         {
             Assert.Empty(EngineEstate.ParseHosts("nonsense"));
-            Assert.Empty(EngineEstate.ParseHosts("=192.0.2.9"));
+            Assert.Empty(EngineEstate.ParseHosts("=10.11.12.9"));
             Assert.Empty(EngineEstate.ParseHosts("pi-two="));
 
             // The good half of a bad list still works.
-            var hosts = EngineEstate.ParseHosts("nonsense,pi-two=192.0.2.73");
+            var hosts = EngineEstate.ParseHosts("nonsense,pi-two=10.11.12.73");
             Assert.Single(hosts);
-            Assert.Equal("192.0.2.73", hosts["pi-two"]);
+            Assert.Equal("10.11.12.73", hosts["pi-two"]);
         }
     }
 }
