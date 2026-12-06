@@ -18,23 +18,11 @@
 name: ecosystem
 
 x-build: &build
-  # The context is the REPO ROOT: the image build needs .github/scripts and
-  # Dev/VS2022, which sit three levels above this file.
-  #
-  # ⚠️ THREE dots, not four. `../../../..` resolved one level ABOVE the repository (the owner
-  # directory, holding SB/ and FeCore/ side by side), and the build died on
-  # `lstat <parent>/Dev: no such file or directory` before the first layer — measured 2026-11-12
-  # building this release. FECORE_PATH below is a sibling of the repo, so IT keeps three dots.
-  context: ../../..
-  dockerfile: Dev/Docker/EcoScratch/Dockerfile
-  additional_contexts:
-    # FeCore is a private repo. It is passed as a build context, never cloned
-    # inside the image, so no token can end up in a layer.
-    #
-    # ⚠️ FOUR dots: FeCore is a SIBLING of the repository (…/FeFilings/{SB,FeCore}), and the compose
-    # file is three levels inside it. With three dots this resolved to <repo>/FeCore, which does not
-    # exist in any layout this repo is checked out in — measured 2026-11-12.
-    fecore: ${FECORE_PATH:-../../../../FeCore}
+  # The context is the REPOSITORY ROOT – one level above this file. The image needs src/ and
+  # docker/, and FeCore arrives as a package from nuget.org during restore, so there is no second
+  # build context and no sibling checkout to reach.
+  context: ..
+  dockerfile: docker/Dockerfile
 
 x-service: &service
   restart: unless-stopped
@@ -51,8 +39,8 @@ services:
     build:
       <<: *build
       target: seed
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-seed:${TAG:-prod}
-    container_name: ecoscratch-seed
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-seed:${TAG:-prod}
+    container_name: ecosystem-seed
     restart: "no"
     networks: [harness]
     volumes:
@@ -68,8 +56,8 @@ services:
     build:
       <<: *build
       target: llmproxy
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-llmproxy:${TAG:-prod}
-    container_name: ecoscratch-llmproxy
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-llmproxy:${TAG:-prod}
+    container_name: ecosystem-llmproxy
     depends_on:
       seed: { condition: service_completed_successfully }
     expose: ["59898"]
@@ -99,8 +87,8 @@ services:
         # 1 = ripgrep, jq, node and JDK 21 in the engine, so an agent can inventory a repository and
         # build a mod. ON by default here: reading other people's code is what this stack is for.
         WITH_REPO_TOOLS: ${WITH_REPO_TOOLS:-1}
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-esengine:${TAG:-prod}
-    container_name: ecoscratch-esengine
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-esengine:${TAG:-prod}
+    container_name: ecosystem-esengine
     depends_on:
       seed: { condition: service_completed_successfully }
       llmproxy: { condition: service_started }
@@ -146,8 +134,8 @@ services:
     build:
       <<: *build
       target: esroutine
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-esroutine:${TAG:-prod}
-    container_name: ecoscratch-esroutine
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-esroutine:${TAG:-prod}
+    container_name: ecosystem-esroutine
     depends_on:
       seed: { condition: service_completed_successfully }
     expose: ["59797"]
@@ -177,8 +165,8 @@ services:
     build:
       <<: *build
       target: eskb
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-eskb:${TAG:-prod}
-    container_name: ecoscratch-eskb
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-eskb:${TAG:-prod}
+    container_name: ecosystem-eskb
     depends_on:
       seed: { condition: service_completed_successfully }
     expose: ["8711"]
@@ -207,8 +195,8 @@ services:
     build:
       <<: *build
       target: escentral
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-escentral:${TAG:-prod}
-    container_name: ecoscratch-escentral
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-escentral:${TAG:-prod}
+    container_name: ecosystem-escentral
     depends_on:
       esengine: { condition: service_started }
       esroutine: { condition: service_started }
@@ -245,8 +233,8 @@ services:
     build:
       <<: *build
       target: esprojects
-    image: ${REGISTRY:-ecoscratch-local}/ecoscratch-esprojects:${TAG:-prod}
-    container_name: ecoscratch-esprojects
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-esprojects:${TAG:-prod}
+    container_name: ecosystem-esprojects
     depends_on:
       seed: { condition: service_completed_successfully }
     expose: ["59796"]
@@ -268,10 +256,38 @@ services:
       retries: 5
       start_period: 20s
 
+  # ---- document records: the vault, over an S3-compatible store ----
+  # ⚠️ Nothing about the filing scheme lives in this file: folders, the catalog and every document
+  # are objects in the bucket, so a redeploy cannot renumber or lose what was filed. The store is
+  # whatever VAULT_STORE_URL points at; credentials come from ./secrets/objectstore.env.
+  vault:
+    <<: *service
+    build:
+      <<: *build
+      target: vault
+    image: ${REGISTRY:-ecosystem-local}/ecosystem-vault:${TAG:-prod}
+    container_name: ecosystem-vault
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    expose: ["8720"]
+    volumes:
+      - ./secrets:/home/agent/.secrets:ro
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8720
+      VAULT_BUCKET: ${VAULT_BUCKET:-documents}
+      VAULT_STORE_URL: ${VAULT_STORE_URL:-http://objectstore:9000}
+      VAULT_BRAND: ${VAULT_BRAND:-Document vault}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8720"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   # ---- the gate: the console's only door. Not started by a plain `up`. ----
   nginx:
     image: nginx:stable-alpine
-    container_name: ecoscratch-gate
+    container_name: ecosystem-gate
     profiles: ["tls"]
     restart: unless-stopped
     depends_on:

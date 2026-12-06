@@ -1,0 +1,7 @@
+# The build context is the repository root; nothing here belongs in a layer.
+.git
+.github
+**/bin
+**/obj
+**/*.user
+docs

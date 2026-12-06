@@ -1,0 +1,79 @@
+name: images
+
+# Builds the container images from this repository — the thing that makes a deployment here possible at
+# all. Before this workflow the images were built on one machine from a private tree and shipped as
+# tarballs; now a tag produces images in GHCR that any host can pull.
+#
+# Pull requests build every target and push nothing, so a broken Dockerfile is caught before it merges.
+# A `v*` tag builds and publishes them.
+#
+# ⚠️ The build restores FeCore from nuget.org. That is deliberate: the image must contain the same
+# library the test job exercised, not a copy compiled from a sibling checkout.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [seed, llmproxy, esengine, esroutine, eskb, escentral, esprojects, vault]
+    steps:
+      - uses: actions/checkout@v4
+
+      # GHCR requires a lower-case path; the owner is FeFilingsLLC.
+      - name: Image name
+        id: name
+        run: |
+          set -euo pipefail
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "repo=${owner}/ecosystem-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags
+        id: tags
+        run: |
+          set -euo pipefail
+          base="${{ env.REGISTRY }}/${{ steps.name.outputs.repo }}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            echo "list=${base}:${version},${base}:latest" >> "$GITHUB_OUTPUT"
+          else
+            # A pull request builds but does not publish; the tag is only for the build cache key.
+            echo "list=${base}:pr-${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: ${{ matrix.target }}
+          # Push on main and on a tag; never from a pull request.
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          provenance: false
