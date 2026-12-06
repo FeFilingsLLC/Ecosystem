@@ -26,15 +26,15 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void It_gathers_the_named_values_into_one_document()
         {
-            Configuration tape = Tape("KbVerifyOrin", "CONFIRMED", "KbVerifyEngineHost", "CONFIRMED",
+            Configuration tape = Tape("KbVerifyKbHost", "CONFIRMED", "KbVerifyEngineHost", "CONFIRMED",
                                       "KbVerifyFrontDoor", "STALE",
-                                      "CollectFrom", "KbVerifyOrin,KbVerifyEngineHost,KbVerifyFrontDoor");
+                                      "CollectFrom", "KbVerifyKbHost,KbVerifyEngineHost,KbVerifyFrontDoor");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
 
             string document = Value(tape, "Collected");
 
-            Assert.Contains("## KbVerifyOrin", document);
+            Assert.Contains("## KbVerifyKbHost", document);
             Assert.Contains("## KbVerifyEngineHost", document);
             Assert.Contains("## KbVerifyFrontDoor", document);
             Assert.Contains("STALE", document);
@@ -67,11 +67,11 @@ namespace ES.Routine.UnitTests
             // The use case this exists for: five steps, five DISTINCT result names, one thing to read.
             Configuration tape = Tape(
                 "KbVerifyFrontDoor", "CONFIRMED — 3 claims checked",
-                "KbVerifyOrin", "CONFIRMED — 5 claims checked",
+                "KbVerifyKbHost", "CONFIRMED — 5 claims checked",
                 "KbVerifyEngineHost", "CONFIRMED — 2 claims checked",
                 "KbVerifyChecker", "CONFIRMED — 1 claim checked",
-                "KbVerifyEvoX2", "NOT CHECKED — host unreachable",
-                "CollectFrom", "KbVerifyFrontDoor,KbVerifyOrin,KbVerifyEngineHost,KbVerifyChecker,KbVerifyEvoX2");
+                "KbVerifyInferenceHost", "NOT CHECKED — host unreachable",
+                "CollectFrom", "KbVerifyFrontDoor,KbVerifyKbHost,KbVerifyEngineHost,KbVerifyChecker,KbVerifyInferenceHost");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
 
@@ -79,7 +79,7 @@ namespace ES.Routine.UnitTests
 
             Assert.Equal("5", Value(tape, "CollectCount"));
 
-            foreach (string host in new[] { "host-a", "host-b", "host-c", "host-d", "EvoX2" })
+            foreach (string host in new[] { "FrontDoor", "KbHost", "EngineHost", "Checker", "InferenceHost" })
                 Assert.Contains("## KbVerify" + host, document);
         }
 
@@ -103,19 +103,19 @@ namespace ES.Routine.UnitTests
         {
             // The most dangerous artifact this estate could produce is a digest that quietly drops the host that
             // produced nothing. It is left out — and it is named, and counted.
-            Configuration tape = Tape("KbVerifyOrin", "CONFIRMED", "KbVerifyEvoX2", "",
-                                      "CollectFrom", "KbVerifyOrin,KbVerifyEvoX2");
+            Configuration tape = Tape("KbVerifyKbHost", "CONFIRMED", "KbVerifyInferenceHost", "",
+                                      "CollectFrom", "KbVerifyKbHost,KbVerifyInferenceHost");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
 
             string document = Value(tape, "Collected");
 
-            Assert.Contains("## KbVerifyOrin", document);
-            Assert.Contains("not shown (empty): KbVerifyEvoX2", document);
+            Assert.Contains("## KbVerifyKbHost", document);
+            Assert.Contains("not shown (empty): KbVerifyInferenceHost", document);
 
             Assert.Equal("1", Value(tape, "CollectCount"));
             Assert.Equal("1", Value(tape, "CollectOmitted"));
-            Assert.Contains("KbVerifyEvoX2", Value(tape, "CollectVerdict"));
+            Assert.Contains("KbVerifyInferenceHost", Value(tape, "CollectVerdict"));
         }
 
         [Fact]
@@ -162,18 +162,18 @@ namespace ES.Routine.UnitTests
         public void The_json_format_is_actually_json()
         {
             // Parsed, not eyeballed: the format exists so something else can read it.
-            Configuration tape = Tape("KbVerifyOrin", "CONFIRMED\nsecond line", "KbVerifyEvoX2", "",
-                                      "CollectFrom", "KbVerifyOrin,KbVerifyEvoX2",
+            Configuration tape = Tape("KbVerifyKbHost", "CONFIRMED\nsecond line", "KbVerifyInferenceHost", "",
+                                      "CollectFrom", "KbVerifyKbHost,KbVerifyInferenceHost",
                                       "CollectFormat", "json");
 
             Assert.True(Handler.ExecuteTask("Collect Into", tape));
 
             using JsonDocument parsed = JsonDocument.Parse(Value(tape, "Collected"));
 
-            Assert.Equal("CONFIRMED\nsecond line", parsed.RootElement.GetProperty("KbVerifyOrin").GetString());
+            Assert.Equal("CONFIRMED\nsecond line", parsed.RootElement.GetProperty("KbVerifyKbHost").GetString());
 
             // ⚠️ And it says what was left out, in the machine-readable one too.
-            Assert.Equal("KbVerifyEvoX2",
+            Assert.Equal("KbVerifyInferenceHost",
                          parsed.RootElement.GetProperty("_not_shown_empty")[0].GetString());
         }
 
@@ -220,12 +220,12 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void A_name_that_is_not_on_the_tape_is_a_defect()
         {
-            Configuration tape = Tape("KbVerifyOrin", "CONFIRMED", "CollectFrom", "KbVerifyOrin,KbVerifyEvoX2");
+            Configuration tape = Tape("KbVerifyKbHost", "CONFIRMED", "CollectFrom", "KbVerifyKbHost,KbVerifyInferenceHost");
 
             Assert.False(Handler.ExecuteTask("Collect Into", tape));
 
-            Assert.Contains("KbVerifyEvoX2", Value(tape, "RunMessage"));
-            Assert.Contains("KbVerifyOrin", Value(tape, "RunMessage"));   // names what the run DOES hold
+            Assert.Contains("KbVerifyInferenceHost", Value(tape, "RunMessage"));
+            Assert.Contains("KbVerifyKbHost", Value(tape, "RunMessage"));   // names what the run DOES hold
         }
 
         [Fact]

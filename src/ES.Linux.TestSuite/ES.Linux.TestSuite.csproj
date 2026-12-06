@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="FeCore" Version="1.0.1" />
     <PackageReference Include="Google.Protobuf" Version="3.34.1" />
   </ItemGroup>
 
@@ -28,7 +28,6 @@
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
     
     <!--Copy build to the test suite folder for the TestSuite Docker container-->
-    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\TestSuite\src\ /qsekiy" />
     
   </Target>
 

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
@@ -20,14 +20,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="FeCore" Version="1.0.1" />
     <PackageReference Include="Stef.ModelContextProtocol.SemanticKernel" Version="0.9.0" />
   </ItemGroup>
 
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
 
     <!--Copy to the Docker deployment-->
-    <Exec Command="xcopy $(OutputPath) .\..\..\Docker\Ecosystem\LLMProxyTest\src\ /qsekiy" />
 
   </Target>
 </Project>

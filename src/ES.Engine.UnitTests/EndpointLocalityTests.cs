@@ -23,7 +23,7 @@ namespace ES.Engine.UnitTests
         [InlineData("10.0.0.5")]              // 10/8
         [InlineData("172.16.4.4")]            // 172.16/12 — the low edge
         [InlineData("172.31.255.254")]        // …and the high edge
-        [InlineData("192.0.2.111")]         // the inference host, where the LAN model runs
+        [InlineData("10.11.12.13")]         // the inference host, where the LAN model runs
         [InlineData("169.254.10.10")]         // link-local
         [InlineData("127.0.0.1")]             // loopback
         [InlineData("::1")]                   // v6 loopback
@@ -75,9 +75,9 @@ namespace ES.Engine.UnitTests
         // ---- the two real connections in the estate --------------------------
 
         [Fact]
-        public void The_lan_model_on_the_EVO_X2_is_local()
+        public void A_lan_model_endpoint_is_local()
         {
-            Assert.True(EndpointLocality.IsLocalEndpoint("http://192.0.2.111:11434/v1/chat/completions"));
+            Assert.True(EndpointLocality.IsLocalEndpoint("http://10.11.12.13:11434/v1/chat/completions"));
         }
 
         [Fact]
