@@ -61,6 +61,12 @@ jobs:
           set -euo pipefail
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo "repo=${owner}/ecosystem-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+          # ⚠️ The cache scope includes the ref. With one scope per target, a pull-request run and a
+          # main run wrote and read the same blobs concurrently and one of them died importing a cache
+          # entry the other had not finished writing ("BlobNotFound"). Costing a rebuild on another
+          # branch is cheaper than costing a release.
+          scope="${{ matrix.target }}-$(echo "${GITHUB_REF_NAME}" | tr '/' '-')"
+          echo "scope=${scope}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -100,6 +106,6 @@ jobs:
           # Push on main and on a tag; never from a pull request.
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.tags.outputs.list }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          cache-from: type=gha,scope=${{ steps.name.outputs.scope }}
+          cache-to: type=gha,mode=max,scope=${{ steps.name.outputs.scope }},ignore-error=true
           provenance: false
