@@ -10,6 +10,10 @@
 #                      is built from it, so use the IP for an EC2 box with no DNS.
 #     --from-bundle    load images/*.tar instead of pulling from a registry (the
 #                      laptop package has them; a cloud host should pull).
+#     --with-repo-tools  also populate the engine's optional toolchain (ripgrep, jq, node, JDK 21) into
+#                      the ecosystem-engine-tools volume. Needs the tools image — present in the bundle
+#                      only if it was added, otherwise pulled from the registry. Without it the engine
+#                      runs lean and an agent that needs to compile code says so.
 #     --tag            image tag (default: prod)
 #     --gate-user      the console login's user name (default: admin)
 #     --gate-password  the console login's password. Omit and one is generated and
@@ -31,6 +35,7 @@ REGISTRY="${REGISTRY:-ghcr.io/fefilingsllc}"
 GATE_USER="${GATE_USER:-admin}"
 # An environment value wins over the flag's default, so a caller can keep the secret out of argv.
 GATE_PASSWORD="${GATE_PASSWORD:-}"
+WITH_REPO_TOOLS=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -39,6 +44,7 @@ while [ $# -gt 0 ]; do
         --tag)         TAG="${2:?--tag needs a value}"; shift 2 ;;
         --gate-user)     GATE_USER="${2:?--gate-user needs a value}"; shift 2 ;;
         --gate-password) GATE_PASSWORD="${2:?--gate-password needs a value}"; shift 2 ;;
+        --with-repo-tools) WITH_REPO_TOOLS=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -106,6 +112,20 @@ sudo -n chown -R 10001:10001 state secrets config kb repos 2>/dev/null || true
 # chmod as root too: after the chown the directory belongs to 10001, so the
 # invoking user can no longer change its mode ("Operation not permitted").
 sudo -n chmod 700 secrets 2>/dev/null || chmod 700 secrets 2>/dev/null || true
+
+# ---- optional toolchain, BEFORE the engine starts so the volume is ready when it does ----
+if [ "$WITH_REPO_TOOLS" = "1" ]; then
+    echo "== toolchain (optional)"
+    if docker image inspect "${REGISTRY}/ecosystem-tools:${TAG}" >/dev/null 2>&1; then
+        docker compose -f docker-compose.yml --profile tools run --rm engine-tools
+    else
+        echo "!! no ${REGISTRY}/ecosystem-tools:${TAG} locally and this was --from-bundle."
+        echo "   The bundle does not carry the toolchain (it is optional). Either pull it:"
+        echo "     docker pull ${REGISTRY}/ecosystem-tools:${TAG}"
+        echo "   or drop --with-repo-tools and run the engine lean."
+        exit 1
+    fi
+fi
 
 echo "== starting"
 TAG="$TAG" REGISTRY="$REGISTRY" docker compose -f docker-compose.yml --profile tls up -d --remove-orphans

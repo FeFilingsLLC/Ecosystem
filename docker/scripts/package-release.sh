@@ -23,6 +23,11 @@ set -euo pipefail
 OUT="${1:?usage: package-release.sh <out-dir> <version> [source-tag]}"
 VERSION="${2:?usage: package-release.sh <out-dir> <version> [source-tag]}"
 SOURCE_TAG="${3:-prod}"
+# ⚠️ --only ships a DELTA. Services not named keep the image the installation already has: their
+# image file is left out AND their IMAGE_ID_ line is not written, which is exactly what update.sh
+# already treats as "no image in this release, skipped". The saving is the point — an update archive
+# carrying all eight images is 961 MB whether one service changed or eight did.
+ONLY=""
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -30,6 +35,14 @@ ROOT="$(pwd)"
 BUNDLE_REGISTRY="ecosystem-local"
 BUNDLE_TAG="prod"
 SERVICES="llmproxy esengine esroutine escentral esprojects eskb vault seed"
+
+shift 3 2>/dev/null || true
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --only) ONLY="${2:?--only needs a value}"; shift 2 ;;
+        *) echo "!! unknown argument $1" >&2; exit 2 ;;
+    esac
+done
 
 STAGE="$(mktemp -d)"
 NAME="ecosystem-update-$VERSION"
@@ -45,6 +58,7 @@ echo "== exporting images"
     echo "SERVICES=\"$SERVICES\""
 } > "$RELEASE/release.env"
 
+omitted=""
 for service in $SERVICES; do
     # ⚠️ The archive's images are tagged with the RELEASE, not with :prod. Retagging :prod at packaging
     # time would move the very tag an installed stack is running from — the update would appear to have
@@ -52,6 +66,12 @@ for service in $SERVICES; do
     source="$BUNDLE_REGISTRY/ecosystem-$service:$SOURCE_TAG"
     docker image inspect "$source" >/dev/null 2>&1 || source="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
     docker image inspect "$source" >/dev/null 2>&1 || { echo "!! no image for $service — build it first" >&2; exit 1; }
+
+    if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $service "; then
+        omitted="$omitted $service"
+        printf '   %-10s unchanged in this release, not shipped\n' "$service"
+        continue
+    fi
 
     docker tag "$source" "$BUNDLE_REGISTRY/ecosystem-$service:$VERSION"
     image="$BUNDLE_REGISTRY/ecosystem-$service:$VERSION"
@@ -63,6 +83,11 @@ for service in $SERVICES; do
 
     printf '   %-10s %-10s %s\n' "$service" "$(du -h "$RELEASE/images/$service.tar.gz" | cut -f1)" "${image_id:7:12}"
 done
+
+omitted="$(echo $omitted)"
+if [ -n "$omitted" ]; then
+    echo "OMITTED=\"$omitted\"" >> "$RELEASE/release.env"
+fi
 
 cat > "$RELEASE/images/manifest.env" <<ENV
 BUNDLE_REGISTRY=$BUNDLE_REGISTRY
