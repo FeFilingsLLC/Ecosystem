@@ -45,6 +45,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
+          # Full history: deciding which services changed needs the previous tag's tree.
+          fetch-depth: 0
 
       # Eight self-contained .NET images plus their saved tarballs. The runner ships ~14 GB free and
       # several preinstalled toolchains nobody here uses; reclaiming them is the difference between a
@@ -72,6 +74,74 @@ jobs:
           done
           docker pull -q nginx:stable-alpine
 
+      # ⚠️ Which images the UPDATE archive carries. A full set is 961 MB whether one service changed or
+      # eight did, and the box that serves them has a 15 GB disk. A service ships only if a file inside
+      # its own directory changed; anything changed outside every service directory (a shared project,
+      # the Dockerfile, FeCore's version) ships all of them, because that is the honest answer.
+      - name: Which services changed
+        id: changed
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import subprocess, sys
+
+          EXCLUSIVE = {
+              "llmproxy":  ["src/ES.LLMProxy/"],
+              "esengine":  ["src/ES.EngineLinuxService/"],
+              "esroutine": ["src/ES.Routine.Manager.Linux/"],
+              "escentral": ["src/ES.Web.Central/"],
+              "esprojects":["src/ES.Projects/"],
+              "eskb":      ["src/ES.KB/"],
+              "vault":     ["src/ES.Vault/"],
+              "seed":      ["docker/seed/", "docker/skills/"],
+          }
+
+          # Changed files that are inside NO image at all: publishing, packaging, docs. A compose edit or
+          # a new bootstrap flag cannot alter a layer, so it must not drag 961 MB of images along.
+          NEUTRAL = [
+              ".github/", "docs/", "docker/nginx/", "docker/docker-compose.yml",
+              "docker/.env.example", "docker/scripts/package-", "docker/scripts/update.",
+              "docker/scripts/deploy.sh", "docker/scripts/bootstrap-", "docker/scripts/gen-certs.sh",
+              "docker/scripts/check-powershell-encoding.sh", "docker/README.md", "docker/scripts/populate-tools.sh",
+              "docker/RELEASE-NOTES.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "NOTICE",
+          ]
+
+          def tags():
+              out = subprocess.run(["git", "tag", "--sort=-creatordate"], capture_output=True, text=True).stdout
+              return [t for t in out.split() if t.startswith("v")]
+
+          head = tags()[0] if tags() else None
+          older = [t for t in tags() if t != head]
+          if not older:
+              print("only=" + " ".join(EXCLUSIVE))
+              print("why=no previous tag; shipping everything")
+              sys.exit(0)
+
+          prev = older[0]
+          diff = subprocess.run(["git", "diff", "--name-only", prev + "..HEAD"],
+                                capture_output=True, text=True, check=True).stdout.split()
+
+          changed, shared = set(), []
+          for path in diff:
+              hit = [svc for svc, prefixes in EXCLUSIVE.items() if any(path.startswith(p) for p in prefixes)]
+              if hit:
+                  changed.update(hit)
+              elif any(path.startswith(p) or path.endswith("/" + p) for p in NEUTRAL):
+                  continue
+              else:
+                  shared.append(path)
+
+          if shared:
+              print("only=" + " ".join(EXCLUSIVE))
+              print("why=%d file(s) outside every service directory, e.g. %s" % (len(shared), shared[0]))
+          elif changed:
+              print("only=" + " ".join(sorted(changed)))
+              print("why=changed since %s: %s" % (prev, ", ".join(sorted(changed))))
+          else:
+              print("only=none")
+              print("why=nothing changed since %s" % prev)
+          PY
+
       - name: Package
         id: pkg
         run: |
@@ -80,7 +150,7 @@ jobs:
           out="$PWD/dist"
           mkdir -p "$out"
           cd docker
-          bash scripts/package-release.sh "$out" "$v" prod
+          bash scripts/package-release.sh "$out" "$v" prod --only "${{ steps.changed.outputs.only }}"
           TAG="$v" bash scripts/package-bundle.sh "$out" "$v"
           # One checksum file the landing box verifies BEFORE it runs anything from the archive.
           ( cd "$out" && sha256sum -- * > SHA256SUMS )

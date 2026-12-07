@@ -48,7 +48,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [seed, llmproxy, esengine, esroutine, eskb, escentral, esprojects, vault]
+        # tools is the optional engine toolchain; it is published but never bundled.
+        target: [seed, llmproxy, esengine, esroutine, eskb, escentral, esprojects, vault, tools]
     steps:
       - uses: actions/checkout@v4
 

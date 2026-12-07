@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # ============================================================
-# Ecosystem — one Dockerfile, six images.
+# Ecosystem — one Dockerfile, eight images.
 #
 #   target      service                        listens (inside the compose network)
 #   llmproxy    ES.LLMProxy                    59898  gRPC
@@ -10,6 +10,7 @@
 #   esprojects  ES.Projects                    59796  HTTP (never published)
 #   eskb        ES.KB                          8711   HTTP (behind the gate)
 #   vault       ES.Vault                       8720   HTTP (behind the gate)
+#   tools       (volume payload)                —      the optional engine toolchain
 #
 # WHY ONE FILE WITH TARGETS: the restore+publish step below is identical for every
 # service, and six separate Dockerfiles would either repeat it or drift. Each
@@ -105,9 +106,14 @@ EXPOSE 59898
 ENTRYPOINT ["./ES.LLMProxy"]
 
 # ---------- esengine ----------
-# The one image with a toolchain. python3+Pillow resize attachments, poppler and
-# openpyxl serve the document-reader skill, git/ssh serve the Git handler and
-# run_on_host, and `init: true` in compose reaps the children it spawns.
+# ⚠️ The image is LEAN BY DEFAULT and the toolchain is optional. python3+Pillow resize attachments and
+# openpyxl reads spreadsheets — those are small and always useful. ripgrep, jq, node and a JDK 21 are
+# 250 MB of the 379 MB this image used to be, they are only needed on a host whose agent compiles code,
+# and every customer downloads this image whether or not they do.
+#
+# The toolchain lives in a named volume at /opt/tools, populated on demand by `--with-repo-tools` in
+# bootstrap-host.sh (the `engine-tools` image). So it survives `docker compose up --force-recreate`,
+# which installing into a running container would not.
 FROM runtime AS esengine
 
 RUN apt-get update \
@@ -116,50 +122,69 @@ RUN apt-get update \
       git openssh-client curl wget procps coreutils ca-certificates unzip less \
  && rm -rf /var/lib/apt/lists/*
 
-# ---- repository-analysis tooling --------------------------------------------------------------
-# This workspace exists to read other people's code: inventory a legacy repository, diff its API
-# surface against its replacement, and build a mod from a public template. That needs rg and jq
-# (reading), node (front ends), and a JDK 21 for Minecraft/Fabric.
-#
-# ⚠️ Debian bookworm ships JDK 17 only and Fabric 1.21 wants 21, so Temurin is fetched from Adoptium's
-# API — one tarball, ~190 MB, pinned to the architecture of the image being built.
-#
-# WITH_REPO_TOOLS=0 keeps the lean image for a stack that only answers mail and reads the corpus.
-ARG WITH_REPO_TOOLS=1
-RUN if [ "$WITH_REPO_TOOLS" = "1" ]; then \
-        apt-get update \
-     && apt-get install -y --no-install-recommends ripgrep jq nodejs npm tree file \
-     && rm -rf /var/lib/apt/lists/* \
-     && case "$(dpkg --print-architecture)" in \
-            arm64) JDK_ARCH=aarch64 ;; \
-            *)     JDK_ARCH=x64 ;; \
-        esac \
-     && curl -fsSL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/${JDK_ARCH}/jdk/hotspot/normal/eclipse" \
-             -o /tmp/jdk21.tar.gz \
-     && mkdir -p /opt/jdk \
-     && tar xzf /tmp/jdk21.tar.gz -C /opt/jdk --strip-components=1 \
-     && rm /tmp/jdk21.tar.gz \
-     && /opt/jdk/bin/java -version; \
-    fi
-ENV JAVA_HOME=/opt/jdk
-
 COPY --from=build /out/esengine /opt/esharness/esengine
 
-# ⚠️ WITH_ENGINE_SDK=1 copies the SDK in place; the default is OFF because the
-# default roster is not an engineering group — the engineers
-# stay on the Pi. Turn it on when an agent on this host must compile code.
 ARG WITH_ENGINE_SDK=0
 RUN if [ "$WITH_ENGINE_SDK" = "1" ] && [ -d /out/dotnet-sdk ]; then \
         cp -a /out/dotnet-sdk /home/agent/.dotnet; \
         chown -R 10001:10001 /home/agent/.dotnet; \
     fi
-ENV DOTNET_ROOT=/home/agent/.dotnet \
-    PATH=/home/agent/.dotnet:/opt/jdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+ENV JAVA_HOME=/opt/tools/jdk \
+    DOTNET_ROOT=/home/agent/.dotnet \
+    PATH=/opt/tools/bin:/opt/tools/jdk/bin:/opt/tools/node/bin:/home/agent/.dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 WORKDIR /opt/esharness/esengine
 USER 10001:10001
 EXPOSE 9797
 ENTRYPOINT ["./ES.EngineLinuxService"]
+
+# ---------- tools: the optional toolchain, as a volume payload ----------
+# ⚠️ SELF-CONTAINED binaries, not apt packages and not symlinks. The volume is read by the ENGINE
+# container, which does not have these packages installed — a symlink into /usr/bin would dangle there,
+# and `apt-get install` cannot be pointed at a volume. Static builds and tarballs travel; nothing here
+# depends on the image it was built in.
+FROM debian:bookworm-slim AS tools
+
+ARG RIPGREP_VERSION=14.1.1
+ARG JQ_VERSION=1.7.1
+ARG NODE_VERSION=20.18.1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /dist/bin /dist/node /dist/jdk
+
+# ripgrep: musl static build, so it runs anywhere.
+RUN set -eux; \
+    curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+      | tar xz -C /tmp; \
+    install -m 755 "/tmp/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl/rg" /dist/bin/rg
+
+# jq: single static binary.
+RUN install -m 755 "$(curl -fsSL -o /tmp/jq "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-amd64" && echo /tmp/jq)" /dist/bin/jq
+
+# node + npm: the official tarball is a self-contained prefix.
+RUN set -eux; \
+    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" -o /tmp/node.tar.xz; \
+    tar xJf /tmp/node.tar.xz -C /dist/node --strip-components=1; \
+    ln -sf ../node/bin/node /dist/bin/node; \
+    ln -sf ../node/bin/npm /dist/bin/npm; \
+    ln -sf ../node/bin/npx /dist/bin/npx
+
+# JDK 21 (Temurin), as the engine's JAVA_HOME points at /opt/tools/jdk.
+RUN set -eux; \
+    curl -fsSL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk.tar.gz; \
+    tar xzf /tmp/jdk.tar.gz -C /dist/jdk --strip-components=1; \
+    rm /tmp/jdk.tar.gz /tmp/node.tar.xz; \
+    /dist/jdk/bin/java -version; \
+    /dist/bin/rg --version | head -1; \
+    /dist/bin/jq --version; \
+    /dist/bin/node --version
+
+COPY --chmod=755 docker/scripts/populate-tools.sh /populate.sh
+
+ENTRYPOINT ["/populate.sh"]
 
 # ---------- esroutine ----------
 FROM runtime AS esroutine

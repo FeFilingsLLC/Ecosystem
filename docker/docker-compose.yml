@@ -84,9 +84,6 @@ services:
         # OFF by default: this roster is an operations roster, and the engineers
         # stay on the Pi (owner decision 2026-10-28).
         WITH_ENGINE_SDK: ${WITH_ENGINE_SDK:-0}
-        # 1 = ripgrep, jq, node and JDK 21 in the engine, so an agent can inventory a repository and
-        # build a mod. ON by default here: reading other people's code is what this stack is for.
-        WITH_REPO_TOOLS: ${WITH_REPO_TOOLS:-1}
     image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-esengine:${TAG:-latest}
     container_name: ecosystem-esengine
     depends_on:
@@ -110,6 +107,9 @@ services:
       # the owner has had to chmod it by hand on every deployment since — which is a deployment defect
       # disguised as a permission problem. The bootstrap and the seed both set ownership to 10001.
       - ${REPOS_PATH:-./repos}:/home/agent/repos:rw
+      # The optional toolchain (ripgrep, jq, node, JDK 21). Empty until somebody runs
+      # `bootstrap-host.sh --with-repo-tools`; read-only here so the engine cannot rewrite its own tools.
+      - engine-tools:/opt/tools:ro
     environment:
       # The business KB is LAN-only. Empty = the skills that need it refuse and
       # say so, which is the honest posture on AWS (see the plan, phase 2).
@@ -288,6 +288,23 @@ services:
       retries: 5
       start_period: 20s
 
+  # ---- optional: the engine toolchain, written into a volume ----
+  # ⚠️ A volume, not a container install. Installing into the running engine is lost at the next
+  # --force-recreate, which is precisely what an update does; this survives it.
+  engine-tools:
+    profiles: ["tools"]
+    build:
+      <<: *build
+      target: tools
+    image: ${REGISTRY:-ghcr.io/fefilingsllc}/ecosystem-tools:${TAG:-latest}
+    container_name: ecosystem-tools
+    restart: "no"
+    networks: [harness]
+    volumes:
+      - engine-tools:/opt/tools
+    environment:
+      TOOLS_TARGET: /opt/tools
+
   # ---- the gate: the console's only door. Not started by a plain `up`. ----
   nginx:
     image: nginx:stable-alpine
@@ -313,3 +330,7 @@ services:
 networks:
   harness:
     driver: bridge
+
+volumes:
+  engine-tools:
+    name: ecosystem-engine-tools
