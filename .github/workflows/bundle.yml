@@ -1,0 +1,105 @@
+name: bundle
+
+# Packages the two downloadable artifacts — the full bundle and the update archive — from the images the
+# `images` workflow already published for this tag, and attaches them to the GitHub Release.
+#
+# ⚠️ It does not build anything. The images are pulled by tag, their digests are recorded in the update
+# archive's release.env and in SHA256SUMS, so "what a customer downloads" is provably "what CI built and
+# tested" rather than a second, unverified build.
+#
+# Publication to fefilings.com is NOT done here: the landing box pulls a release and merges its own
+# catalog, so this repository never holds a credential for, or a route into, that host.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to package (e.g. v0.1.0)'
+        required: true
+
+permissions:
+  contents: write        # upload the assets to the release
+
+env:
+  SERVICES: llmproxy esengine esroutine escentral esprojects eskb vault seed
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve version
+        id: v
+        run: |
+          set -euo pipefail
+          ref="${{ github.event.release.tag_name || inputs.tag }}"
+          [ -n "$ref" ] || { echo "no tag"; exit 1; }
+          version="${ref#v}"
+          # Semver is the contract: the catalog, release.env and the updater all key off it.
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$' \
+            || { echo "tag '$ref' is not a semantic version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      # Eight self-contained .NET images plus their saved tarballs. The runner ships ~14 GB free and
+      # several preinstalled toolchains nobody here uses; reclaiming them is the difference between a
+      # build and a "no space left on device" at 90%.
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+          df -h / | tail -1
+
+      - name: Pull and tag the images
+        run: |
+          set -euo pipefail
+          v="${{ steps.v.outputs.version }}"
+          for svc in $SERVICES; do
+            src="ghcr.io/fefilingsllc/ecosystem-$svc:$v"
+            echo "== $svc"
+            docker pull -q "$src"
+            # package-release.sh reads :prod as the source tag; package-bundle.sh reads :$TAG.
+            docker tag "$src" "ecosystem-local/ecosystem-$svc:prod"
+            docker tag "$src" "ecosystem-local/ecosystem-$svc:$v"
+            printf '   %-10s %s\n' "$svc" "$(docker image inspect -f '{{index .RepoDigests 0}}' "$src" | cut -d@ -f2)"
+          done
+          docker pull -q nginx:stable-alpine
+
+      - name: Package
+        id: pkg
+        run: |
+          set -euo pipefail
+          v="${{ steps.v.outputs.version }}"
+          out="$PWD/dist"
+          mkdir -p "$out"
+          cd docker
+          bash scripts/package-release.sh "$out" "$v" prod
+          TAG="$v" bash scripts/package-bundle.sh "$out" "$v"
+          # One checksum file the landing box verifies BEFORE it runs anything from the archive.
+          ( cd "$out" && sha256sum -- * > SHA256SUMS )
+          ls -lh "$out"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Check the artifacts are named by the version
+        run: |
+          set -euo pipefail
+          v="${{ steps.v.outputs.version }}"
+          ls dist/ecosystem-update-"$v".tar.gz dist/ecosystem-"$v".zip >/dev/null
+          echo "both artifacts carry $v"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${{ steps.v.outputs.tag }}" \
+             dist/ecosystem-update-*.tar.gz dist/ecosystem-*.zip dist/SHA256SUMS --clobber
+          gh release view "${{ steps.v.outputs.tag }}" --json assets \
+             --jq '.assets[] | "\(.name)  \(.size) bytes"'

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Bring an EXISTING EcoScratch installation up to this release - the Windows twin of scripts/update.sh.
+    Bring an EXISTING Ecosystem installation up to this release - the Windows twin of scripts/update.sh.
 
 .DESCRIPTION
     Same three verbs and the same order of work as update.sh:
@@ -36,7 +36,7 @@
     damaged archive is damaged whether or not the operator is in a hurry.
 
 .EXAMPLE
-    .\update.ps1 -Check -Install C:\EcoScratch
+    .\update.ps1 -Check -Install C:\Ecosystem
 
 .EXAMPLE
     .\update.ps1 -Import
@@ -176,7 +176,7 @@ function Get-CurrentId([string] $service) {
     }
 
     # No container yet (a service this install never started): the tag is the best answer there is.
-    $image = docker image inspect -f '{{.Id}}' "$BUNDLE_REGISTRY/ecoscratch-$service`:$BUNDLE_TAG" 2>$null
+    $image = docker image inspect -f '{{.Id}}' "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG" 2>$null
     return ($image | Out-String).Trim()
 }
 
@@ -421,11 +421,11 @@ function Invoke-Import {
     ) | Set-Content -LiteralPath (Join-Path $Install '.last-update')
 
     foreach ($service in $toLoad) {
-        $image = "$BUNDLE_REGISTRY/ecoscratch-$service`:$BUNDLE_TAG"
+        $image = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
 
         docker image inspect $image *> $null
         if ($LASTEXITCODE -eq 0) {
-            docker tag $image "$BUNDLE_REGISTRY/ecoscratch-$service`:rollback" | Out-Null
+            docker tag $image "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "cannot tag $service" }
         }
     }
@@ -436,11 +436,11 @@ function Invoke-Import {
         if ($LASTEXITCODE -ne 0) { Die "cannot load $service" }
 
         # The archive carries its images under the RELEASE tag; the stack runs :prod.
-        $releasedTag = "$BUNDLE_REGISTRY/ecoscratch-$service`:$($Release['RELEASE'])"
+        $releasedTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$($Release['RELEASE'])"
 
         docker image inspect $releasedTag *> $null
         if ($LASTEXITCODE -eq 0) {
-            docker tag $releasedTag "$BUNDLE_REGISTRY/ecoscratch-$service`:$BUNDLE_TAG" | Out-Null
+            docker tag $releasedTag "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG" | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "cannot retag $service" }
         }
 
@@ -496,11 +496,11 @@ function Invoke-Rollback([string] $reason = 'requested') {
     $restored = @()
 
     foreach ($service in (($state['SERVICES_LOADED']) -split '\s+' | Where-Object { $_ })) {
-        $image = "$BUNDLE_REGISTRY/ecoscratch-$service`:$BUNDLE_TAG"
+        $image = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
 
-        docker image inspect "$BUNDLE_REGISTRY/ecoscratch-$service`:rollback" *> $null
+        docker image inspect "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" *> $null
         if ($LASTEXITCODE -eq 0) {
-            docker tag "$BUNDLE_REGISTRY/ecoscratch-$service`:rollback" $image | Out-Null
+            docker tag "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" $image | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "cannot restore $service" }
 
             $restored += $service

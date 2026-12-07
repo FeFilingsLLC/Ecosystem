@@ -19,20 +19,18 @@ on:
     paths:
       - 'src/**'
       - 'docker/Dockerfile'
-      - 'docker/scripts/**'
+      - 'docker/scripts/start-kb.sh'
       - 'docker/seed/**'
       - 'docker/skills/**'
-      - 'docker/nginx/**'
       - '.dockerignore'
       - '.github/workflows/images.yml'
   pull_request:
     paths:
       - 'src/**'
       - 'docker/Dockerfile'
-      - 'docker/scripts/**'
+      - 'docker/scripts/start-kb.sh'
       - 'docker/seed/**'
       - 'docker/skills/**'
-      - 'docker/nginx/**'
       - '.dockerignore'
       - '.github/workflows/images.yml'
   workflow_dispatch:

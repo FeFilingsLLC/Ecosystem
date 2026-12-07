@@ -5,7 +5,7 @@
 #   bash scripts/package-release.sh <out-dir> <version>
 #
 # The difference from package-bundle.sh: that one is a fresh install for a machine that has nothing.
-# This one is for a machine already running EcoScratch, whose state, secrets, corpus and .env must
+# This one is for a machine already running Ecosystem, whose state, secrets, corpus and .env must
 # survive. So it ships:
 #
 #   update.sh            --check / --import / --rollback
@@ -27,12 +27,12 @@ SOURCE_TAG="${3:-prod}"
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-BUNDLE_REGISTRY="ecoscratch-local"
+BUNDLE_REGISTRY="ecosystem-local"
 BUNDLE_TAG="prod"
-SERVICES="llmproxy esengine esroutine escentral esprojects eskb seed"
+SERVICES="llmproxy esengine esroutine escentral esprojects eskb vault seed"
 
 STAGE="$(mktemp -d)"
-NAME="ecoscratch-update-$VERSION"
+NAME="ecosystem-update-$VERSION"
 RELEASE="$STAGE/$NAME"
 
 mkdir -p "$RELEASE/images" "$RELEASE/config"
@@ -49,12 +49,12 @@ for service in $SERVICES; do
     # ⚠️ The archive's images are tagged with the RELEASE, not with :prod. Retagging :prod at packaging
     # time would move the very tag an installed stack is running from — the update would appear to have
     # happened before it was imported, and --check could no longer see a difference.
-    source="$BUNDLE_REGISTRY/ecoscratch-$service:$SOURCE_TAG"
-    docker image inspect "$source" >/dev/null 2>&1 || source="$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG"
+    source="$BUNDLE_REGISTRY/ecosystem-$service:$SOURCE_TAG"
+    docker image inspect "$source" >/dev/null 2>&1 || source="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
     docker image inspect "$source" >/dev/null 2>&1 || { echo "!! no image for $service — build it first" >&2; exit 1; }
 
-    docker tag "$source" "$BUNDLE_REGISTRY/ecoscratch-$service:$VERSION"
-    image="$BUNDLE_REGISTRY/ecoscratch-$service:$VERSION"
+    docker tag "$source" "$BUNDLE_REGISTRY/ecosystem-$service:$VERSION"
+    image="$BUNDLE_REGISTRY/ecosystem-$service:$VERSION"
 
     docker save "$image" | gzip -1 > "$RELEASE/images/$service.tar.gz"
 
@@ -93,14 +93,14 @@ fi
 
 if [ -f "$ROOT/RELEASE-NOTES.md" ]; then
     {
-        echo "# EcoScratch $VERSION"
+        echo "# Ecosystem $VERSION"
         echo
         echo "Built $(date -u +%Y-%m-%dT%H:%MZ) from $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'a working tree')."
         echo
         cat "$ROOT/RELEASE-NOTES.md"
     } > "$RELEASE/RELEASE-NOTES.md"
 else
-    printf '# EcoScratch %s\n\nBuilt %s.\n' "$VERSION" "$(date -u +%Y-%m-%dT%H:%MZ)" > "$RELEASE/RELEASE-NOTES.md"
+    printf '# Ecosystem %s\n\nBuilt %s.\n' "$VERSION" "$(date -u +%Y-%m-%dT%H:%MZ)" > "$RELEASE/RELEASE-NOTES.md"
 fi
 
 echo "== checksums"
@@ -123,7 +123,7 @@ echo
 echo "   on a Windows host (PowerShell, same verbs):"
 # ⚠️ Forward slashes on purpose: a single backslash before $NAME escapes the dollar and ships the literal
 # string "$NAME" in the instructions. PowerShell accepts forward slashes, so nothing is lost.
-echo "   ./$NAME/update.ps1 -Check -Install C:/EcoScratch"
-echo "   ./$NAME/update.ps1 -Import -Install C:/EcoScratch"
+echo "   ./$NAME/update.ps1 -Check -Install C:/Ecosystem"
+echo "   ./$NAME/update.ps1 -Import -Install C:/Ecosystem"
 
 rm -rf "$STAGE"

@@ -262,6 +262,10 @@ services:
   # whatever VAULT_STORE_URL points at; credentials come from ./secrets/objectstore.env.
   vault:
     <<: *service
+    # ⚠️ Opt-in. A bundle can carry the vault image to a host that has no object store, but starting
+    # it there only produces a service that exits saying it has no store. `--profile vault` says you
+    # have one.
+    profiles: ["vault"]
     build:
       <<: *build
       target: vault

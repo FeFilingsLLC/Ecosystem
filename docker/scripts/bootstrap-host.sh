@@ -26,8 +26,8 @@ set -euo pipefail
 
 ADDRESS=""
 FROM_BUNDLE=0
-TAG="${TAG:-prod}"
-REGISTRY="${REGISTRY:-ecoscratch-local}"
+TAG="${TAG:-latest}"
+REGISTRY="${REGISTRY:-ghcr.io/fefilingsllc}"
 GATE_USER="${GATE_USER:-admin}"
 # An environment value wins over the flag's default, so a caller can keep the secret out of argv.
 GATE_PASSWORD="${GATE_PASSWORD:-}"
@@ -80,7 +80,7 @@ if [ "$FROM_BUNDLE" = "1" ]; then
     if [ -f images/manifest.env ]; then
         # shellcheck disable=SC1091
         . images/manifest.env
-        REGISTRY="${BUNDLE_REGISTRY:-ecoscratch-local}"
+        REGISTRY="${BUNDLE_REGISTRY:-ecosystem-local}"
         TAG="${BUNDLE_TAG:-$TAG}"
     fi
     for tar in images/*.tar.gz; do
@@ -89,8 +89,8 @@ if [ "$FROM_BUNDLE" = "1" ]; then
     done
 else
     for service in llmproxy esengine esroutine escentral esprojects eskb seed; do
-        echo "   pulling $REGISTRY/ecoscratch-$service:$TAG"
-        docker pull -q "$REGISTRY/ecoscratch-$service:$TAG" >/dev/null
+        echo "   pulling $REGISTRY/ecosystem-$service:$TAG"
+        docker pull -q "$REGISTRY/ecosystem-$service:$TAG" >/dev/null
     done
 fi
 

@@ -15,7 +15,7 @@
 set -euo pipefail
 
 ADDRESS="${1:?usage: gen-certs.sh <address-or-ip> [user]}"
-USER_NAME="${2:-EcoScratch}"
+USER_NAME="${2:-Ecosystem}"
 cd "$(dirname "$0")/.."
 
 mkdir -p tls
@@ -26,7 +26,7 @@ mkdir -p tls
 if [ ! -f tls/server.crt ] && ! command -v openssl >/dev/null 2>&1; then
     echo "gen-certs: openssl is not installed on this host." >&2
     echo "           Install it (apt-get install openssl), or generate the pair inside a container:" >&2
-    echo "           docker run --rm -v \"\$PWD/tls:/tls\" alpine:3.20 sh -c 'apk add -q openssl && openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout /tls/server.key -out /tls/server.crt -subj /CN=ecoscratch-central -addext subjectAltName=IP:${ADDRESS}'" >&2
+    echo "           docker run --rm -v \"\$PWD/tls:/tls\" alpine:3.20 sh -c 'apk add -q openssl && openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout /tls/server.key -out /tls/server.crt -subj /CN=ecosystem-central -addext subjectAltName=IP:${ADDRESS}'" >&2
     exit 1
 fi
 
@@ -35,7 +35,7 @@ if [ -f tls/server.crt ]; then
 else
     openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
         -keyout tls/server.key -out tls/server.crt \
-        -subj "/CN=ecoscratch-central" \
+        -subj "/CN=ecosystem-central" \
         -addext "subjectAltName=IP:${ADDRESS}" \
         -addext "basicConstraints=critical,CA:FALSE" \
         -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
