@@ -73,6 +73,19 @@ namespace ES.Central.Ui
         Task<SkillOpResult> UpdateSkillAsync(SkillDetail skill);
         Task<SkillOpResult> DeleteSkillAsync(string id);
 
+        /// <summary>
+        /// What importing this package would do — nothing is written. A package is somebody else's
+        /// file, so the person sees the id, the scripts and which agents a replace would disturb
+        /// before anything lands.
+        /// </summary>
+        Task<SkillPackageView> InspectSkillPackageAsync(byte[] package);
+
+        /// <summary>
+        /// Import a package into the library. ⚠️ Grants nothing: the skill is available to no agent
+        /// until an agent's own grant list names it.
+        /// </summary>
+        Task<SkillOpResult> ImportSkillPackageAsync(byte[] package, string onConflict, string confirm);
+
         /// <summary>The keys a skill has configured, without their values.</summary>
         Task<SkillConfigView> GetSkillConfigAsync(string skillId);
         Task<SkillOpResult> SetSkillConfigAsync(string skillId, string key, string value);

@@ -206,3 +206,70 @@ message SkillCertificateReply {
 	string validto = 7;
 	string keyid = 8;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Packages: a skill carried between engines.
+//
+// ⚠️ The package is a ZIP OF THE SKILL DIRECTORY — one root folder named after the id, holding
+// SKILL.md, scripts/ and references/. No manifest: the deliberate acts are the export and the
+// import, and the person on each side is the trust boundary. A manifest (version, hashes, origin,
+// signature) can be added later as a file INSIDE the same zip without changing this shape.
+//
+// ⚠️ An import grants nothing. SkillIds is a per-agent permission, so an imported skill sits in the
+// library until an agent's page ticks it — two human decisions before an engine changes behaviour.
+// ---------------------------------------------------------------------------------------------
+
+// Ask for one skill as a package
+message SkillPackageRequest {
+	ClientId clientid = 1;
+	string skillid = 2;
+	TimeStamp timestamp = 3;
+}
+
+// The package, byte for byte
+message SkillPackageReply {
+	Status status = 1;
+	string skillid = 2;
+	bytes package = 3;
+	int32 filecount = 4;
+	int64 bytes = 5;
+}
+
+// What an import would write, and what it would disturb. Nothing has been written.
+message SkillPackageInspection {
+	string skillid = 1;
+	repeated string files = 2;      // paths relative to the skill directory
+	repeated string scripts = 3;    // the runnable ones, called out separately
+	bool exists = 4;                // this id is already in the library
+	repeated string grantedto = 5;  // agents that grant it, when it exists
+	int64 bytes = 6;
+}
+
+message SkillPackageInspectRequest {
+	ClientId clientid = 1;
+	bytes package = 2;
+	TimeStamp timestamp = 3;
+}
+
+message SkillPackageInspectReply {
+	Status status = 1;
+	SkillPackageInspection inspection = 2;
+}
+
+message SkillPackageImportRequest {
+	ClientId clientid = 1;
+	bytes package = 2;
+	string onconflict = 3;  // refuse (default) | rename | replace
+	// Must equal the skill id when the id exists AND an agent grants it: a package must not
+	// silently rewrite instructions those agents are already following.
+	string confirm = 4;
+	TimeStamp timestamp = 5;
+}
+
+message SkillPackageImportReply {
+	Status status = 1;
+	string skillid = 2;
+	repeated string files = 3;
+	bool replaced = 4;
+	string trashpath = 5;   // where the previous version went, when replaced
+}

@@ -23,8 +23,71 @@
 <div class="row">
     <button class="btn ghost" @onclick="RefreshListAsync">Refresh</button>
     <button class="btn" @onclick="NewSkill" disabled="@_saving">New skill</button>
+    <label class="btn ghost" style="cursor:pointer">
+        Import package…
+        <InputFile OnChange="InspectImportAsync" accept=".zip" style="display:none" />
+    </label>
     <span class="muted small">@_skills.Count skill(s) on this engine</span>
 </div>
+
+@if (_pending != null)
+{
+    <div class="panel">
+        <h3>Import @_pending.SkillId</h3>
+        <p class="small">
+            @_pending.Files.Count file(s), @(Math.Max(1, _pending.Bytes / 1024)) KB.
+            @if (_pending.Scripts.Count > 0)
+            {
+                <span class="dirty">@_pending.Scripts.Count script(s) travel with it and run on this host on request.</span>
+            }
+            else
+            {
+                <span>No scripts — instructions only.</span>
+            }
+        </p>
+
+        @if (_pending.Scripts.Count > 0)
+        {
+            <p class="small mono">@string.Join(", ", _pending.Scripts)</p>
+        }
+
+        @if (_pending.Exists)
+        {
+            <p class="small dirty">
+                A skill with this id already exists on this engine.
+                @if (_pending.GrantedTo.Count > 0)
+                {
+                    <span>It is granted to <strong>@string.Join(", ", _pending.GrantedTo)</strong> — replacing it changes what those agents follow.</span>
+                }
+            </p>
+
+            <label class="small">On conflict
+                <select @bind="_conflict">
+                    <option value="refuse">Refuse (keep what is here)</option>
+                    <option value="rename">Import beside it as @(_pending.SkillId)-2</option>
+                    <option value="replace">Replace (old version goes to skills-trash/)</option>
+                </select>
+            </label>
+
+            @if (_conflict == "replace" && _pending.GrantedTo.Count > 0)
+            {
+                <label class="small">Type <span class="mono">@_pending.SkillId</span> to confirm
+                    <input @bind="_confirm" placeholder="@_pending.SkillId" />
+                </label>
+            }
+        }
+
+        <div class="row">
+            <button class="btn" @onclick="RunImportAsync" disabled="@_importing">Import</button>
+            <button class="btn ghost" @onclick="CancelImport">Cancel</button>
+            @if (!string.IsNullOrWhiteSpace(_importMessage))
+            {
+                <span class="small">@_importMessage</span>
+            }
+        </div>
+        <p class="small muted">An imported skill is granted to <strong>no agent</strong>. Grant it on an agent's page to use it.</p>
+    </div>
+}
 
 @if (_draft == null)
 {
@@ -71,6 +134,7 @@
                         <td class="small">@skill.ReferenceCount</td>
                         <td class="actions">
                             <a class="btn small ghost" href="/skills/@skill.Id">Open</a>
+                            <a class="btn small ghost" href="/skills/@skill.Id/package" download="@(skill.Id + ".zip")">Export</a>
                             <button class="btn small ghost" @onclick="() => DeleteAsync(skill.Id)" disabled="@_saving">Delete</button>
                         </td>
                     </tr>
@@ -259,6 +323,12 @@ else
     private SkillDetail _draft;
     private bool _isNew;
     private bool _saving;
+    private bool _importing;
+    private SkillPackageView _pending;
+    private byte[] _pendingBytes;
+    private string _conflict = "refuse";
+    private string _confirm = "";
+    private string _importMessage = "";
     private string _tagsText = "";
     private string _status;
 
@@ -296,6 +366,74 @@ else
             await RefreshListAsync();
             await OpenSkillAsync(SkillId);
         }
+    }
+
+    /// <summary>
+    /// Read the chosen file and ask the engine what importing it WOULD do. ⚠️ Nothing is written here:
+    /// a package is somebody else's file, so the person sees the id, the scripts and the agents a
+    /// replace would disturb before anything lands.
+    /// </summary>
+    private async Task InspectImportAsync(InputFileChangeEventArgs args)
+    {
+        _importMessage = "";
+        _pending = null;
+        _pendingBytes = null;
+        _conflict = "refuse";
+        _confirm = "";
+
+        try
+        {
+            using MemoryStream buffer = new MemoryStream();
+            await args.File.OpenReadStream(32L * 1024 * 1024).CopyToAsync(buffer);
+
+            _pendingBytes = buffer.ToArray();
+            _pending = await Host.InspectSkillPackageAsync(_pendingBytes);
+        }
+        catch (Exception exc)
+        {
+            _importMessage = "That file could not be read: " + exc.Message;
+        }
+    }
+
+    private async Task RunImportAsync()
+    {
+        if (_pending == null || _pendingBytes == null)
+            return;
+
+        _importing = true;
+        _importMessage = "";
+
+        try
+        {
+            SkillOpResult result = await Host.ImportSkillPackageAsync(_pendingBytes, _conflict, _confirm);
+
+            _importMessage = result.Message;
+
+            if (result.Ok)
+            {
+                _pending = null;
+                _pendingBytes = null;
+
+                await RefreshListAsync();
+            }
+        }
+        catch (Exception exc)
+        {
+            _importMessage = exc.Message;
+        }
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    private void CancelImport()
+    {
+        _pending = null;
+        _pendingBytes = null;
+        _importMessage = "";
+        _confirm = "";
+        _conflict = "refuse";
     }
 
     private async Task RefreshListAsync()

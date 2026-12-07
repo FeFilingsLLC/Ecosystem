@@ -166,6 +166,18 @@ service esengine {
 
   // Delete a skill
   rpc DeleteSkill (SkillRequest) returns (SkillReply);
+
+  // Export one skill as a portable package: a zip of its directory (SKILL.md,
+  // scripts, references). Nothing is granted by an export.
+  rpc ExportSkill (SkillPackageRequest) returns (SkillPackageReply);
+
+  // What importing this package WOULD do — the id, every file, the scripts, and
+  // whether the id already exists here. Nothing is written when this returns.
+  rpc InspectSkillPackage (SkillPackageInspectRequest) returns (SkillPackageInspectReply);
+
+  // Import a package into this engine's skill library. The skill arrives UNGRANTED:
+  // no agent may load it until its own SkillIds names it.
+  rpc ImportSkillPackage (SkillPackageImportRequest) returns (SkillPackageImportReply);
 }
 
 // Operation info
