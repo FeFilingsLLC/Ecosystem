@@ -412,6 +412,10 @@ namespace ES.Engine.CenterConsole.Services
         public BoardTokenStatus ClearBoardToken(string secret) => throw Later("the board token");
 
         public Task<List<SkillRow>> ListSkillsAsync() => throw Later("skills");
+        public Task<SkillPackageView> InspectSkillPackageAsync(byte[] package) => throw Later("skill packages");
+
+        public Task<SkillOpResult> ImportSkillPackageAsync(byte[] package, string onConflict, string confirm)
+            => throw Later("skill packages");
         public Task<SkillDetail> GetSkillAsync(string id) => throw Later("skills");
         public Task<SkillOpResult> UpdateSkillAsync(SkillDetail skill) => throw Later("skills");
         public Task<SkillOpResult> DeleteSkillAsync(string id) => throw Later("skills");

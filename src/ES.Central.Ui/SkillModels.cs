@@ -79,4 +79,13 @@ namespace ES.Central.Ui
 
     /// <summary>The outcome of a skill write. A refusal is a result, not an exception.</summary>
     public sealed record SkillOpResult(bool Ok, string Message, SkillDetail Skill = null);
+
+    /// <summary>
+    /// What importing a package WOULD do: the id, every file, the runnable ones, whether the id is
+    /// already here, and which agents grant it (a replace rewrites what those agents follow).
+    /// Nothing has been written when a page receives this.
+    /// </summary>
+    public sealed record SkillPackageView(string SkillId, IReadOnlyList<string> Files,
+                                         IReadOnlyList<string> Scripts, bool Exists,
+                                         IReadOnlyList<string> GrantedTo, long Bytes);
 }
