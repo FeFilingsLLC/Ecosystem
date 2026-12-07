@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================
-# update.sh — bring an EXISTING EcoScratch installation up to this release.
+# update.sh — bring an EXISTING Ecosystem installation up to this release.
 #
 #   ./update.sh --check      what would change; touches nothing
 #   ./update.sh --import     load only the images that changed, replace only the config files this
@@ -85,7 +85,7 @@ current_id() {
     fi
 
     # No container yet (a service this install never started): the tag is the best answer there is.
-    docker image inspect -f '{{.Id}}' "$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG" 2>/dev/null || true
+    docker image inspect -f '{{.Id}}' "$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG" 2>/dev/null || true
 }
 
 released_id() {  # the image ID this release carries for a service
@@ -104,7 +104,7 @@ do_check() {
 
     for service in $SERVICES; do
         local image running released action
-        image="$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG"
+        image="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
         running="$(current_id "$service")"
         released="$(released_id "$service")"
 
@@ -201,7 +201,7 @@ do_import() {
     echo "== comparing"
     for service in $SERVICES; do
         local image running released
-        image="$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG"
+        image="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
         running="$(current_id "$service")"
         released="$(released_id "$service")"
 
@@ -238,10 +238,10 @@ do_import() {
 
     for service in $services_to_load; do
         local image
-        image="$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG"
+        image="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
 
         if docker image inspect "$image" >/dev/null 2>&1; then
-            docker tag "$image" "$BUNDLE_REGISTRY/ecoscratch-$service:rollback" || die "cannot tag $service"
+            docker tag "$image" "$BUNDLE_REGISTRY/ecosystem-$service:rollback" || die "cannot tag $service"
         fi
     done
 
@@ -250,9 +250,9 @@ do_import() {
         docker load -i "$HERE/images/$service.tar.gz" >/dev/null || die "cannot load $service"
 
         # The archive carries its images under the RELEASE tag; the stack runs :prod.
-        if docker image inspect "$BUNDLE_REGISTRY/ecoscratch-$service:$RELEASE" >/dev/null 2>&1; then
-            docker tag "$BUNDLE_REGISTRY/ecoscratch-$service:$RELEASE" \
-                       "$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG" || die "cannot retag $service"
+        if docker image inspect "$BUNDLE_REGISTRY/ecosystem-$service:$RELEASE" >/dev/null 2>&1; then
+            docker tag "$BUNDLE_REGISTRY/ecosystem-$service:$RELEASE" \
+                       "$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG" || die "cannot retag $service"
         fi
 
         note "$service loaded"
@@ -305,10 +305,10 @@ do_rollback() {
     local restored=""
 
     for service in ${SERVICES_LOADED:-}; do
-        local image="$BUNDLE_REGISTRY/ecoscratch-$service:$BUNDLE_TAG"
+        local image="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
 
-        if docker image inspect "$BUNDLE_REGISTRY/ecoscratch-$service:rollback" >/dev/null 2>&1; then
-            docker tag "$BUNDLE_REGISTRY/ecoscratch-$service:rollback" "$image" || die "cannot restore $service"
+        if docker image inspect "$BUNDLE_REGISTRY/ecosystem-$service:rollback" >/dev/null 2>&1; then
+            docker tag "$BUNDLE_REGISTRY/ecosystem-$service:rollback" "$image" || die "cannot restore $service"
             restored="$restored $service"
             note "$service restored to the previous image"
         fi

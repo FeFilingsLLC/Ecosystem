@@ -116,6 +116,21 @@ docker compose pull && docker compose up -d
 Pinning `TAG` is how you choose what you get. A merge to `main` publishes `:main`; a `v*` tag publishes
 the version and moves `:latest`.
 
+## Installing from a bundle (no registry)
+
+The release page for a tagged version carries two files: `ecosystem-<version>-prod.zip` (every image, plus
+the compose file, scripts and seed) and `ecosystem-update-<version>.tar.gz` (for a host already running).
+
+```bash
+unzip ecosystem-0.1.0-prod.zip -d /opt && cd /opt/ecosystem
+bash scripts/bootstrap-host.sh --address <ip-or-name> --from-bundle --tag 0.1.0
+```
+
+`--from-bundle` loads `images/*.tar.gz` instead of pulling. Drop it and the bootstrap pulls from GHCR,
+which is the smaller download if the host has a route.
+
+`SHA256SUMS` is published beside both artifacts; check it before running anything from the archive.
+
 ## 7. Roll back
 
 ```bash

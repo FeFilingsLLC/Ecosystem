@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# Stand the EcoScratch harness up on a WINDOWS laptop.
+# Stand the Ecosystem harness up on a WINDOWS laptop.
 #
 #   powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-windows.ps1
 #   powershell ... -Address 192.0.2.50 -ConsolePassword 'something'
@@ -23,7 +23,7 @@
 [CmdletBinding()]
 param(
     [string]$Address = 'localhost',
-    [string]$User = 'EcoScratch',
+    [string]$User = 'Ecosystem',
     [string]$Tag = 'prod',
     [string]$ConsolePassword = '',
     [switch]$Pull
@@ -66,7 +66,7 @@ if (-not (Test-Path $connCache)) {
 Step 'images'
 $manifest = Join-Path $Root 'images/manifest.env'
 $bundledTag = $Tag
-$bundledRegistry = 'ecoscratch-local'
+$bundledRegistry = 'ecosystem-local'
 
 if ((-not $Pull) -and (Test-Path $manifest)) {
     Get-Content $manifest | ForEach-Object {
@@ -76,10 +76,10 @@ if ((-not $Pull) -and (Test-Path $manifest)) {
 }
 
 if ($Pull) {
-    $registry = if ($env:REGISTRY) { $env:REGISTRY } else { 'ecoscratch-local' }
+    $registry = if ($env:REGISTRY) { $env:REGISTRY } else { 'ecosystem-local' }
     foreach ($service in 'llmproxy', 'esengine', 'esroutine', 'escentral', 'esprojects', 'eskb', 'seed') {
-        Write-Host "   pulling $registry/ecoscratch-$service`:$Tag"
-        docker pull -q "$registry/ecoscratch-$service`:$Tag" | Out-Null
+        Write-Host "   pulling $registry/ecosystem-$service`:$Tag"
+        docker pull -q "$registry/ecosystem-$service`:$Tag" | Out-Null
     }
 }
 else {
@@ -112,7 +112,7 @@ if (-not (Test-Path $crt)) {
 apk add --no-cache openssl >/dev/null 2>&1 || { echo 'NO-OPENSSL'; exit 3; }
 openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
   -keyout /tls/server.key -out /tls/server.crt \
-  -subj '/CN=ecoscratch-central' \
+  -subj '/CN=ecosystem-central' \
   -addext 'subjectAltName=$san' \
   -addext 'basicConstraints=critical,CA:FALSE' \
   -addext 'keyUsage=critical,digitalSignature,keyEncipherment' \
