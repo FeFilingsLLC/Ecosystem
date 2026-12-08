@@ -140,14 +140,21 @@ namespace ESEngineLinuxService
                 // rejects by chain; this is the only place a deny list can be enforced (Grpc.Core has no server-side
                 // verify callback), and it is read per call so a revocation needs no restart.
                 Services = { esengine.BindService(new ESEngineImpl()).Intercept(new DeniedPeerInterceptor("engine")) },
-                Ports = {
-                        new ServerPort(
-                            RPC_ADDRESS,  // RPC Address
-                            int.Parse(rpcPortAtt),     // RPC Port
-                            ServerCredentials.Insecure  // TODO : Make secure
-                        )
-                    }
             };
+
+            // ⚠️ The plaintext listener is OPT-IN, like the keyed one. It used to be bound unconditionally from a
+            // registry value, which meant a box that should serve TLS only could not say so: removing the key made
+            // int.Parse(null) stop the service, so the unauthenticated port could not be closed without stopping
+            // it. On an internet-facing host that is the difference between a config change and an outage.
+            if (HarnessListenerPorts.TryParse(rpcPortAtt, out int plaintextPort, out string plaintextReason))
+            {
+                _activeServer.Ports.Add(new ServerPort(RPC_ADDRESS, plaintextPort, ServerCredentials.Insecure));
+                Logging.Info($"ESEngine plaintext listener on {RPC_ADDRESS}:{plaintextPort} — NO authentication");
+            }
+            else
+            {
+                Logging.Info($"ESEngine plaintext listener NOT started — {ESENGINE_RPC_PORT_KEY} {plaintextReason}");
+            }
 
             // The keyed listener, when this box has an identity. Clients must present a certificate whose
             // fingerprint is in /rt/keys/engine.authorized, and they refuse us unless our fingerprint is in
@@ -177,6 +184,10 @@ namespace ESEngineLinuxService
 
             // Start the server
             _activeServer.Start();
+
+            if (!_activeServer.Ports.Any())
+                throw new InvalidOperationException(
+                    "no listener configured for ESEngine — set ESEngineRPCPort (plaintext) or ESEngineTLSPort (keyed) in the registry");
 
             Logging.Info($"ESEngine RPC service started on {RPC_ADDRESS}:{rpcPortAtt}");
         }

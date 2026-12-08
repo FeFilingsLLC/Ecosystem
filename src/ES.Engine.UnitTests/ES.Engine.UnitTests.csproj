@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ES.Engine\ES.Engine.csproj" />
+    <ProjectReference Include="..\ES.Harness.Transport\ES.Harness.Transport.csproj" />
   </ItemGroup>
 
   <ItemGroup>
