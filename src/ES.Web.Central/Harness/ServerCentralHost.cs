@@ -231,6 +231,58 @@ namespace ES.Web.Central.Harness
                                                          s.Valid, s.Error)).ToList();
         }
 
+        /// <summary>
+        /// What importing this package would do. ⚠️ The engine writes nothing until ImportSkillPackageAsync.
+        /// </summary>
+        public async Task<SkillPackageView> InspectSkillPackageAsync(byte[] package)
+        {
+            ES.Proto.Skills.SkillPackageInspectReply reply = await Task.Run(() => _clients.Engine.InspectSkillPackage(
+                new ES.Proto.Skills.SkillPackageInspectRequest
+                {
+                    Clientid = Client(),
+                    Package = Google.Protobuf.ByteString.CopyFrom(package ?? Array.Empty<byte>()),
+                    Timestamp = Now(),
+                }));
+
+            if (reply.Status?.Success == false)
+                throw new InvalidOperationException(string.Join("; ", reply.Status.Messages));
+
+            ES.Proto.Skills.SkillPackageInspection inspection = reply.Inspection;
+
+            return new SkillPackageView(inspection.Skillid, inspection.Files.ToList(), inspection.Scripts.ToList(),
+                                        inspection.Exists, inspection.Grantedto.ToList(), inspection.Bytes);
+        }
+
+        /// <summary>
+        /// Import a package. The engine refuses a replace of a granted skill unless the id is typed,
+        /// and the imported skill is granted to no agent either way.
+        /// </summary>
+        public async Task<SkillOpResult> ImportSkillPackageAsync(byte[] package, string onConflict, string confirm)
+        {
+            try
+            {
+                ES.Proto.Skills.SkillPackageImportReply reply = await Task.Run(() => _clients.Engine.ImportSkillPackage(
+                    new ES.Proto.Skills.SkillPackageImportRequest
+                    {
+                        Clientid = Client(),
+                        Package = Google.Protobuf.ByteString.CopyFrom(package ?? Array.Empty<byte>()),
+                        Onconflict = onConflict ?? "refuse",
+                        Confirm = confirm ?? string.Empty,
+                        Timestamp = Now(),
+                    }));
+
+                return new SkillOpResult(reply.Status?.Success == true,
+                                         reply.Status?.Success == true
+                                            ? string.Join(" ", reply.Status.Messages)
+                                            : string.Join(" ", reply.Status?.Messages ?? new Google.Protobuf.Collections.RepeatedField<string>()),
+                                         null);
+            }
+            catch (Exception exc)
+            {
+                return new SkillOpResult(false, (exc.GetType().Name + ": " + exc.Message).Split('\n')[0]);
+            }
+        }
+
         public async Task<SkillDetail> GetSkillAsync(string id)
         {
             ES.Proto.Skills.SkillReply reply = await Task.Run(() => _clients.Engine.GetSkill(

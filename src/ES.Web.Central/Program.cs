@@ -1,4 +1,5 @@
 ﻿using ES.Proto.Engine;
+using ES.Proto.Skills;
 using Fe.Proto.Clients;
 using ES.Web.Central.Harness;
 using Microsoft.AspNetCore.SignalR;
@@ -77,6 +78,20 @@ app.MapGet("/files/download", async (string path, HarnessClients clients) =>
         return Results.Text(string.Join(" ", reply.Status.Messages), "text/plain", Encoding.UTF8, 400);
 
     return Results.File(reply.Content.ToByteArray(), "application/octet-stream", reply.Name);
+});
+
+// A skill package is a download for the same reason /files/download is: the browser already knows how to
+// save a file. The zip is assembled by the engine, so the rule about what a package may contain stays in
+// one place; this route only carries the bytes.
+app.MapGet("/skills/{id}/package", async (string id, HarnessClients clients) =>
+{
+    SkillPackageReply reply = await clients.Engine.ExportSkillAsync(
+        new SkillPackageRequest { Clientid = new ClientId() { Id = "ecosystem-central" }, Skillid = id });
+
+    if (!reply.Status.Success)
+        return Results.Text(string.Join(" ", reply.Status.Messages), "text/plain", Encoding.UTF8, 400);
+
+    return Results.File(reply.Package.ToByteArray(), "application/zip", id + ".zip");
 });
 
 // A .pem download is a plain HTTP route for the same reason /files/download is: the browser knows how to
