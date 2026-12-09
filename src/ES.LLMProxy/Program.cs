@@ -118,15 +118,21 @@ namespace ES.LLMProxy
             // Bind the service
             _activeServer = new Server([maxMessageReceive, maxMessageSend])
             {
-                Services = { LLMRPC.BindService(new LLMProxyImpl()).Intercept(new DeniedPeerInterceptor("llmproxy")) },
-                Ports = {
-                        new ServerPort(
-                            rpcAddress,  // RPC Address
-                            int.Parse(rpcPortAtt),     // RPC Port
-                            ServerCredentials.Insecure  // TODO : Make secure
-                        )
-                    }
-            };
+                Services = { LLMRPC.BindService(new LLMProxyImpl()).Intercept(new DeniedPeerInterceptor("llmproxy")) }, };
+
+            // ⚠️ The plaintext listener is OPT-IN, like the keyed one — see ES.Harness.Transport.HarnessListenerPorts.
+            // Binding it unconditionally from a registry value made the unauthenticated port impossible to close
+            // without stopping the service (int.Parse(null) on a missing key), which is not a posture an
+            // internet-facing host can hold.
+            if (HarnessListenerPorts.TryParse(rpcPortAtt, out int plaintextPort, out string plaintextReason))
+            {
+                _activeServer.Ports.Add(new ServerPort(rpcAddress, plaintextPort, ServerCredentials.Insecure));
+                Logging.Info($"llmproxy plaintext listener on {rpcAddress}:{plaintextPort} — NO authentication");
+            }
+            else
+            {
+                Logging.Info($"llmproxy plaintext listener NOT started — LLMProxyServicePort {plaintextReason}");
+            }
 
             // The keyed listener, when this box has an identity — ADDITIONAL, so the plaintext port keeps
             // serving until every client holds a key.

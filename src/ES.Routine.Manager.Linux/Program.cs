@@ -151,15 +151,21 @@ namespace ES.Routine.Manager.Linux
             // Bind the service
             _activeServer = new Server([maxMessageReceive, maxMessageSend])
             {
-                Services = { esroutine.BindService(_routines).Intercept(new DeniedPeerInterceptor("esroutine")) },
-                Ports = {
-                        new ServerPort(
-                            rpcAddress,  // RPC Address
-                            int.Parse(rpcPortAtt),     // RPC Port
-                            ServerCredentials.Insecure  // TODO : Make secure
-                        )
-                    }
-            };
+                Services = { esroutine.BindService(_routines).Intercept(new DeniedPeerInterceptor("esroutine")) }, };
+
+            // ⚠️ The plaintext listener is OPT-IN, like the keyed one — see ES.Harness.Transport.HarnessListenerPorts.
+            // Binding it unconditionally from a registry value made the unauthenticated port impossible to close
+            // without stopping the service (int.Parse(null) on a missing key), which is not a posture an
+            // internet-facing host can hold.
+            if (HarnessListenerPorts.TryParse(rpcPortAtt, out int plaintextPort, out string plaintextReason))
+            {
+                _activeServer.Ports.Add(new ServerPort(rpcAddress, plaintextPort, ServerCredentials.Insecure));
+                Logging.Info($"esroutine plaintext listener on {rpcAddress}:{plaintextPort} — NO authentication");
+            }
+            else
+            {
+                Logging.Info($"esroutine plaintext listener NOT started — {ROUTINE_MANAGER_SERVICE_PORT_KEY} {plaintextReason}");
+            }
 
             // The keyed listener, when this box has an identity — ADDITIONAL, so the plaintext port keeps
             // serving until every client holds a key.
