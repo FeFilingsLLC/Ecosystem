@@ -131,7 +131,11 @@ namespace ESEngineLinuxService
             ChannelOption maxMessageReceive = new ChannelOption(ChannelOptions.MaxReceiveMessageLength, 32 * 1024 * 1024);
             ChannelOption maxMessageSend = new ChannelOption(ChannelOptions.MaxSendMessageLength, 32 * 1024 * 1024);
 
-            GlobalRegistry.TryGetValue(ESENGINE_RPC_PORT_KEY, out string rpcPortAtt);
+            // ⚠️ Same reader as the TLS port. GlobalRegistry loads from the host's own store and ignores
+            // HARNESS_REGISTRY, so a package that points the registry elsewhere saw its TLS port honoured and
+            // its plaintext port reported as absent — the transport has carried a comment about exactly this
+            // split for months. One registry, one reader.
+            string rpcPortAtt = HarnessRegistry.Get(ESENGINE_RPC_PORT_KEY);
 
             // Bind the service
             _activeServer = new Server([maxMessageReceive, maxMessageSend])
