@@ -32,6 +32,7 @@
     <!-- The port convention (Fe.Proto.Config.Configuration) and the engine's agent
          roster RPC both come from the shared contract. -->
     <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
+    <ProjectReference Include="..\ES.Harness.Transport\ES.Harness.Transport.csproj" />
   </ItemGroup>
 
   <ItemGroup>

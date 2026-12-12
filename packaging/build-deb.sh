@@ -104,6 +104,10 @@ fi
 
 # ⚠️ Shared config, created once rather than shipped: two packages cannot both own
 # /etc/ecosystem/registry.json, and a file conflict is a failed install.
+#
+# ⚠️ The key names below are the values of ES.Harness.Transport.HarnessIDs — a shell script cannot
+# reference C#, so if a name changes there it must change here. They are wire names: an install that
+# disagrees with the binary looks configured and does nothing.
 if [ ! -f /etc/ecosystem/registry.json ]; then
     cat > /etc/ecosystem/registry.json <<'REG'
 {

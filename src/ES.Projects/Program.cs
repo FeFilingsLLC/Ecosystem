@@ -1,3 +1,4 @@
+using ES.Harness.Transport;
 using ES.Projects;
 using Fe.Proto.Config;
 using Grpc.Net.Client;
@@ -812,7 +813,7 @@ static int ResolvePort()
 
             foreach (ConfigPair pair in config.Pairs)
             {
-                if (pair.Key == "ProjectBoardServicePort"
+                if (pair.Key == HarnessIDs.PROJECT_BOARD_SERVICE_PORT
                     && int.TryParse(pair.Value, out int port) && port > 0)
                 {
                     return port;
