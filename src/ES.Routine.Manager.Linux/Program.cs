@@ -135,7 +135,8 @@ namespace ES.Routine.Manager.Linux
         {
             // Get filesystem
             IFileSystem fileSystem = ClassRegistry.GetStaticInstance<IFileSystem>();
-            GlobalRegistry.TryGetValue(ROUTINE_MANAGER_SERVICE_PORT_KEY, out string rpcPortAtt);
+            // ⚠️ Same reader as the TLS port — see the note in ES.EngineLinuxService.
+            string rpcPortAtt = HarnessRegistry.Get(ROUTINE_MANAGER_SERVICE_PORT_KEY);
 
             // Broadcasting
             string rpcAddress = "0.0.0.0";

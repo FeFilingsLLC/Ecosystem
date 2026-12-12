@@ -106,7 +106,8 @@ namespace ES.LLMProxy
             Logging.Info($"Desktop: {fs.Desktop}");
             Logging.Info($"Executables: {fs.Executables}");
 
-            GlobalRegistry.TryGetValue(AttributeIDs.LLM_PROXY_SERVICE_PORT, out string rpcPortAtt);
+            // ⚠️ Same reader as the TLS port — see the note in ES.EngineLinuxService.
+            string rpcPortAtt = HarnessRegistry.Get("LLMProxyServicePort");
 
             // Broadcasting
             string rpcAddress = "0.0.0.0";
