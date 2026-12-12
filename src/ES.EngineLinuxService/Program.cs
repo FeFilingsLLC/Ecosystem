@@ -25,12 +25,12 @@ namespace ESEngineLinuxService
         private const string DB_NAME = "sb_data.db";
         const string RPC_ADDRESS = "0.0.0.0";
 
-        const string ESENGINE_RPC_PORT_KEY = "ESEngineRPCPort";
+        const string ESENGINE_RPC_PORT_KEY = HarnessIDs.ENGINE_RPC_PORT;
 
         // The TLS port is ADDITIONAL and opt-in, so the change lands without a flag day: the plaintext
         // port keeps serving until every client holds a key, then the key is removed from the registry
         // file and the listener with it.
-        const string ESENGINE_TLS_PORT_KEY = "ESEngineTLSPort";
+        const string ESENGINE_TLS_PORT_KEY = HarnessIDs.ENGINE_TLS_PORT;
         #endregion
 
         #region Members
@@ -131,7 +131,11 @@ namespace ESEngineLinuxService
             ChannelOption maxMessageReceive = new ChannelOption(ChannelOptions.MaxReceiveMessageLength, 32 * 1024 * 1024);
             ChannelOption maxMessageSend = new ChannelOption(ChannelOptions.MaxSendMessageLength, 32 * 1024 * 1024);
 
-            GlobalRegistry.TryGetValue(ESENGINE_RPC_PORT_KEY, out string rpcPortAtt);
+            // ⚠️ Same reader as the TLS port. GlobalRegistry loads from the host's own store and ignores
+            // HARNESS_REGISTRY, so a package that points the registry elsewhere saw its TLS port honoured and
+            // its plaintext port reported as absent — the transport has carried a comment about exactly this
+            // split for months. One registry, one reader.
+            string rpcPortAtt = HarnessRegistry.Get(ESENGINE_RPC_PORT_KEY);
 
             // Bind the service
             _activeServer = new Server([maxMessageReceive, maxMessageSend])
@@ -139,7 +143,7 @@ namespace ESEngineLinuxService
                 // Revoked device certificates are refused before any method body runs. The TLS layer accepts or
                 // rejects by chain; this is the only place a deny list can be enforced (Grpc.Core has no server-side
                 // verify callback), and it is read per call so a revocation needs no restart.
-                Services = { esengine.BindService(new ESEngineImpl()).Intercept(new DeniedPeerInterceptor("engine")) },
+                Services = { esengine.BindService(new ESEngineImpl()).Intercept(new DeniedPeerInterceptor(HarnessIDs.SERVICE_ENGINE)) },
             };
 
             // ⚠️ The plaintext listener is OPT-IN, like the keyed one. It used to be bound unconditionally from a
@@ -167,7 +171,7 @@ namespace ESEngineLinuxService
                     _activeServer.Ports.Add(new ServerPort(
                         RPC_ADDRESS,
                         int.Parse(engineTlsPort),
-                        HarnessTls.ServerCredentials("engine")));
+                        HarnessTls.ServerCredentials(HarnessIDs.SERVICE_ENGINE)));
 
                     Logging.Info($"ESEngine TLS listener on {RPC_ADDRESS}:{engineTlsPort} — client certificates REQUIRED");
                 }
@@ -179,7 +183,7 @@ namespace ESEngineLinuxService
             }
             else
             {
-                Logging.Info("ESEngine TLS listener not configured (no ESEngineTLSPort in the registry)");
+                Logging.Info($"ESEngine TLS listener not configured (no {HarnessIDs.ENGINE_TLS_PORT} in the registry)");
             }
 
             // Start the server
@@ -187,7 +191,7 @@ namespace ESEngineLinuxService
 
             if (!_activeServer.Ports.Any())
                 throw new InvalidOperationException(
-                    "no listener configured for ESEngine — set ESEngineRPCPort (plaintext) or ESEngineTLSPort (keyed) in the registry");
+                    $"no listener configured for ESEngine — set {HarnessIDs.ENGINE_RPC_PORT} (plaintext) or {HarnessIDs.ENGINE_TLS_PORT} (keyed) in the registry");
 
             Logging.Info($"ESEngine RPC service started on {RPC_ADDRESS}:{rpcPortAtt}");
         }

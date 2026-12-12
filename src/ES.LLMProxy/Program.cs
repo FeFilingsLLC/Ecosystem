@@ -23,7 +23,7 @@ namespace ES.LLMProxy
     internal class Program
     {
         /// <summary>Additional keyed listener; absent means plaintext only.</summary>
-        const string LLM_PROXY_TLS_PORT_KEY = "LLMProxyTLSPort";
+        const string LLM_PROXY_TLS_PORT_KEY = HarnessIDs.LLM_PROXY_TLS_PORT;
 
         #region Constants
 
@@ -106,7 +106,8 @@ namespace ES.LLMProxy
             Logging.Info($"Desktop: {fs.Desktop}");
             Logging.Info($"Executables: {fs.Executables}");
 
-            GlobalRegistry.TryGetValue(AttributeIDs.LLM_PROXY_SERVICE_PORT, out string rpcPortAtt);
+            // ⚠️ Same reader as the TLS port — see the note in ES.EngineLinuxService.
+            string rpcPortAtt = HarnessRegistry.Get(HarnessIDs.LLM_PROXY_SERVICE_PORT);
 
             // Broadcasting
             string rpcAddress = "0.0.0.0";
@@ -118,7 +119,7 @@ namespace ES.LLMProxy
             // Bind the service
             _activeServer = new Server([maxMessageReceive, maxMessageSend])
             {
-                Services = { LLMRPC.BindService(new LLMProxyImpl()).Intercept(new DeniedPeerInterceptor("llmproxy")) }, };
+                Services = { LLMRPC.BindService(new LLMProxyImpl()).Intercept(new DeniedPeerInterceptor(HarnessIDs.SERVICE_LLM_PROXY)) }, };
 
             // ⚠️ The plaintext listener is OPT-IN, like the keyed one — see ES.Harness.Transport.HarnessListenerPorts.
             // Binding it unconditionally from a registry value made the unauthenticated port impossible to close
@@ -131,7 +132,7 @@ namespace ES.LLMProxy
             }
             else
             {
-                Logging.Info($"llmproxy plaintext listener NOT started — LLMProxyServicePort {plaintextReason}");
+                Logging.Info($"llmproxy plaintext listener NOT started — {HarnessIDs.LLM_PROXY_SERVICE_PORT} {plaintextReason}");
             }
 
             // The keyed listener, when this box has an identity — ADDITIONAL, so the plaintext port keeps
@@ -143,7 +144,7 @@ namespace ES.LLMProxy
                 try
                 {{
                     _activeServer.Ports.Add(new ServerPort(rpcAddress, int.Parse(proxyTlsPort),
-                                                           HarnessTls.ServerCredentials("llmproxy")));
+                                                           HarnessTls.ServerCredentials(HarnessIDs.SERVICE_LLM_PROXY)));
 
                     Logging.Info($"llmproxy TLS listener on {{rpcAddress}}:{{proxyTlsPort}} — client certificates REQUIRED");
                 }}

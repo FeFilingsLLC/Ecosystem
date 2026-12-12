@@ -28,10 +28,10 @@ namespace ES.Routine.Manager.Linux
     internal class Program
     {
         #region Constants
-        const string ROUTINE_MANAGER_SERVICE_PORT_KEY = "RoutineManagerServicePort";
+        const string ROUTINE_MANAGER_SERVICE_PORT_KEY = HarnessIDs.ROUTINE_MANAGER_SERVICE_PORT;
 
         /// <summary>Additional keyed listener; absent means plaintext only.</summary>
-        const string ROUTINE_MANAGER_TLS_PORT_KEY = "RoutineManagerTLSPort";
+        const string ROUTINE_MANAGER_TLS_PORT_KEY = HarnessIDs.ROUTINE_MANAGER_TLS_PORT;
         #endregion
 
         #region Members
@@ -135,7 +135,8 @@ namespace ES.Routine.Manager.Linux
         {
             // Get filesystem
             IFileSystem fileSystem = ClassRegistry.GetStaticInstance<IFileSystem>();
-            GlobalRegistry.TryGetValue(ROUTINE_MANAGER_SERVICE_PORT_KEY, out string rpcPortAtt);
+            // ⚠️ Same reader as the TLS port — see the note in ES.EngineLinuxService.
+            string rpcPortAtt = HarnessRegistry.Get(ROUTINE_MANAGER_SERVICE_PORT_KEY);
 
             // Broadcasting
             string rpcAddress = "0.0.0.0";
@@ -151,7 +152,7 @@ namespace ES.Routine.Manager.Linux
             // Bind the service
             _activeServer = new Server([maxMessageReceive, maxMessageSend])
             {
-                Services = { esroutine.BindService(_routines).Intercept(new DeniedPeerInterceptor("esroutine")) }, };
+                Services = { esroutine.BindService(_routines).Intercept(new DeniedPeerInterceptor(HarnessIDs.SERVICE_ROUTINE)) }, };
 
             // ⚠️ The plaintext listener is OPT-IN, like the keyed one — see ES.Harness.Transport.HarnessListenerPorts.
             // Binding it unconditionally from a registry value made the unauthenticated port impossible to close
@@ -176,7 +177,7 @@ namespace ES.Routine.Manager.Linux
                 try
                 {{
                     _activeServer.Ports.Add(new ServerPort(rpcAddress, int.Parse(routineTlsPort),
-                                                           HarnessTls.ServerCredentials("esroutine")));
+                                                           HarnessTls.ServerCredentials(HarnessIDs.SERVICE_ROUTINE)));
 
                     // ⚠️ Single braces. Doubled ones are an ESCAPE and print the placeholders literally, which is
                     // what this line did: the journal said "listener on {rpcAddress}:{routineTlsPort}" and named
