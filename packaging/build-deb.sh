@@ -92,6 +92,9 @@ fi
 
 install -d -o ecosystem -g ecosystem -m 0750 /var/lib/ecosystem
 install -d -o ecosystem -g ecosystem -m 0750 /var/lib/ecosystem/keys
+# Per-service secrets. The routine manager refuses its HTTP endpoint without keys here, and says so —
+# create the directory so the message points at a place that exists.
+install -d -o ecosystem -g ecosystem -m 0750 /var/lib/ecosystem/.secrets
 
 # The services write to /rt/appData, which FeCore fixes (there is no env override yet).
 # Point it at the packaged data directory when the machine has no /rt of its own, and leave
