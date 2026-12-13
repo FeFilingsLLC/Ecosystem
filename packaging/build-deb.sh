@@ -28,6 +28,7 @@ ENVFILE=0
 EXTRA_ENV=""
 EXTRA_DIRS=""
 EXTRA_POSTINST=""
+EXTRA_README=""
 
 case "$SVC" in
     esengine)
@@ -73,6 +74,39 @@ fi'
     escentral)
         PROJ=ES.Web.Central; BIN=ES.Web.Central
         DESC="Ecosystem Central — the web console"
+        ENVFILE=1
+        # ⚠️ LOOPBACK BY DEFAULT. This console has no login of its own and can drive an engine that executes
+        # tools, so a package install must not put it on the network. Widening it is a deployment decision.
+        #
+        # ⚠️ The key is Kestrel__Endpoints__Http__Url, NOT ASPNETCORE_URLS: the console configures a named
+        # Kestrel endpoint in appsettings.json, and a named endpoint wins over the framework's URL list. The
+        # first attempt set ASPNETCORE_URLS and the service still bound 0.0.0.0:8099 — measured, not assumed.
+        EXTRA_ENV='Kestrel__Endpoints__Http__Url=http://127.0.0.1:8099'
+        EXTRA_DIRS="/var/lib/ecosystem/console"
+        EXTRA_README='## This install listens on loopback only
+
+    http://127.0.0.1:8099
+
+    Deliberate: the console has no login of its own and can drive an engine that executes tools, so a package
+    install must not expose it. To reach it from another machine, change Kestrel__Endpoints__Http__Url in
+    /etc/ecosystem/escentral.env — and put something in front of it that authenticates. (That key, not
+    ASPNETCORE_URLS: the console configures a named Kestrel endpoint, which wins over the framework list.)
+
+    ## No gate is shipped
+
+    This package contains no TLS, no Basic auth and no reverse proxy. The edge is the operator'"'"'s: put a
+    TLS-terminating proxy in front of 8099 and authenticate there.
+
+    ## Configuring it
+
+    It starts with NO services configured, by design. Open /services and add the engines, proxies, boards and
+    knowledge bases this console should manage. The Engine page says so until you do.
+
+    ## Starting it
+
+        systemctl enable --now ecosystem-escentral
+
+    Edit /etc/ecosystem/escentral.env first if you want a different bind address.'
         ;;
     *)
         echo "unknown service: $SVC"; exit 1
@@ -94,6 +128,40 @@ install -d "$ROOT/DEBIAN" \
            "$ROOT/etc/ecosystem" \
            "$ROOT/usr/share/doc/$PKG" \
            "$ROOT/var/lib/ecosystem"
+
+# ---- README -------------------------------------------------
+{
+    echo "# $PKG"
+    echo
+    echo "$DESC"
+    echo
+    echo "## What this installs"
+    echo
+    echo "- /opt/ecosystem/$SVC/ — the service, self-contained (its own .NET runtime)"
+    echo "- /etc/ecosystem/registry.json — ports; created on first install, never overwritten"
+    if [ "$ENVFILE" = "1" ]; then
+        echo "- /etc/ecosystem/$SVC.env — a conffile; upgrades do not overwrite your edits"
+    fi
+    echo "- /var/lib/ecosystem/ — data, owned by the ecosystem system account"
+    echo
+    echo "## Starting and stopping"
+    echo
+    echo "The unit is installed DISABLED — installing a package is not a request to run a service."
+    echo
+    echo "    systemctl enable --now $PKG"
+    echo "    systemctl status $PKG"
+    echo "    journalctl -u $PKG -f"
+    echo
+    echo "## Removing"
+    echo
+    echo "dpkg -r $PKG stops and removes the service but KEEPS /var/lib/ecosystem. Deleting data is a separate"
+    echo "decision, made deliberately."
+    if [ -n "$EXTRA_README" ]; then
+        echo
+        printf '%s\n' "$EXTRA_README"
+    fi
+} > "$ROOT/usr/share/doc/$PKG/README.md"
+chmod 0644 "$ROOT/usr/share/doc/$PKG/README.md"
 
 # ⚠️ A conffile, so dpkg preserves local edits across upgrades and asks before replacing them.
 if [ "$ENVFILE" = "1" ]; then
