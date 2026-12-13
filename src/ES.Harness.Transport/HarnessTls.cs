@@ -32,7 +32,7 @@ namespace ES.Harness.Transport
 
         /// <summary>Where the key material lives. Overridable for the container rig and the tests.</summary>
         public static string Root =>
-            Environment.GetEnvironmentVariable("HARNESS_KEY_DIR") is string dir && dir.Length > 0
+            Environment.GetEnvironmentVariable(HarnessIDs.ENV_KEY_DIR) is string dir && dir.Length > 0
                 ? dir
                 : "/rt/keys";
 
@@ -447,7 +447,7 @@ namespace ES.Harness.Transport
     public static class HarnessRegistry
     {
         private static string Path =>
-            Environment.GetEnvironmentVariable("HARNESS_REGISTRY") is string custom && custom.Length > 0
+            Environment.GetEnvironmentVariable(HarnessIDs.ENV_REGISTRY) is string custom && custom.Length > 0
                 ? custom
                 : "/data/reg/LinuxRegistry.cfg";
 
