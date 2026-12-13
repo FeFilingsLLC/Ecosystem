@@ -89,6 +89,19 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Pin the SDK to 8.0
+        run: |
+          set -euo pipefail
+          # ⚠️ The runner image carries several SDKs and, with no global.json, the HIGHEST wins — here that
+          # was 11.0.100, whose restore failed with "RestoreTask returned false but did not log an error".
+          # setup-dotnet installs 8.0 but does not make it the default. Pin it for this job only; a committed
+          # global.json would also constrain developer machines.
+          v="$(dotnet --list-sdks | awk '$1 ~ /^8\./ {v=$1} END {print v}')"
+          [ -n "$v" ] || { echo "no 8.0 SDK was installed"; exit 1; }
+          printf '{"sdk":{"version":"%s","rollForward":"latestFeature"}}\n' "$v" > global.json
+          echo "pinned SDK $v"
+          dotnet --version
+
       - name: Cache NuGet
         uses: actions/cache@v4
         with:
