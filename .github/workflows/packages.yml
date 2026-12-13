@@ -109,22 +109,25 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
+      # ⚠️ DEB_VERSION, not VERSION. MSBuild treats environment variables as properties, so VERSION became the
+      # assembly version: "'0.0.0~test' is not a valid version string". Debian's ~ separator is correct for a
+      # package and illegal for an assembly version, so the two must not share a name.
       - name: Build ${{ matrix.service }} for ${{ matrix.arch }}
         env:
-          VERSION: ${{ needs.resolve.outputs.version }}
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          bash packaging/build-deb.sh "${{ matrix.service }}" "$VERSION" "${{ matrix.arch }}" dist
+          bash packaging/build-deb.sh "${{ matrix.service }}" "$DEB_VERSION" "${{ matrix.arch }}" dist
           ls -l dist/
 
       - name: Inspect the package before it can go anywhere
         env:
-          VERSION: ${{ needs.resolve.outputs.version }}
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
           SVC: ${{ matrix.service }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          deb="dist/ecosystem-${SVC}_${VERSION}_${ARCH}.deb"
+          deb="dist/ecosystem-${SVC}_${DEB_VERSION}_${ARCH}.deb"
           [ -f "$deb" ] || { echo "missing $deb"; exit 1; }
 
           info="$(dpkg-deb -f "$deb")"
@@ -132,7 +135,7 @@ jobs:
 
           # The control fields the release index and apt both depend on.
           echo "$info" | grep -qx "Package: ecosystem-${SVC}"             || { echo "wrong Package"; exit 1; }
-          echo "$info" | grep -qx "Version: ${VERSION}"                   || { echo "wrong Version"; exit 1; }
+          echo "$info" | grep -qx "Version: ${DEB_VERSION}"                   || { echo "wrong Version"; exit 1; }
           echo "$info" | grep -qx "Architecture: ${ARCH}"                 || { echo "wrong Architecture"; exit 1; }
           echo "$info" | grep -q  "^Installed-Size: [0-9]\+"              || { echo "no Installed-Size"; exit 1; }
 
@@ -170,13 +173,13 @@ jobs:
 
       - name: Check every package and architecture is present
         env:
-          VERSION: ${{ needs.resolve.outputs.version }}
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           expected=0
           for svc in $SERVICES; do
               for arch in amd64 arm64; do
-                  f="dist/ecosystem-${svc}_${VERSION}_${arch}.deb"
+                  f="dist/ecosystem-${svc}_${DEB_VERSION}_${arch}.deb"
                   [ -f "$f" ] || { echo "missing $f"; exit 1; }
                   expected=$((expected + 1))
               done
