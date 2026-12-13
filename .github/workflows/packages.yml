@@ -1,0 +1,207 @@
+name: packages
+
+# Builds the six Ecosystem services as Debian packages, for both architectures, and attaches them to the
+# GitHub Release on a tag.
+#
+# ⚠️ Same Shape B discipline as `bundle`: Actions produces artefacts, the landing box pulls them outbound,
+# and publication to fefilings.com/apt happens THERE. This repository holds no credential for that host and
+# opens no route into it.
+#
+# ⚠️ Publishing is deliberate: a tag releases, a pull request never does. A packaging change is compiled and
+# inspected before review, not published because somebody opened a branch.
+#
+# The payload is scanned for estate specifics on the estate side, not here: the patterns that identify the
+# home deployment must not live in a public repository, and a test that names them would leak what it guards.
+
+on:
+  pull_request:
+    # ⚠️ Only packaging changes. Twelve cross-arch builds on every source edit would be a tax with no
+    # signal: the `build` workflow already compiles and tests the code. What this workflow adds is
+    # "the packages still hold together", and that changes when packaging does.
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/packages.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to package (e.g. v0.2.0)'
+        required: true
+
+permissions:
+  contents: write        # attach assets to the release
+
+env:
+  SERVICES: esengine esllmproxy esroutine eskb esprojects escentral
+
+jobs:
+  # ---------------------------------------------------------------------------------------------
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - name: Resolve the version
+        id: v
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+              # Not a release: a version that is obviously a build, and that sorts below any real one.
+              version="0.0.0~pr${{ github.event.number }}"
+              tag=""
+              publish="false"
+          else
+              ref="${{ github.event.release.tag_name || inputs.tag }}"
+              [ -n "$ref" ] || { echo "no tag to package"; exit 1; }
+              version="${ref#v}"
+              # Semver is the contract: the images, the bundle and this all key off it.
+              echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$' \
+                  || { echo "tag '$ref' is not a semantic version"; exit 1; }
+              # ⚠️ Debian wants a numeric version, and a pre-release must sort BELOW the release it precedes.
+              # 0.3.0-rc1 becomes 0.3.0~rc1, which apt already orders correctly — no invented scheme.
+              version="$(echo "$version" | sed -E 's/^(.*)-(.*)$/\1~\2/')"
+              tag="$ref"
+              publish="true"
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag"         >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "building packages version $version (publish=$publish)"
+
+  # ---------------------------------------------------------------------------------------------
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [esengine, esllmproxy, esroutine, eskb, esprojects, escentral]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Pin the SDK to 8.0
+        run: |
+          set -euo pipefail
+          # ⚠️ The runner image carries several SDKs and, with no global.json, the HIGHEST wins — here that
+          # was 11.0.100, whose restore failed with "RestoreTask returned false but did not log an error".
+          # setup-dotnet installs 8.0 but does not make it the default. Pin it for this job only; a committed
+          # global.json would also constrain developer machines.
+          v="$(dotnet --list-sdks | awk '$1 ~ /^8\./ {v=$1} END {print v}')"
+          [ -n "$v" ] || { echo "no 8.0 SDK was installed"; exit 1; }
+          printf '{"sdk":{"version":"%s","rollForward":"latestFeature"}}\n' "$v" > global.json
+          echo "pinned SDK $v"
+          dotnet --version
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # ⚠️ DEB_VERSION, not VERSION. MSBuild treats environment variables as properties, so VERSION became the
+      # assembly version: "'0.0.0~test' is not a valid version string". Debian's ~ separator is correct for a
+      # package and illegal for an assembly version, so the two must not share a name.
+      - name: Build ${{ matrix.service }} for ${{ matrix.arch }}
+        env:
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash packaging/build-deb.sh "${{ matrix.service }}" "$DEB_VERSION" "${{ matrix.arch }}" dist
+          ls -l dist/
+
+      - name: Inspect the package before it can go anywhere
+        env:
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
+          SVC: ${{ matrix.service }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          deb="dist/ecosystem-${SVC}_${DEB_VERSION}_${ARCH}.deb"
+          [ -f "$deb" ] || { echo "missing $deb"; exit 1; }
+
+          info="$(dpkg-deb -f "$deb")"
+          echo "$info"
+
+          # The control fields the release index and apt both depend on.
+          echo "$info" | grep -qx "Package: ecosystem-${SVC}"             || { echo "wrong Package"; exit 1; }
+          echo "$info" | grep -qx "Version: ${DEB_VERSION}"                   || { echo "wrong Version"; exit 1; }
+          echo "$info" | grep -qx "Architecture: ${ARCH}"                 || { echo "wrong Architecture"; exit 1; }
+          echo "$info" | grep -q  "^Installed-Size: [0-9]\+"              || { echo "no Installed-Size"; exit 1; }
+
+          # The files a user is promised: the unit, the README, and an executable.
+          listing="$(dpkg-deb -c "$deb")"
+          echo "$listing" | grep -q "lib/systemd/system/ecosystem-${SVC}.service" || { echo "no unit"; exit 1; }
+          echo "$listing" | grep -q "usr/share/doc/ecosystem-${SVC}/README.md"    || { echo "no README"; exit 1; }
+          echo "$listing" | grep -q "opt/ecosystem/${SVC}/"                       || { echo "no payload"; exit 1; }
+
+          # The unit must ship DISABLED: no enablement symlink in the package.
+          if echo "$listing" | grep -q "etc/systemd/system/.*\.wants/"; then
+              echo "unit ships enabled — installing a package must not start a service"
+              exit 1
+          fi
+
+          echo "package inspected: $(du -h "$deb" | cut -f1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.service }}-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------
+  publish:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Check every package and architecture is present
+        env:
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          expected=0
+          for svc in $SERVICES; do
+              for arch in amd64 arm64; do
+                  f="dist/ecosystem-${svc}_${DEB_VERSION}_${arch}.deb"
+                  [ -f "$f" ] || { echo "missing $f"; exit 1; }
+                  expected=$((expected + 1))
+              done
+          done
+          actual=$(ls dist/*.deb | wc -l)
+          [ "$actual" -eq "$expected" ] || { echo "expected $expected packages, found $actual"; exit 1; }
+          echo "$expected packages present"
+          ( cd dist && sha256sum *.deb > SHA256SUMS )
+          cat dist/SHA256SUMS
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Packages attach to a PUBLISHED release. A manual run for a tag that has none is a mistake worth
+          # naming, not a 404 from the upload.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::error::no release named '$TAG' — packages attach to a published release; create the release or run this from the release event"
+              exit 1
+          fi
+          gh release upload "$TAG" dist/*.deb dist/SHA256SUMS --clobber
+          gh release view "$TAG" --json assets \
+             --jq '.assets[] | select(.name | endswith(".deb")) | "\(.name)  \(.size) bytes"'
