@@ -150,7 +150,7 @@ namespace ES.LLMProxy
                 }}
                 catch (Exception exc)
                 {{
-                    Logging.Error($"llmproxy TLS listener NOT started on port {{proxyTlsPort}}: {{exc.Message}}");
+                    Logging.Error($"llmproxy TLS listener NOT started on port {proxyTlsPort}: {exc.Message}");
                 }}
             }}
 

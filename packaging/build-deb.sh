@@ -7,8 +7,8 @@
 #   service   esengine | esllmproxy | esroutine | eskb | esprojects | escentral
 #   arch      amd64 | arm64
 #
-# ⚠️ Self-contained: the payload carries its own .NET runtime, so there is no
-#    runtime dependency to get wrong on a machine that has never seen dotnet.
+# ⚠️ Self-contained: the payload carries its own .NET runtime, so there is no runtime
+#    dependency to get wrong on a machine that has never seen dotnet.
 # ============================================================
 set -euo pipefail
 
@@ -21,15 +21,62 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RID="linux-$ARCH"
 PKG="ecosystem-$SVC"
 
-# service -> project : binary : description
+# ENVFILE=1 means the service is configured by /etc/ecosystem/<service>.env (a conffile) as well as the
+# registry: ASP.NET's listener is ASPNETCORE_URLS, which is framework configuration, not one of our keys.
+# EXTRA_DIRS are data directories postinst creates. EXTRA_POSTINST runs after the shared setup.
+ENVFILE=0
+EXTRA_ENV=""
+EXTRA_DIRS=""
+EXTRA_POSTINST=""
+
 case "$SVC" in
-    esengine)   PROJ=ES.EngineLinuxService;      BIN=ES.EngineLinuxService;      DESC="Ecosystem Engine — agent loop and execution layer" ;;
-    esllmproxy) PROJ=ES.LLMProxy;                BIN=ES.LLMProxy;                DESC="Ecosystem LLM proxy — gRPC wrapper over OpenAI-compatible endpoints" ;;
-    esroutine)  PROJ=ES.Routine.Manager.Linux;   BIN=ES.Routine.Manager.Linux;   DESC="Ecosystem Routine Manager — cron-style scheduler" ;;
-    eskb)       PROJ=ES.KB;                      BIN=ES.KB;                      DESC="Ecosystem knowledge base — retrieval and ask" ;;
-    esprojects) PROJ=ES.Projects;                BIN=ES.Projects;                DESC="Ecosystem project board" ;;
-    escentral)  PROJ=ES.Web.Central;             BIN=ES.Web.Central;             DESC="Ecosystem Central — the web console" ;;
-    *) echo "unknown service: $SVC"; exit 1 ;;
+    esengine)
+        PROJ=ES.EngineLinuxService; BIN=ES.EngineLinuxService
+        DESC="Ecosystem Engine — agent loop and execution layer"
+        ;;
+    esllmproxy)
+        PROJ=ES.LLMProxy; BIN=ES.LLMProxy
+        DESC="Ecosystem LLM proxy — gRPC wrapper over OpenAI-compatible endpoints"
+        ;;
+    esroutine)
+        PROJ=ES.Routine.Manager.Linux; BIN=ES.Routine.Manager.Linux
+        DESC="Ecosystem Routine Manager — cron-style scheduler"
+        ;;
+    eskb)
+        PROJ=ES.KB; BIN=ES.KB
+        DESC="Ecosystem knowledge base — retrieval and ask"
+        ENVFILE=1
+        EXTRA_ENV='ASPNETCORE_URLS=http://0.0.0.0:8711
+KB_ROOT=/var/lib/ecosystem/kb'
+        EXTRA_DIRS="/var/lib/ecosystem/kb"
+        # The service REFUSES to start without an index rather than serving an empty knowledge base that
+        # looks healthy. Good behaviour — but a fresh install must not leave the unit crash-looping, so
+        # postinst builds the schema (and indexes whatever the corpus already holds).
+        EXTRA_POSTINST='if [ -x /opt/ecosystem/eskb/ES.KB ]; then
+    KBROOT=$(sed -n "s/^KB_ROOT=//p" /etc/ecosystem/eskb.env 2>/dev/null)
+    KBROOT=${KBROOT:-/var/lib/ecosystem/kb}
+    if env KB_ROOT="$KBROOT" /opt/ecosystem/eskb/ES.KB index >/dev/null 2>&1; then
+        chown -R ecosystem:ecosystem "$KBROOT" 2>/dev/null || true
+        echo "index created at $KBROOT/.index"
+    else
+        echo "WARNING: index not built. Run: sudo -u ecosystem env KB_ROOT=$KBROOT /opt/ecosystem/eskb/ES.KB index"
+    fi
+fi'
+        ;;
+    esprojects)
+        PROJ=ES.Projects; BIN=ES.Projects
+        DESC="Ecosystem project board"
+        ENVFILE=1
+        EXTRA_ENV='BOARD_DATA_DIR=/var/lib/ecosystem/projects'
+        EXTRA_DIRS="/var/lib/ecosystem/projects"
+        ;;
+    escentral)
+        PROJ=ES.Web.Central; BIN=ES.Web.Central
+        DESC="Ecosystem Central — the web console"
+        ;;
+    *)
+        echo "unknown service: $SVC"; exit 1
+        ;;
 esac
 
 WORK="$(mktemp -d)"
@@ -48,35 +95,50 @@ install -d "$ROOT/DEBIAN" \
            "$ROOT/usr/share/doc/$PKG" \
            "$ROOT/var/lib/ecosystem"
 
-# data + key directories are created by postinst so they can be preserved on remove
+# ⚠️ A conffile, so dpkg preserves local edits across upgrades and asks before replacing them.
+if [ "$ENVFILE" = "1" ]; then
+    {
+        echo "# /etc/ecosystem/$SVC.env — configuration for $PKG"
+        echo "#"
+        echo "# A dpkg conffile: an upgrade will not overwrite what you change here."
+        echo "# Listener and data settings only; ports the service reads from the registry stay in"
+        echo "# /etc/ecosystem/registry.json."
+        printf '%s\n' "$EXTRA_ENV"
+    } > "$ROOT/etc/ecosystem/$SVC.env"
+    chmod 0644 "$ROOT/etc/ecosystem/$SVC.env"
+fi
 
 # ---- systemd unit (shipped DISABLED: installing is not starting) ----
-cat > "$ROOT/lib/systemd/system/$PKG.service" <<UNIT
-[Unit]
-Description=$DESC
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=ecosystem
-Group=ecosystem
-WorkingDirectory=/opt/ecosystem/$SVC
-ExecStart=/opt/ecosystem/$SVC/$BIN
-Environment=DOTNET_ENVIRONMENT=Production
-Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-Environment=HARNESS_REGISTRY=/etc/ecosystem/registry.json
-Environment=HARNESS_KEY_DIR=/var/lib/ecosystem/keys
-Restart=always
-RestartSec=5
-NoNewPrivileges=yes
-
-[Install]
-WantedBy=multi-user.target
-UNIT
+{
+    echo "[Unit]"
+    echo "Description=$DESC"
+    echo "After=network-online.target"
+    echo "Wants=network-online.target"
+    echo
+    echo "[Service]"
+    echo "Type=simple"
+    echo "User=ecosystem"
+    echo "Group=ecosystem"
+    echo "WorkingDirectory=/opt/ecosystem/$SVC"
+    echo "ExecStart=/opt/ecosystem/$SVC/$BIN"
+    echo "Environment=DOTNET_ENVIRONMENT=Production"
+    echo "Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+    echo "Environment=HARNESS_REGISTRY=/etc/ecosystem/registry.json"
+    echo "Environment=HARNESS_KEY_DIR=/var/lib/ecosystem/keys"
+    if [ "$ENVFILE" = "1" ]; then
+        echo "EnvironmentFile=/etc/ecosystem/$SVC.env"
+    fi
+    echo "Restart=always"
+    echo "RestartSec=5"
+    echo "NoNewPrivileges=yes"
+    echo
+    echo "[Install]"
+    echo "WantedBy=multi-user.target"
+} > "$ROOT/lib/systemd/system/$PKG.service"
 
 # ---- maintainer scripts -------------------------------------
-cat > "$ROOT/DEBIAN/postinst" <<POSTINST
+{
+    cat <<'PART1'
 #!/bin/sh
 set -e
 
@@ -92,10 +154,11 @@ fi
 
 install -d -o ecosystem -g ecosystem -m 0750 /var/lib/ecosystem
 install -d -o ecosystem -g ecosystem -m 0750 /var/lib/ecosystem/keys
+# Per-service secrets. The routine manager refuses its HTTP endpoint without keys here, and says so.
+install -d -o ecosystem -g ecosystem -m 0750 /var/lib/ecosystem/.secrets
 
-# The services write to /rt/appData, which FeCore fixes (there is no env override yet).
-# Point it at the packaged data directory when the machine has no /rt of its own, and leave
-# an existing /rt/appData alone — that is a box with a deployment already on it.
+# The services write to /rt/appData, which FeCore fixes (there is no env override yet). Point it at the
+# packaged data directory when the machine has no /rt of its own; leave an existing deployment alone.
 if [ ! -e /rt/appData ]; then
     mkdir -p /rt
     ln -s /var/lib/ecosystem/appdata /rt/appData
@@ -125,16 +188,34 @@ if [ ! -f /etc/ecosystem/registry.json ]; then
 REG
     chmod 0644 /etc/ecosystem/registry.json
 fi
+PART1
+
+    # service-specific data directories
+    if [ -n "$EXTRA_DIRS" ]; then
+        for d in $EXTRA_DIRS; do
+            echo "install -d -o ecosystem -g ecosystem -m 0750 $d"
+        done
+    fi
+
+    # service-specific hook (not expanded: the snippet carries its own shell)
+    if [ -n "$EXTRA_POSTINST" ]; then
+        printf '%s\n' "$EXTRA_POSTINST"
+    fi
+
+    cat <<'PART2'
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
 fi
 
-echo "$PKG installed. It is NOT started and NOT enabled."
+echo "INSTALLED_NAME installed. It is NOT started and NOT enabled."
 echo "  configure : /etc/ecosystem/registry.json"
-echo "  start     : systemctl enable --now $PKG"
 exit 0
-POSTINST
+PART2
+} > "$ROOT/DEBIAN/postinst"
+
+# the package name only exists at build time, and PART2 is quoted to keep $ out of the shell
+sed -i "s/INSTALLED_NAME/$PKG/g" "$ROOT/DEBIAN/postinst"
 
 cat > "$ROOT/DEBIAN/prerm" <<PRERM
 #!/bin/sh
@@ -148,8 +229,8 @@ PRERM
 cat > "$ROOT/DEBIAN/postrm" <<'POSTRM'
 #!/bin/sh
 set -e
-# ⚠️ Removing a package is not a request to delete data. /var/lib/ecosystem survives until
-# somebody says otherwise, out loud, with rm.
+# ⚠️ Removing a package is not a request to delete data. /var/lib/ecosystem survives until somebody
+# says otherwise, out loud, with rm.
 if [ "$1" = "purge" ]; then
     echo "data kept in /var/lib/ecosystem — remove it by hand if that is what you want."
 fi
@@ -176,16 +257,20 @@ Description: $DESC
  Part of the Ecosystem: a self-hosted agent harness with an engine, an
  LLM proxy, a routine scheduler, a knowledge base and a project board.
  .
- The service binds its ports from /etc/ecosystem/registry.json and stores
+ The service reads its ports from /etc/ecosystem/registry.json and stores
  data under /var/lib/ecosystem. It is installed disabled.
 CONTROL
+
+# ---- conffiles ----------------------------------------------
+if [ "$ENVFILE" = "1" ]; then
+    echo "/etc/ecosystem/$SVC.env" > "$ROOT/DEBIAN/conffiles"
+else
+    : > "$ROOT/DEBIAN/conffiles"
+fi
 
 # ---- build --------------------------------------------------
 mkdir -p "$OUTDIR"
 DEB="$OUTDIR/${PKG}_${VER}_${ARCH}.deb"
-
-# conffile marker: nothing shipped under /etc is a conffile yet, so the list is empty on purpose.
-: > "$ROOT/DEBIAN/conffiles"
 
 dpkg-deb --root-owner-group --build "$ROOT" "$DEB" >/dev/null
 echo "built $DEB ($(du -h "$DEB" | cut -f1))"

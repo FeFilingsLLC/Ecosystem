@@ -34,6 +34,20 @@ namespace ES.Harness.Transport
         public const string KB_SERVICE_PORT = "KBServicePort";
         public const string PROJECT_BOARD_SERVICE_PORT = "ProjectBoardServicePort";
 
+
+        // ---- environment variable names --------------------------------------
+        // The same idea under three names is how a package points at one registry while the service reads
+        // another. These are the names; the legacy aliases stay supported so an existing install keeps working.
+
+        /// <summary>Path to the port registry. The one every service should read.</summary>
+        public const string ENV_REGISTRY = "HARNESS_REGISTRY";
+
+        /// <summary>Directory holding the keyring (service certificates, authorized/known lists, deny list).</summary>
+        public const string ENV_KEY_DIR = "HARNESS_KEY_DIR";
+
+        /// <summary>Legacy registry variable the project board used; honoured as a fallback, not a peer.</summary>
+        public const string ENV_BOARD_REGISTRY = "BOARD_REGISTRY";
+
         // ---- service identities --------------------------------------------
         // The name a service answers to in the keyring (<name>.crt/.key/.authorized/.known) and in the deny
         // list (/rt/keys/denied.txt). A certificate's CN and these literals must agree or revocation silently
