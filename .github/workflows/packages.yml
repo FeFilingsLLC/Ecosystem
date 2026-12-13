@@ -196,6 +196,12 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
+          # Packages attach to a PUBLISHED release. A manual run for a tag that has none is a mistake worth
+          # naming, not a 404 from the upload.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::error::no release named '$TAG' — packages attach to a published release; create the release or run this from the release event"
+              exit 1
+          fi
           gh release upload "$TAG" dist/*.deb dist/SHA256SUMS --clobber
           gh release view "$TAG" --json assets \
              --jq '.assets[] | select(.name | endswith(".deb")) | "\(.name)  \(.size) bytes"'
