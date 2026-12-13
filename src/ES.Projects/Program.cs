@@ -803,7 +803,11 @@ static int ResolvePort()
     if (int.TryParse(Environment.GetEnvironmentVariable("BOARD_PORT"), out int env) && env > 0)
         return env;
 
-    string registry = Environment.GetEnvironmentVariable("BOARD_REGISTRY") ?? "/data/reg/LinuxRegistry.cfg";
+    // ⚠️ HARNESS_REGISTRY first: that is what a package sets, and what every other service reads. The
+    // project board's own variable is a legacy alias, kept so an existing install does not go blind.
+    string registry = Environment.GetEnvironmentVariable(HarnessIDs.ENV_REGISTRY)
+                   ?? Environment.GetEnvironmentVariable(HarnessIDs.ENV_BOARD_REGISTRY)
+                   ?? "/data/reg/LinuxRegistry.cfg";
 
     if (File.Exists(registry))
     {
