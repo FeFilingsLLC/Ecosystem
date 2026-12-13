@@ -89,6 +89,19 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Pin the SDK to 8.0
+        run: |
+          set -euo pipefail
+          # ⚠️ The runner image carries several SDKs and, with no global.json, the HIGHEST wins — here that
+          # was 11.0.100, whose restore failed with "RestoreTask returned false but did not log an error".
+          # setup-dotnet installs 8.0 but does not make it the default. Pin it for this job only; a committed
+          # global.json would also constrain developer machines.
+          v="$(dotnet --list-sdks | awk '$1 ~ /^8\./ {v=$1} END {print v}')"
+          [ -n "$v" ] || { echo "no 8.0 SDK was installed"; exit 1; }
+          printf '{"sdk":{"version":"%s","rollForward":"latestFeature"}}\n' "$v" > global.json
+          echo "pinned SDK $v"
+          dotnet --version
+
       - name: Cache NuGet
         uses: actions/cache@v4
         with:
@@ -96,22 +109,25 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
+      # ⚠️ DEB_VERSION, not VERSION. MSBuild treats environment variables as properties, so VERSION became the
+      # assembly version: "'0.0.0~test' is not a valid version string". Debian's ~ separator is correct for a
+      # package and illegal for an assembly version, so the two must not share a name.
       - name: Build ${{ matrix.service }} for ${{ matrix.arch }}
         env:
-          VERSION: ${{ needs.resolve.outputs.version }}
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          bash packaging/build-deb.sh "${{ matrix.service }}" "$VERSION" "${{ matrix.arch }}" dist
+          bash packaging/build-deb.sh "${{ matrix.service }}" "$DEB_VERSION" "${{ matrix.arch }}" dist
           ls -l dist/
 
       - name: Inspect the package before it can go anywhere
         env:
-          VERSION: ${{ needs.resolve.outputs.version }}
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
           SVC: ${{ matrix.service }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          deb="dist/ecosystem-${SVC}_${VERSION}_${ARCH}.deb"
+          deb="dist/ecosystem-${SVC}_${DEB_VERSION}_${ARCH}.deb"
           [ -f "$deb" ] || { echo "missing $deb"; exit 1; }
 
           info="$(dpkg-deb -f "$deb")"
@@ -119,7 +135,7 @@ jobs:
 
           # The control fields the release index and apt both depend on.
           echo "$info" | grep -qx "Package: ecosystem-${SVC}"             || { echo "wrong Package"; exit 1; }
-          echo "$info" | grep -qx "Version: ${VERSION}"                   || { echo "wrong Version"; exit 1; }
+          echo "$info" | grep -qx "Version: ${DEB_VERSION}"                   || { echo "wrong Version"; exit 1; }
           echo "$info" | grep -qx "Architecture: ${ARCH}"                 || { echo "wrong Architecture"; exit 1; }
           echo "$info" | grep -q  "^Installed-Size: [0-9]\+"              || { echo "no Installed-Size"; exit 1; }
 
@@ -157,13 +173,13 @@ jobs:
 
       - name: Check every package and architecture is present
         env:
-          VERSION: ${{ needs.resolve.outputs.version }}
+          DEB_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           expected=0
           for svc in $SERVICES; do
               for arch in amd64 arm64; do
-                  f="dist/ecosystem-${svc}_${VERSION}_${arch}.deb"
+                  f="dist/ecosystem-${svc}_${DEB_VERSION}_${arch}.deb"
                   [ -f "$f" ] || { echo "missing $f"; exit 1; }
                   expected=$((expected + 1))
               done
@@ -180,6 +196,12 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
+          # Packages attach to a PUBLISHED release. A manual run for a tag that has none is a mistake worth
+          # naming, not a 404 from the upload.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::error::no release named '$TAG' — packages attach to a published release; create the release or run this from the release event"
+              exit 1
+          fi
           gh release upload "$TAG" dist/*.deb dist/SHA256SUMS --clobber
           gh release view "$TAG" --json assets \
              --jq '.assets[] | select(.name | endswith(".deb")) | "\(.name)  \(.size) bytes"'
