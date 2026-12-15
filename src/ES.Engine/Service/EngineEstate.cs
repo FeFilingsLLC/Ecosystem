@@ -157,9 +157,9 @@ namespace ES.Engine.Service
 
             // ⚠️ grep and friends, which the list went without and should not have. An agent that wants
             // three lines out of a file it has been refused the tool for does the only thing left and
-            // `cat`s the whole thing — which it then carries in its context for the rest of the run. The
-            // CTO did exactly that on orin-nano: refused `grep`, read an 11 KB page to find one row, and
-            // paid for it in every step afterwards. These only read.
+            // `cat`s the whole thing — which it then carries in its context for the rest of the run. One
+            // did exactly that: refused `grep`, it read an 11 KB page to find a single row, and paid for
+            // it in every step afterwards. These only read.
             "grep", "rg", "stat", "file"
         };
 

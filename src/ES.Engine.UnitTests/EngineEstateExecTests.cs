@@ -13,32 +13,32 @@ namespace ES.Engine.UnitTests
     [Collection("engine")]
     public class EngineEstateExecTests
     {
-        private const string Opened = "optiplex-two,orin-nano,pi-two";
+        private const string Opened = "host-one,host-two,host-four";
 
         // ------------------------------------------------------- which hosts may be changed at all
 
         [Fact]
         public void A_host_the_owner_has_not_opened_cannot_be_changed()
         {
-            Assert.True(EngineEstate.IsWriteHost("optiplex-two", Opened, out _));
+            Assert.True(EngineEstate.IsWriteHost("host-one", Opened, out _));
 
-            Assert.False(EngineEstate.IsWriteHost("pi-one", Opened, out string error));
+            Assert.False(EngineEstate.IsWriteHost("host-three", Opened, out string error));
             Assert.Contains("reading only", error);
-            Assert.Contains("optiplex-two", error);   // says which ones ARE open
+            Assert.Contains("host-one", error);   // says which ones ARE open
         }
 
         [Fact]
         public void With_nothing_opened_exec_does_nothing()
         {
-            Assert.False(EngineEstate.IsWriteHost("optiplex-two", "", out string error));
+            Assert.False(EngineEstate.IsWriteHost("host-one", "", out string error));
             Assert.Contains("ESTATEWRITEHOSTS is empty", error);
-            Assert.False(EngineEstate.IsWriteHost("optiplex-two", null, out _));
+            Assert.False(EngineEstate.IsWriteHost("host-one", null, out _));
         }
 
         [Fact]
         public void Opened_hosts_are_matched_case_insensitively_and_survive_spacing()
         {
-            Assert.True(EngineEstate.IsWriteHost("ORIN-NANO", " optiplex-two , orin-nano ", out _));
+            Assert.True(EngineEstate.IsWriteHost("HOST-TWO", " host-one , host-two ", out _));
         }
 
         // ------------------------------------------- the exposed surface and the PKI are the owner's

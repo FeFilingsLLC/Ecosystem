@@ -1766,7 +1766,7 @@ namespace ES.Engine.Service
         /// The proxy connection to summarise with, by the model name the engine names.
         ///
         /// The engine's entry for a proxy carries the model's NAME; the proxy identifies a connection by GUID
-        /// and chooses the model from the connection, ignoring any model a caller names. So a named model is
+        /// and chooses the model from the connection, ignhost-twog any model a caller names. So a named model is
         /// resolved against the proxy's own connection list, which is the only place the two meet.
         /// </summary>
         private static bool TryResolveSummaryConnection(ILLMProxyClient proxy, string model, out string connectionId)
@@ -2226,7 +2226,7 @@ namespace ES.Engine.Service
                     {
                         Pairs =
                         {
-                            new ConfigPair() { Key = EngineEstate.HOST_PARAM, Value = "the estate host name, e.g. optiplex-two (a name, never an address)" },
+                            new ConfigPair() { Key = EngineEstate.HOST_PARAM, Value = "the estate host name, e.g. host-one (a name, never an address)" },
                             new ConfigPair() { Key = EngineEstate.COMMAND_PARAM, Value = "the command to run there, e.g. `systemctl is-active nginx`" },
                             new ConfigPair() { Key = EngineEstate.MODE_PARAM, Value = "`probe` (default, read-only) or `exec` (change a host the owner has opened)" },
                             new ConfigPair() { Key = EngineEstate.VERIFY_PARAM, Value = "exec only: a read-only command proving the change worked; required when the change touches a service" },
@@ -2253,7 +2253,7 @@ namespace ES.Engine.Service
                     {
                         Pairs =
                         {
-                            new ConfigPair() { Key = EngineEstate.HOST_PARAM, Value = "the estate host name, e.g. optiplex-two (a name, never an address)" },
+                            new ConfigPair() { Key = EngineEstate.HOST_PARAM, Value = "the estate host name, e.g. host-one (a name, never an address)" },
                             new ConfigPair() { Key = EngineEstate.PATH_PARAM, Value = "the absolute path of the file to change, e.g. /etc/systemd/system/liquidsteel.service" },
                             new ConfigPair() { Key = EngineEstate.OLD_PARAM, Value = "the exact text to replace, as it appears in the file" },
                             new ConfigPair() { Key = EngineEstate.NEW_PARAM, Value = "what to put in its place (empty removes it)" }

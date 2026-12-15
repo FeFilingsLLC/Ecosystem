@@ -27,8 +27,8 @@ namespace ES.Routine.UnitTests
         {
             List<ChildOutcome> children = new List<ChildOutcome>()
             {
-                Clean("optiplex-two", "CONFIRMED"),
-                Clean("orin", "CONFIRMED")
+                Clean("host-one", "CONFIRMED"),
+                Clean("host-two", "CONFIRMED")
             };
 
             string block = FanOutJoin.Build(children, out int failed);
@@ -36,8 +36,8 @@ namespace ES.Routine.UnitTests
             Assert.Equal(0, failed);
             Assert.Equal(new[]
             {
-                "optiplex-two | done | CONFIRMED",
-                "orin | done | CONFIRMED"
+                "host-one | done | CONFIRMED",
+                "host-two | done | CONFIRMED"
             }, block.Split('\n'));
         }
 
@@ -47,7 +47,7 @@ namespace ES.Routine.UnitTests
             // The whole point of the block: a failure that is not in it is a digest that looks complete.
             List<ChildOutcome> children = new List<ChildOutcome>()
             {
-                Clean("orin", "CONFIRMED"),
+                Clean("host-two", "CONFIRMED"),
                 Failed("the inference host", "the host did not answer")
             };
 
@@ -71,7 +71,7 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void A_child_that_answered_nothing_says_so_rather_than_nothing()
         {
-            List<ChildOutcome> children = new List<ChildOutcome>() { Clean("orin", "") };
+            List<ChildOutcome> children = new List<ChildOutcome>() { Clean("host-two", "") };
 
             string block = FanOutJoin.Build(children, out int failed);
 
@@ -115,7 +115,7 @@ namespace ES.Routine.UnitTests
             // second child that does not exist.
             List<ChildOutcome> children = new List<ChildOutcome>()
             {
-                Clean("orin", "CONFIRMED\nsecond line\nthird")
+                Clean("host-two", "CONFIRMED\nsecond line\nthird")
             };
 
             string block = FanOutJoin.Build(children, out _);
@@ -131,14 +131,14 @@ namespace ES.Routine.UnitTests
             // EachOnFailure=Stop fire on a routine that is working correctly.
             List<ChildOutcome> children = new List<ChildOutcome>()
             {
-                Clean("orin", "ok"),
-                new ChildOutcome() { Item = "pi-two", State = "skipped", Fallback = "still [v] — nothing changed" }
+                Clean("host-two", "ok"),
+                new ChildOutcome() { Item = "host-four", State = "skipped", Fallback = "still [v] — nothing changed" }
             };
 
             string block = FanOutJoin.Build(children, out int failed);
 
             Assert.Equal(0, failed);
-            Assert.Contains("pi-two | skipped | nothing to do —", block);
+            Assert.Contains("host-four | skipped | nothing to do —", block);
             Assert.DoesNotContain(FanOutTape.FAILED_MARK, block);
         }
 

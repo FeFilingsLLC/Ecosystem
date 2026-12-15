@@ -16,7 +16,7 @@ namespace ES.Routine.TaskHandlers.ForEachTask
     /// missing loop. Adding a sixth host should be one comma, not a sixth task.
     ///
     /// <code>
-    /// ForEach Over   EachItems=optiplex-two,orin,pi-two,pi-one,the inference host
+    /// ForEach Over   EachItems=host-one,host-two,host-four,host-three,the inference host
     ///                EachRoutine=KB Verify One Host
     ///                EachCarry=HostName
     ///                EachResultKey=KbVerifyResult
@@ -253,7 +253,7 @@ namespace ES.Routine.TaskHandlers.ForEachTask
             if (raw.Length == 0)
             {
                 error = $"{ITEMS_PARAM} is required and was empty. Name the items to repeat over "
-                        + "(e.g. EachItems=optiplex-two,orin,pi-two).";
+                        + "(e.g. EachItems=host-one,host-two,host-four).";
 
                 return false;
             }

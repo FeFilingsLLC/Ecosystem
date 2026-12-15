@@ -44,7 +44,7 @@ namespace ES.Routine.UnitTests
         {
             // ⚠️ A child that inherited this run's values would make "which values does a child have" a question
             // without an answer — the same rule a Route dispatch follows.
-            Configuration tape = Tape("EachItems", "optiplex-two,orin", "EachRoutine", "KB Verify One Host",
+            Configuration tape = Tape("EachItems", "host-one,host-two", "EachRoutine", "KB Verify One Host",
                                       "EachCarry", "HostName", "SomeOtherValue", "the parent's business");
 
             Assert.True(Handler.TryGetChildren("ForEach Over", tape, out IList<RoutineDispatchRequest> children));
@@ -52,15 +52,15 @@ namespace ES.Routine.UnitTests
             Assert.Equal(2, children.Count);
             Assert.All(children, c => Assert.Equal("KB Verify One Host", c.Routine));
 
-            Assert.Equal("optiplex-two", RunTape.Get(children[0].Payload, "HostName"));
-            Assert.Equal("orin", RunTape.Get(children[1].Payload, "HostName"));
+            Assert.Equal("host-one", RunTape.Get(children[0].Payload, "HostName"));
+            Assert.Equal("host-two", RunTape.Get(children[1].Payload, "HostName"));
 
             // One key each: the item, and nothing of the parent's.
             Assert.All(children, c => Assert.Single(c.Payload.Pairs));
             Assert.DoesNotContain(children[0].Payload.Pairs, p => p.Key == "SomeOtherValue");
 
             // The reason is for the parent's history, so it names the item.
-            Assert.Contains("optiplex-two", children[0].Reason);
+            Assert.Contains("host-one", children[0].Reason);
         }
 
         [Fact]
