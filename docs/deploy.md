@@ -85,7 +85,16 @@ configured" is a success.
 
 ```bash
 docker compose ps                       # every service should be running, seed exited 0
-curl -fsS http://127.0.0.1:8099/ >/dev/null && echo console up
+docker compose logs --no-log-prefix --tail 5 escentral | grep -i listening
+```
+
+⚠️ **The console is not on a host port.** It is `expose`d inside the compose network, so
+`curl http://127.0.0.1:8099/` gets nothing even when the console is perfectly healthy — the only way in is
+the gate. That is the point, and it is why the check above is a log line rather than a request:
+
+```bash
+curl -kfsS -o /dev/null -w '%{http_code}\n' https://localhost:${GATE_PORT:-443}/                            # 401
+curl -kfsS -o /dev/null -w '%{http_code}\n' -u "<user>:<password>" https://localhost:${GATE_PORT:-443}/     # 200
 ```
 
 To build from source instead of pulling (a development host):
@@ -106,6 +115,12 @@ docker compose build && docker compose up -d
 The three gRPC services have no authentication of their own, and the engine's tools are arbitrary code
 execution as the service user (`uid 10001`). They are `expose`d inside the compose network only. Treat
 publishing one as handing out a shell.
+
+**On a cloud host the security group is part of this table.** Only `443` belongs open to the world; `22`
+to the operator's address; `8443`/`8444` only if you want the board and KB reachable without the console;
+and `59798` only from whatever calls it. A host whose every port is reachable makes `TRIGGER_BIND` and this
+table decorative. And a self-signed certificate for an IP address will warn in every browser — that is
+correct behaviour for a certificate no authority has endorsed, not a fault to chase.
 
 ## 6. Update
 
