@@ -13,7 +13,7 @@ namespace ES.Engine.UnitTests
     [Collection("engine")]
     public class EngineEstatePatchTests
     {
-        private const string Opened = "optiplex-two,orin-nano,pi-two";
+        private const string Opened = "host-one,host-two,host-four";
 
         private const string UnitFile =
             "[Unit]\n" +
@@ -131,8 +131,8 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void A_patch_only_lands_on_a_host_the_owner_has_opened()
         {
-            Assert.True(EngineEstate.IsWriteHost("optiplex-two", Opened, out _));
-            Assert.False(EngineEstate.IsWriteHost("pi-one", Opened, out _));
+            Assert.True(EngineEstate.IsWriteHost("host-one", Opened, out _));
+            Assert.False(EngineEstate.IsWriteHost("host-three", Opened, out _));
         }
 
         // ------------------------------------------------------------------------------ the diff

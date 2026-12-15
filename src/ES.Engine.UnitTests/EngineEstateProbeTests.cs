@@ -14,7 +14,7 @@ namespace ES.Engine.UnitTests
     public class EngineEstateProbeTests
     {
         private const string Declared =
-            "optiplex-two=10.11.12.109,orin-nano=10.11.12.72,pi-one=10.11.12.114,pi-two=10.11.12.73";
+            "host-one=10.11.12.109,host-two=10.11.12.72,host-three=10.11.12.114,host-four=10.11.12.73";
 
         // ---------------------------------------------------------------- the reads that must work
 
@@ -153,15 +153,15 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void A_declared_host_resolves_by_name()
         {
-            Assert.True(EngineEstate.Resolve(Declared, "optiplex-two", out string name, out string address, out _));
-            Assert.Equal("optiplex-two", name);
+            Assert.True(EngineEstate.Resolve(Declared, "host-one", out string name, out string address, out _));
+            Assert.Equal("host-one", name);
             Assert.Equal("10.11.12.109", address);
         }
 
         [Fact]
         public void Host_names_are_case_insensitive_and_survive_spacing()
         {
-            Assert.True(EngineEstate.Resolve(Declared, "  ORIN-NANO ", out _, out string address, out _));
+            Assert.True(EngineEstate.Resolve(Declared, "  host-two ", out _, out string address, out _));
             Assert.Equal("10.11.12.72", address);
         }
 
@@ -170,7 +170,7 @@ namespace ES.Engine.UnitTests
         {
             Assert.False(EngineEstate.Resolve(Declared, "laptop", out _, out _, out string error));
             Assert.Contains("No estate host named", error);
-            Assert.Contains("optiplex-two", error);
+            Assert.Contains("host-one", error);
         }
 
         [Fact]
@@ -185,9 +185,9 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void With_nothing_declared_nothing_is_reachable()
         {
-            Assert.False(EngineEstate.Resolve("", "optiplex-two", out _, out _, out string error));
+            Assert.False(EngineEstate.Resolve("", "host-one", out _, out _, out string error));
             Assert.Contains("No estate hosts are declared", error);
-            Assert.False(EngineEstate.Resolve(null, "optiplex-two", out _, out _, out _));
+            Assert.False(EngineEstate.Resolve(null, "host-one", out _, out _, out _));
         }
 
         [Fact]
@@ -195,12 +195,12 @@ namespace ES.Engine.UnitTests
         {
             Assert.Empty(EngineEstate.ParseHosts("nonsense"));
             Assert.Empty(EngineEstate.ParseHosts("=10.11.12.9"));
-            Assert.Empty(EngineEstate.ParseHosts("pi-two="));
+            Assert.Empty(EngineEstate.ParseHosts("host-four="));
 
             // The good half of a bad list still works.
-            var hosts = EngineEstate.ParseHosts("nonsense,pi-two=10.11.12.73");
+            var hosts = EngineEstate.ParseHosts("nonsense,host-four=10.11.12.73");
             Assert.Single(hosts);
-            Assert.Equal("10.11.12.73", hosts["pi-two"]);
+            Assert.Equal("10.11.12.73", hosts["host-four"]);
         }
     }
 }

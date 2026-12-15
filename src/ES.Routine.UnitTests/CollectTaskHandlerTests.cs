@@ -244,7 +244,7 @@ namespace ES.Routine.UnitTests
             // values, they have their own runs. One line per item, one section per item.
             Configuration tape = Tape(
                 "EachResults",
-                "optiplex-two | done | CONFIRMED - 3 claims checked\n"
+                "host-one | done | CONFIRMED - 3 claims checked\n"
                 + "the inference host | failed | ⚠️ FAILED — the host did not answer",
                 "CollectFrom", "children");
 
@@ -252,7 +252,7 @@ namespace ES.Routine.UnitTests
 
             string document = Value(tape, "Collected");
 
-            Assert.Contains("## optiplex-two", document);
+            Assert.Contains("## host-one", document);
             Assert.Contains("CONFIRMED - 3 claims checked", document);
 
             // ⚠️ The child that failed keeps its own heading AND its reason.

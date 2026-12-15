@@ -52,7 +52,7 @@ namespace ES.Engine.UnitTests
         [Theory]
         [InlineData("localhost")]
         [InlineData("inference-host")]                // a bare single-label name cannot resolve off this network
-        [InlineData("orin-nano")]
+        [InlineData("host-two")]
         [InlineData("whatever.local")]
         [InlineData("whatever.lan")]
         [InlineData("host.internal")]

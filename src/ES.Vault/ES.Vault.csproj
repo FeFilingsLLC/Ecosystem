@@ -22,7 +22,7 @@
   <ItemGroup>
     <!-- The estate's S3 client. 0.0.3.34 is the first version whose listing, streamed get and
          download are correct — see Fe.S3Client. -->
-    <PackageReference Include="FeCore" Version="1.0.0.0" />
+    <PackageReference Include="FeCore" Version="1.0.1" />
 
     <!-- ⚠️ Required EXPLICITLY. FeCore's package bundles its assemblies as loose files rather than
          declaring NuGet dependencies, so nothing pulls the libraries those assemblies need at run
