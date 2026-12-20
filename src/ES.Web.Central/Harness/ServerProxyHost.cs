@@ -118,19 +118,27 @@ namespace ES.Web.Central.Harness
 
             // The URL the CATALOGUE names, not this console's own proxy: a service that points at another box
             // has to be asked at that address (see IProxyHost.ModelsAsync).
+            //
+            // ⚠️ One deadline for the whole read, not one per call: a proxy that is down must fail this read
+            // in a few seconds rather than holding the console's model list (and previously the Engine page)
+            // for the transport default. A later call on the same read sees an expired deadline and fails
+            // immediately, so the total stays bounded even with several connections.
+            DateTime deadline = DateTime.UtcNow.AddSeconds(6);
+
             using GrpcChannel channel = _clients.ChannelFor(uri.Host, uri.Port);
 
             var client = new LLMRPC.LLMRPCClient(channel);
 
             LLMConnectionListReply ids = await Task.Run(() => client.GetLLMConnectionList(
-                new LLMConnectionListRequest { Clientid = NewClient(), Timestamp = Now() }));
+                new LLMConnectionListRequest { Clientid = NewClient(), Timestamp = Now() }, deadline: deadline));
 
             var models = new List<ProxyModelRow>();
 
             foreach (string id in ids.Ids)
             {
                 LLMConnectionReply reply = await Task.Run(() => client.GetLLMConnection(
-                    new LLMConnectionRequest { Clientid = NewClient(), Connectionid = id, Timestamp = Now() }));
+                    new LLMConnectionRequest { Clientid = NewClient(), Connectionid = id, Timestamp = Now() },
+                    deadline: deadline));
 
                 if (reply.Status?.Success == true && reply.Connection != null)
                     models.Add(new ProxyModelRow(reply.Connection.Id, reply.Connection.Model));

@@ -1442,3 +1442,37 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
 
 .btn.ghost.danger:hover { border-color: #e5484d; filter: none; }
 .btn.danger:disabled { opacity: 0.45; }
+
+/* ---- loading state (Engine page and any page that grows a spinner) ---- */
+.notice.load {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-left-color: var(--accent);
+}
+
+.spinner {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+    vertical-align: -2px;
+}
+
+.spinner.small {
+    width: 11px;
+    height: 11px;
+    border-width: 2px;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; border-top-color: var(--accent); opacity: .7; }
+}

@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ES.Central.Ui", "src\ES.Central.Ui\ES.Central.Ui.csproj", "{B908FEEF-A652-50F2-B589-44FA7E51FFC1}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ES.Central.Ui.UnitTests", "src\ES.Central.Ui.UnitTests\ES.Central.Ui.UnitTests.csproj", "{17139A71-E1A0-4776-84A3-8F43EA325AF3}"
+EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ES.Data.SQLSource", "src\ES.Data.SQLSource\ES.Data.SQLSource.csproj", "{78ABE2FB-3DE6-852D-28E0-DDD4C1F8DEC1}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ES.Engine.Test.Console", "src\ES.Engine.Test.Console\ES.Engine.Test.Console.csproj", "{0B1D7DDF-207D-BBF6-AE19-624B27EE1826}"
@@ -103,6 +105,10 @@ Global
 		{B908FEEF-A652-50F2-B589-44FA7E51FFC1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B908FEEF-A652-50F2-B589-44FA7E51FFC1}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B908FEEF-A652-50F2-B589-44FA7E51FFC1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{17139A71-E1A0-4776-84A3-8F43EA325AF3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{17139A71-E1A0-4776-84A3-8F43EA325AF3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{17139A71-E1A0-4776-84A3-8F43EA325AF3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{17139A71-E1A0-4776-84A3-8F43EA325AF3}.Release|Any CPU.Build.0 = Release|Any CPU
 		{78ABE2FB-3DE6-852D-28E0-DDD4C1F8DEC1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{78ABE2FB-3DE6-852D-28E0-DDD4C1F8DEC1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{78ABE2FB-3DE6-852D-28E0-DDD4C1F8DEC1}.Release|Any CPU.ActiveCfg = Release|Any CPU
