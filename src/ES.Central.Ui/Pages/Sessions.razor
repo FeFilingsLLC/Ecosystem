@@ -291,25 +291,15 @@ else
     <h2>Thread</h2>
     <div class="transcript">
         @{
-            // ⚠️ The stored log renders through the same normaliser as the live run view, so the two cannot drift
-            // into showing the same run differently. Old sessions have no step number and fall back to one group.
-            //
-            // ⚠️ CARRY EVERY FIELD. This projection rebuilt each event from a list of the fields it meant to
-            // keep, and the list was written before `Turn` existed — so every event reached the tree with
-            // turn 0 and a continued thread's steps merged into the previous turn's. That is the same defect
-            // as SessionStore.Trim and SessionReplay, one layer up: a copy that enumerates fields drops the
-            // next one added. Steps RESTART at 1 each run, so without the turn they cannot be told apart.
-            var tree = SessionTree.Build(session.Events.Select(e => new TranscriptEvent
-            {
-                Step = e.Step,
-                Turn = e.Turn,
-                Role = e.Role,
-                State = e.State,
-                Message = e.Message,
-                Success = e.Success,
-                Kind = e.Kind,
-                ToolName = e.ToolName
-            }));
+            // ⚠️ The stored log is ALREADY a list of TranscriptEvent — passing it straight through keeps every field,
+            // instead of enumerating a copy list that drops the next field added. The live continuation turn is
+            // appended only while the stored log does not contain that turn yet, so the refresh in RunTurnAsync's
+            // finally cannot show the same turn twice. Turns render in order, each with its own summary lines.
+            int storedMaxTurn = session.Events.Count == 0 ? 0 : session.Events.Max(e => e.Turn);
+            IEnumerable<TranscriptEvent> liveTurn = (_continueEvents.Count > 0 && _continueTurn > storedMaxTurn)
+                ? _continueEvents
+                : Enumerable.Empty<TranscriptEvent>();
+            var tree = SessionTree.Build(session.Events.Concat(liveTurn));
         }
         <SessionTranscript Tree="tree" />
     </div>
@@ -337,23 +327,6 @@ else
                          Changed="OnContinueAttachmentsChanged"
                          ConnectionId="@_selectedConnectionId"
                          Disabled="@_continuing" />
-        </div>
-    }
-
-    @* ⚠️ The continued exchange renders through the SAME component as the transcript above, so it arrives looking
-       like the rest of the conversation. Cleared in ContinueAsync's finally once the stored log carries the turn. *@
-    @if (_continueEvents.Count > 0)
-    {
-        <SessionTranscript Tree="SessionTree.Build(_continueEvents)" />
-    }
-
-    @if (_continueUpdates.Count > 0)
-    {
-        <div class="panel">
-            @foreach (var (text, css) in _continueUpdates)
-            {
-                <div class="small @css">@text</div>
-            }
         </div>
     }
 }
@@ -446,7 +419,8 @@ else
 
     private bool _continuing;
 
-    private List<(string Text, string Css)> _continueUpdates = new();
+    /// <summary>The turn number the live continuation belongs to, so its events join the thread in order.</summary>
+    private int _continueTurn;
 
     /// <summary>
     /// The continued exchange's events, in the same shape the transcript uses, so a continuation is rendered by the
@@ -706,6 +680,18 @@ else
         return RunTurnAsync(string.Empty, new List<string>());
     }
 
+    /// <summary>
+    /// The turn number the next continuation will be. Turn numbers restart nothing in the stored log — each
+    /// prompt is Turn 1, 2, 3… — so read the highest turn already present and add one.
+    /// </summary>
+    private int NextTurn()
+    {
+        int storedTurn = _selected?.Events.Count > 0 ? _selected.Events.Max(e => e.Turn) : 0;
+        int countedTurn = _selected?.Turns ?? 0;
+
+        return Math.Max(storedTurn, countedTurn) + 1;
+    }
+
     private async Task RunTurnAsync(string prompt, List<string> attachments)
     {
         var sessionId = _selected.Id;
@@ -713,7 +699,7 @@ else
         _continuePrompt = string.Empty;
         _continueAttachments.Clear();
         _continuing = true;
-        _continueUpdates = new List<(string, string)>();
+        _continueTurn = NextTurn();
         _continueEvents = new List<TranscriptEvent>();
         _error = null;
 
@@ -723,6 +709,7 @@ else
         {
             _continueEvents.Add(new TranscriptEvent
             {
+                Turn = _continueTurn,
                 Role = "user",
                 Message = $"Attached {System.IO.Path.GetFileName(path)} — {path}",
                 Kind = EventKind.Prompt
@@ -734,14 +721,12 @@ else
             await foreach (RunUpdate update in Host.StartAgentAsync(_selected.AgentId, prompt, attachments,
                                                                     sessionId, CancellationToken.None))
             {
-                _continueUpdates.Add((
-                    string.IsNullOrWhiteSpace(update.Message) ? update.State : $"{update.State} — {update.Message}",
-                    update.Success ? string.Empty : "bad"));
-
                 // ⚠️ The same normaliser the transcript uses, fed live, so a continued exchange arrives looking like
-                // the rest of the conversation instead of its own flat list of lines.
+                // the rest of the conversation instead of its own flat list of lines. The turn number comes from
+                // the stored thread because OperationProgress does not carry one.
                 _continueEvents.Add(new TranscriptEvent
                 {
+                    Turn = _continueTurn,
                     Step = update.Step,
                     Role = SessionTree.RoleForLive(update.Kind, update.State, update.Message),
                     State = update.State,
@@ -753,8 +738,6 @@ else
 
                 await InvokeAsync(StateHasChanged);
             }
-
-            _continueUpdates.Add(("[stream closed]", "muted"));
         }
         catch (Exception exc)
         {

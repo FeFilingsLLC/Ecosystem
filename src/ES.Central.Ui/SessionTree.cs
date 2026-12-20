@@ -84,14 +84,29 @@ namespace ES.Central.Ui
         public bool Success { get; set; } = true;
     }
 
-    /// <summary>A whole run, arranged so a reader sees one tree per step instead of a flat stream of lines.</summary>
-    public sealed class Transcript
+    /// <summary>
+    /// One TURN of a continued thread: its prompt/startup lines, its steps, and the summary/usage lines written
+    /// after the last step. ⚠️ These three lists belong to the turn, not to the whole thread. The stored log
+    /// is chronological, so a turn's summary and token-usage lines sit immediately after its last step and
+    /// before the next turn's prompt. Keeping them in one flat per-thread tail made every earlier turn's
+    /// ending read as if it came after the newest turn's work.
+    /// </summary>
+    public sealed class TranscriptTurn
     {
+        /// <summary>The turn number from the source, or 0 for live/legacy events that do not name one.</summary>
+        public int Turn { get; set; }
+
         public List<ThreadLine> Before { get; } = new List<ThreadLine>();
         public List<StepNode> Steps { get; } = new List<StepNode>();
         public List<ThreadLine> After { get; } = new List<ThreadLine>();
+    }
 
-        public bool HasSteps => Steps.Count > 0;
+    /// <summary>A whole thread, arranged as its turns in order; each turn owns its steps and summary lines.</summary>
+    public sealed class Transcript
+    {
+        public List<TranscriptTurn> Turns { get; } = new List<TranscriptTurn>();
+
+        public bool HasSteps => Turns.Exists(t => t.Steps.Count > 0);
     }
 
     /// <summary>
@@ -258,8 +273,8 @@ namespace ES.Central.Ui
             if (events == null)
                 return transcript;
 
-            StepNode current = null;
-            bool sawAnyStep = false;
+            TranscriptTurn currentTurn = null;
+            StepNode currentStep = null;
 
             foreach (TranscriptEvent ev in events)
             {
@@ -268,10 +283,11 @@ namespace ES.Central.Ui
 
                 string state = ev.State ?? string.Empty;
 
-                // A tool call opens a node inside the step it belongs to.
+                // A tool call opens a node inside the step and turn it belongs to.
                 if (IsCall(ev.Kind, state))
                 {
-                    StepNode step = StepFor(transcript, ev.Turn, ev.Step, ref current, ref sawAnyStep);
+                    TranscriptTurn turn = TurnFor(transcript, ev.Turn, ref currentTurn);
+                    StepNode step = StepFor(turn, ev.Step, ref currentStep);
 
                     ToolNode tool = new ToolNode() { Name = ToolNameFromCall(ev.ToolName, state) };
 
@@ -289,7 +305,8 @@ namespace ES.Central.Ui
                 // what makes a call/result pair exact even when a step makes several calls.
                 if (IsResult(ev.Kind, state))
                 {
-                    StepNode step = StepFor(transcript, ev.Turn, ev.Step, ref current, ref sawAnyStep);
+                    TranscriptTurn turn = TurnFor(transcript, ev.Turn, ref currentTurn);
+                    StepNode step = StepFor(turn, ev.Step, ref currentStep);
 
                     string name = ToolNameFromResult(ev.ToolName, state);
 
@@ -312,10 +329,11 @@ namespace ES.Central.Ui
                     continue;
                 }
 
-                // Everything else is either the model talking about a step, or a fact about the thread.
+                // Everything else is either the model talking about a step, or a fact about the turn.
                 if (ev.Step > 0)
                 {
-                    StepNode step = StepFor(transcript, ev.Turn, ev.Step, ref current, ref sawAnyStep);
+                    TranscriptTurn turn = TurnFor(transcript, ev.Turn, ref currentTurn);
+                    StepNode step = StepFor(turn, ev.Step, ref currentStep);
 
                     if (IsModelRole(ev.Role))
                         // ⚠️ The stored log puts the model's words in `state`; the live stream puts them in
@@ -328,6 +346,8 @@ namespace ES.Central.Ui
                     continue;
                 }
 
+                TranscriptTurn lineTurn = TurnFor(transcript, ev.Turn, ref currentTurn);
+
                 ThreadLine line = new ThreadLine()
                 {
                     Role = ev.Role ?? string.Empty,
@@ -335,37 +355,30 @@ namespace ES.Central.Ui
                     Success = ev.Success
                 };
 
-                // ⚠️ Order matters: startup lines arrive before the first step and the ending after the last, so
-                // "before" versus "after" is decided by whether a step has been seen yet — not by the state text.
-                if (sawAnyStep)
-                    transcript.After.Add(line);
+                // ⚠️ Order matters WITHIN the turn: the prompt and startup lines arrive before the first step,
+                // and the ending summary/token lines after the last, so "before" versus "after" is decided by
+                // whether THIS turn has a step yet — not by the state text and not by the thread as a whole.
+                if (lineTurn.Steps.Count > 0)
+                    lineTurn.After.Add(line);
                 else
-                    transcript.Before.Add(line);
+                    lineTurn.Before.Add(line);
             }
 
             return transcript;
         }
 
         /// <summary>
-        /// The step a step-level event belongs to, creating it on first sight. Events with no step number (old
-        /// sessions) share one unnumbered step, so they still read as a group rather than as scattered lines.
+        /// The turn a step or thread-level event belongs to, creating the turn on first sight. Events that do not
+        /// name a turn (legacy sessions and live streams) share one implicit turn, so they still read in order.
         /// </summary>
-        /// <summary>
-        /// The node for one step of one TURN.
-        ///
-        /// ⚠️ KEYED BY (turn, step), NOT STEP ALONE. Step numbers restart at 1 on every run, and continuing a
-        /// thread starts a new run — so matching on the number alone merged turn 2's steps into turn 1's, and a
-        /// continued thread looked like it had overwritten the earlier one. A turn of 0 (a live stream that
-        /// cannot name its turn) still matches by number, which is right for a single-run view.
-        /// </summary>
-        static StepNode StepFor(Transcript transcript, int turn, int step, ref StepNode current, ref bool sawAnyStep)
+        static TranscriptTurn TurnFor(Transcript transcript, int turn, ref TranscriptTurn current)
         {
-            if (current != null && current.Step == step && current.Turn == turn)
+            if (current != null && current.Turn == turn)
                 return current;
 
-            foreach (StepNode existing in transcript.Steps)
+            foreach (TranscriptTurn existing in transcript.Turns)
             {
-                if (existing.Step == step && existing.Turn == turn)
+                if (existing.Turn == turn)
                 {
                     current = existing;
 
@@ -373,10 +386,39 @@ namespace ES.Central.Ui
                 }
             }
 
-            current = new StepNode() { Step = step, Turn = turn };
+            current = new TranscriptTurn() { Turn = turn };
 
-            transcript.Steps.Add(current);
-            sawAnyStep = true;
+            transcript.Turns.Add(current);
+
+            return current;
+        }
+
+        /// <summary>
+        /// The node for one step OF ONE TURN.
+        ///
+        /// ⚠️ KEYED BY (turn, step), NOT STEP ALONE. Step numbers restart at 1 on every run, and continuing a
+        /// thread starts a new run — so matching on the number alone merged turn 2's steps into turn 1's, and a
+        /// continued thread looked like it had overwritten the earlier one. A turn of 0 (a live stream that
+        /// cannot name its turn) still matches by number, which is right for a single-run view.
+        /// </summary>
+        static StepNode StepFor(TranscriptTurn turn, int step, ref StepNode current)
+        {
+            if (current != null && current.Step == step && current.Turn == turn.Turn)
+                return current;
+
+            foreach (StepNode existing in turn.Steps)
+            {
+                if (existing.Step == step)
+                {
+                    current = existing;
+
+                    return existing;
+                }
+            }
+
+            current = new StepNode() { Step = step, Turn = turn.Turn };
+
+            turn.Steps.Add(current);
 
             return current;
         }
