@@ -485,16 +485,6 @@ else
         <SessionTranscript Tree="SessionTree.Build(_live)" />
     }
 
-    if (_updates.Count > 0)
-    {
-        <div class="stream">
-            @foreach (var line in _updates)
-            {
-                <div class="stream-line @line.Css">@line.Text</div>
-            }
-        </div>
-    }
-
     if (!string.IsNullOrWhiteSpace(_operationId))
     {
         <p class="small">
@@ -511,7 +501,6 @@ else
     private string _prompt = "";
     private bool _running;
     private CancellationTokenSource _cts;
-    private List<Update> _updates = new();
 
     /// <summary>
     /// Files attached to the next run, as PATHS inside the engine's roots. The engine resolves them into
@@ -524,8 +513,8 @@ else
 
     /// <summary>
     /// The live run's events, in the same shape the stored log produces, so both render through
-    /// <see cref="SessionTranscript"/>. ⚠️ Reset where <c>_updates</c> is reset — a run's tree must not inherit
-    /// the previous run's steps.
+    /// <see cref="SessionTranscript"/>. ⚠️ Reset for each run — a run's tree must not inherit the previous
+    /// run's steps.
     /// </summary>
     private List<TranscriptEvent> _live = new();
     private string _operationId;
@@ -1438,10 +1427,10 @@ else
 
     private async Task RunAsync()
     {
-        _updates = new List<Update>();
         _live = new List<TranscriptEvent>();
         _operationId = null;
         _running = true;
+        _error = null;
         _cts = new CancellationTokenSource();
 
         // The files this run carries, taken now: the picker is cleared below so the NEXT run starts empty,
@@ -1473,12 +1462,6 @@ else
                 if (string.IsNullOrWhiteSpace(_operationId))
                     _operationId = update.OperationId;
 
-                _updates.Add(new Update
-                {
-                    Text = string.IsNullOrWhiteSpace(update.Message) ? update.State : $"{update.State} — {update.Message}",
-                    Css = update.Success ? "" : "bad"
-                });
-
                 // ⚠️ The live run renders through the SAME normaliser as the stored log, so a run watched live and
                 // the same run read afterwards cannot disagree. The role is inferred from the state, because
                 // OperationProgress carries none — see SessionTree.RoleForLive.
@@ -1495,16 +1478,14 @@ else
 
                 await InvokeAsync(StateHasChanged);
             }
-
-            _updates.Add(new Update { Text = "[stream closed]", Css = "muted" });
         }
         catch (OperationCanceledException)
         {
-            _updates.Add(new Update { Text = "[stopped by user]", Css = "muted" });
+            // The Stop button cancelled this client's stream; the live tree keeps what arrived.
         }
         catch (Exception exc)
         {
-            _updates.Add(new Update { Text = $"[error] {exc.Message}", Css = "bad" });
+            _error = $"Could not run the agent: {exc.Message}";
         }
         finally
         {
@@ -1529,20 +1510,14 @@ else
                 SessionOpResult reply = await Host.StopOperationAsync(operationId);
 
                 if (!reply.Ok)
-                    _updates.Add(new Update { Text = $"[stop] {reply.Message}", Css = "bad" });
+                    _error = $"Could not stop the run: {reply.Message}";
             }
             catch (Exception exc)
             {
-                _updates.Add(new Update { Text = $"[stop] {exc.Message}", Css = "bad" });
+                _error = $"Could not stop the run: {exc.Message}";
             }
         }
 
         _cts?.Cancel();
-    }
-
-    private sealed class Update
-    {
-        public string Text { get; set; }
-        public string Css { get; set; } = "";
     }
 }
