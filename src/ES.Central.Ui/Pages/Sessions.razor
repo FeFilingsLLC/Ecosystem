@@ -320,9 +320,11 @@ else
     @if (!IsRunning(session.State))
     {
         <div class="panel form">
-            <div class="row">
-                <input class="grow" placeholder="Say something else in this thread" @bind="_continuePrompt"
-                       title="The agent keeps everything already said in this thread, tool results included, so a further prompt continues the same work rather than starting over." />
+            <div class="row prompt-row">
+                <PromptBox Value="_continuePrompt" ValueChanged="v => _continuePrompt = v"
+                           Placeholder="Say something else in this thread" Rows="3"
+                           Title="The agent keeps everything already said in this thread, tool results included, so a further prompt continues the same work rather than starting over."
+                           Disabled="@_continuing" />
                 <button class="btn" disabled="@((string.IsNullOrWhiteSpace(_continuePrompt) && _continueAttachments.Count == 0) || _continuing)"
                         @onclick="() => ContinueAsync()">
                     @(_continuing ? "Running..." : "Continue thread")

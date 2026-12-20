@@ -454,8 +454,10 @@ else
     }
 
     <h2>Run an operation</h2>
-    <div class="row">
-        <input class="grow" placeholder="What should the agent do?" @bind="_prompt" @bind:event="oninput" disabled="@_running" />
+    <div class="row prompt-row">
+        <PromptBox Value="_prompt" ValueChanged="v => _prompt = v"
+                   Placeholder="What should the agent do?" Rows="3"
+                   Disabled="@_running" />
         @if (!_running)
         {
             <button class="btn" @onclick="RunAsync" disabled="@((string.IsNullOrWhiteSpace(_prompt) && _attachments.Count == 0) || _selectedId == null || (_threadId != string.Empty && !_threadUsable))">Run</button>

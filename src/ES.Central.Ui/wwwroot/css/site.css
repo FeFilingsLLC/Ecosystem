@@ -302,6 +302,17 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
    Only the resize handle is added, because prose needs it and a one-line input does not. */
 textarea { font-family: inherit; line-height: 1.45; resize: vertical; }
 
+/* A prompt box holds prose, not a single value: give it room for a few lines and keep the adjacent
+   action button aligned with its bottom edge instead of its vertical centre. */
+.prompt-row { align-items: flex-end; }
+
+textarea.prompt-input {
+    width: 100%;
+    min-height: 5.5rem;
+    resize: vertical;
+    line-height: 1.45;
+}
+
 .btn {
     background: var(--btn-bg);
     color: var(--btn-text);
