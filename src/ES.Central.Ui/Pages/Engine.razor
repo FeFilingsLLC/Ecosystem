@@ -58,8 +58,117 @@ else
             }
         </select>
         <button class="btn ghost" @onclick="() => LoadAgentAsync(_selectedId)" disabled="@_running">Reload</button>
+        @if (_draft != null && !_isNew)
+        {
+            if (Dirty)
+            {
+                <span class="btn ghost" style="opacity:.5;cursor:not-allowed" title="Save your changes before exporting">Export agent</span>
+            }
+            else
+            {
+                <a class="btn ghost" href="/agents/@_draft.Id/package" download="@(_draft.Id + ".agent.json")"
+                   title="Download this agent's definition as a JSON package. No keys or secrets are included.">Export agent</a>
+            }
+        }
         <button class="btn" @onclick="NewAgent" disabled="@_running">New agent</button>
+        <label class="btn ghost" style="cursor:pointer" title="Import an agent package exported from an engine">
+            Import agent…
+            <InputFile OnChange="InspectAgentImportAsync" accept=".json,application/json" style="display:none" />
+        </label>
     </div>
+
+    @if (_importAgent != null)
+    {
+        <div class="panel">
+            <h3>Import agent <span class="mono">@_importAgent.Id</span></h3>
+            <p class="small">
+                @_importAgent.Name
+                @if (!string.IsNullOrWhiteSpace(_importAgent.Description))
+                {
+                    <span> — @_importAgent.Description</span>
+                }
+            </p>
+            <p class="small muted">
+                @_importAgent.LlmProxy.Count proxy selection(s) · @_importAgent.SkillIds.Count skill(s) ·
+                @_importAgent.ToolIds.Count tool(s) · @_importAgent.DispatchableAgentIds.Count dispatch target(s) ·
+                @(_importAgent.Memory?.Length ?? 0) memory char(s) · @(_importAgent.SystemPrompt?.Text?.Length ?? 0) prompt char(s)
+            </p>
+
+            @if (_importAgent.SystemPrompt?.Parts.Count > 0)
+            {
+                <p class="small dirty">
+                    The system prompt references @_importAgent.SystemPrompt.Parts.Count attached file(s);
+                    copy those files to this engine separately.
+                </p>
+            }
+
+            @if (ImportMissingProxyServices().Count > 0)
+            {
+                <p class="small dirty">
+                    Proxy service(s) not on this engine:
+                    <span class="mono">@string.Join(", ", ImportMissingProxyServices())</span>.
+                    The engine will refuse this import until they exist.
+                </p>
+            }
+
+            @if (ImportMissingProxyConnections().Count > 0)
+            {
+                <p class="small dirty">
+                    Proxy connection(s) not offered by this engine's proxy:
+                    <span class="mono">@string.Join(", ", ImportMissingProxyConnections())</span>.
+                    Edit the imported agent's proxy selection before running it.
+                </p>
+            }
+
+            @if (ImportMissingSkills().Count > 0)
+            {
+                <p class="small dirty">
+                    Skill(s) not on this engine:
+                    <span class="mono">@string.Join(", ", ImportMissingSkills())</span>.
+                    The agent keeps them; install or grant them later.
+                </p>
+            }
+
+            @if (ImportMissingDispatches().Count > 0)
+            {
+                <p class="small muted">
+                    Dispatch target(s) not on this engine:
+                    <span class="mono">@string.Join(", ", ImportMissingDispatches())</span>.
+                </p>
+            }
+
+            @if (ImportIdExists())
+            {
+                <p class="small dirty">An agent with this id already exists on this engine.</p>
+                <label class="small">On conflict
+                    <select @bind="_importConflict">
+                        <option value="refuse">Refuse (keep what is here)</option>
+                        <option value="rename">Import beside it as @ImportRenamedId()</option>
+                        <option value="replace">Replace (its definition and memory are overwritten)</option>
+                    </select>
+                </label>
+                @if (_importConflict == "replace")
+                {
+                    <label class="small">Type <span class="mono">@_importAgent.Id</span> to confirm
+                        <input @bind="_importConfirm" placeholder="@_importAgent.Id" />
+                    </label>
+                }
+            }
+
+            @if (!string.IsNullOrWhiteSpace(_importError))
+            {
+                <div class="notice bad">@_importError</div>
+            }
+
+            <div class="row">
+                <button class="btn" @onclick="RunAgentImportAsync" disabled="@_importing">
+                    @(_importing ? "Importing…" : "Import agent")
+                </button>
+                <button class="btn ghost" @onclick="CancelAgentImport" disabled="@_importing">Cancel</button>
+            </div>
+            <p class="small muted">Importing writes the agent definition and memory into this engine; proxy connection ids are used as exported.</p>
+        </div>
+    }
 
     if (_draft != null)
     {
@@ -530,6 +639,14 @@ else
     private bool _confirmDelete;
     private string _status;
     private string _error;
+
+    // Agent package import: the parsed package waits here until the person confirms. Nothing is written
+    // while it is shown, and its bytes are already validated by AgentPackage.Read.
+    private AgentDefinition _importAgent;
+    private bool _importing;
+    private string _importConflict = "refuse";
+    private string _importConfirm = "";
+    private string _importError;
 
     // Progressive loading state. The page renders immediately with a spinner/status instead of
     // blocking the initial render on proxy model reads; each section reports what it is waiting for.
@@ -1387,6 +1504,211 @@ else
         finally
         {
             _saving = false;
+        }
+    }
+
+    /// <summary>
+    /// Read a chosen agent package and show what importing it would do. ⚠️ Nothing is written here: a
+    /// package is somebody else's file, so the person sees the id, its dependencies and any collision
+    /// before anything lands on the engine.
+    /// </summary>
+    private async Task InspectAgentImportAsync(InputFileChangeEventArgs args)
+    {
+        _importAgent = null;
+        _importError = null;
+        _importConflict = "refuse";
+        _importConfirm = "";
+        _error = null;
+
+        try
+        {
+            using MemoryStream buffer = new MemoryStream();
+            await args.File.OpenReadStream(AgentPackage.MAX_PACKAGE_BYTES).CopyToAsync(buffer);
+
+            AgentPackageRead read = AgentPackage.Read(buffer.ToArray());
+
+            if (!read.Ok)
+            {
+                _error = "Could not import that agent package: " + read.Error;
+                return;
+            }
+
+            _importAgent = read.Agent;
+        }
+        catch (Exception exc)
+        {
+            _error = "Could not read that file: " + exc.Message;
+        }
+    }
+
+    private void CancelAgentImport()
+    {
+        _importAgent = null;
+        _importError = null;
+        _importConflict = "refuse";
+        _importConfirm = "";
+    }
+
+    private bool ImportIdExists()
+    {
+        return _importAgent != null
+            && _agentIds.Any(id => string.Equals(id, _importAgent.Id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private string ImportRenamedId()
+    {
+        if (_importAgent == null)
+            return string.Empty;
+
+        string baseId = _importAgent.Id;
+        int suffix = 2;
+        string candidate = $"{baseId}-{suffix}";
+
+        while (_agentIds.Any(id => string.Equals(id, candidate, StringComparison.OrdinalIgnoreCase)))
+        {
+            suffix++;
+            candidate = $"{baseId}-{suffix}";
+        }
+
+        return candidate;
+    }
+
+    private List<string> ImportMissingProxyServices()
+    {
+        if (_importAgent == null)
+            return new List<string>();
+
+        return _importAgent.LlmProxy
+            .Select(c => c.Id)
+            .Where(id => !string.IsNullOrWhiteSpace(id)
+                         && !_proxyServers.Any(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private List<string> ImportMissingProxyConnections()
+    {
+        if (_importAgent == null || _modelsByUrl.Count == 0)
+            return new List<string>();
+
+        var missing = new List<string>();
+
+        foreach (AgentProxyChoice choice in _importAgent.LlmProxy)
+        {
+            if (string.IsNullOrWhiteSpace(choice.ProxyConnectionId))
+                continue;
+
+            ProxyRow server = _proxyServers.FirstOrDefault(p =>
+                string.Equals(p.Id, choice.Id, StringComparison.OrdinalIgnoreCase));
+
+            if (server == null)
+                continue;
+
+            // The model list is loaded after the page is usable; if this URL has not answered yet, do not
+            // claim the connection is missing.
+            if (!_modelsByUrl.TryGetValue(server.Url, out List<ProxyModelRow> models))
+                continue;
+
+            if (!models.Any(m => string.Equals(m.ConnectionId, choice.ProxyConnectionId, StringComparison.OrdinalIgnoreCase)))
+                missing.Add($"{choice.Id}: {choice.ProxyConnectionId}");
+        }
+
+        return missing;
+    }
+
+    private List<string> ImportMissingSkills()
+    {
+        if (_importAgent == null)
+            return new List<string>();
+
+        return _importAgent.SkillIds
+            .Where(id => !_availableSkills.Any(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private List<string> ImportMissingDispatches()
+    {
+        if (_importAgent == null)
+            return new List<string>();
+
+        return _importAgent.DispatchableAgentIds
+            .Where(id => !_agentIds.Any(a => string.Equals(a, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private async Task RunAgentImportAsync()
+    {
+        if (_importAgent == null || _importing)
+            return;
+
+        _importing = true;
+        _importError = null;
+
+        try
+        {
+            AgentDefinition candidate = _importAgent.Clone();
+
+            if (ImportIdExists())
+            {
+                if (_importConflict == "refuse")
+                {
+                    _importError = $"An agent with id '{_importAgent.Id}' already exists on this engine. "
+                                   + "Choose rename or replace, or cancel.";
+                    return;
+                }
+
+                if (_importConflict == "rename")
+                {
+                    candidate.Id = ImportRenamedId();
+                }
+                else if (_importConflict == "replace")
+                {
+                    if (!string.Equals((_importConfirm ?? string.Empty).Trim(), _importAgent.Id, StringComparison.Ordinal))
+                    {
+                        _importError = $"Type {_importAgent.Id} to confirm replacing it.";
+                        return;
+                    }
+                }
+                else
+                {
+                    _importError = "Choose what to do with the existing agent.";
+                    return;
+                }
+            }
+
+            candidate.Id = candidate.Id.Trim();
+            candidate.Name ??= string.Empty;
+            candidate.Description ??= string.Empty;
+            candidate.SystemPrompt ??= new AgentPrompt();
+
+            if (string.IsNullOrWhiteSpace(candidate.SystemPrompt.Id))
+                candidate.SystemPrompt.Id = "sysPrompt";
+
+            if (string.IsNullOrWhiteSpace(candidate.SystemPrompt.Tag))
+                candidate.SystemPrompt.Tag = "Assistant";
+
+            _status = null;
+            _error = null;
+
+            AgentDefinition saved = await Agents.SaveAsync(candidate);
+
+            _importAgent = null;
+            _importError = null;
+            _importConflict = "refuse";
+            _importConfirm = "";
+
+            await LoadAgentIdsAsync();
+            _selectedId = saved.Id;
+            await LoadAgentAsync(saved.Id);
+            _status = "imported";
+        }
+        catch (Exception exc)
+        {
+            _importError = "Could not import the agent: " + exc.Message;
+        }
+        finally
+        {
+            _importing = false;
         }
     }
 
