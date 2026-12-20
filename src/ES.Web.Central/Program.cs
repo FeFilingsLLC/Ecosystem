@@ -94,6 +94,27 @@ app.MapGet("/skills/{id}/package", async (string id, HarnessClients clients) =>
     return Results.File(reply.Package.ToByteArray(), "application/zip", id + ".zip");
 });
 
+// An agent package is a download for the same reason a skill package is: the browser knows how to save a
+// file, and the package is built from the agent definition the engine currently holds. No provider keys or
+// engine secrets are in it — proxy connections are named by id.
+app.MapGet("/agents/{id}/package", async (string id, ES.Central.Ui.IEngineAgentHost agents) =>
+{
+    if (!ES.Central.Ui.AgentPackage.IsValidAgentId(id))
+        return Results.Text("invalid agent id", "text/plain", Encoding.UTF8, 400);
+
+    try
+    {
+        ES.Central.Ui.AgentDefinition agent = await agents.GetAsync(id);
+        string json = ES.Central.Ui.AgentPackage.ToJson(agent);
+
+        return Results.File(Encoding.UTF8.GetBytes(json), "application/json", id + ".agent.json");
+    }
+    catch (Exception exc)
+    {
+        return Results.Text(exc.Message, "text/plain", Encoding.UTF8, 400);
+    }
+});
+
 // A .pem download is a plain HTTP route for the same reason /files/download is: the browser knows how to
 // save a file, and the certificate's bytes come from the engine. `kind=ca` gives the estate TLS CA — the
 // anchor a client imports once — `kind=server` gives this engine's own leaf, for pinning one box, and
