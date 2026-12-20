@@ -3,6 +3,7 @@
 @inject IEngineAgentHost Agents
 @inject IProxyHost Proxies
 @inject NavigationManager Nav
+@implements IDisposable
 
 @*
     The agent-thread page: the agent loop, its definition, and a run you can watch.
@@ -34,6 +35,15 @@
 }
 else
 {
+    if (_loading)
+    {
+        <div class="notice load" role="status" aria-live="polite">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>@_loadStatus</span>
+        </div>
+    }
+    else
+    {
     if (!string.IsNullOrWhiteSpace(_error))
     {
         <div class="notice bad">@_error</div>
@@ -160,6 +170,14 @@ else
                     }
                     else
                     {
+                        @if (!string.IsNullOrWhiteSpace(_proxyModelStatus))
+                        {
+                            <div class="small muted" role="status" aria-live="polite" style="margin-bottom:6px">
+                                <span class="spinner small" aria-hidden="true"></span>
+                                @_proxyModelStatus
+                            </div>
+                        }
+
                         @foreach (var server in _proxyServers)
                         {
                             var serviceId = server.Id;
@@ -176,7 +194,14 @@ else
                                     var models = ModelsOf(server);
                                 }
 
-                                @if (models.Count == 0)
+                                @if (IsModelsLoading(server))
+                                {
+                                    <div class="muted small" style="margin-left:22px" role="status" aria-live="polite">
+                                        <span class="spinner small" aria-hidden="true"></span>
+                                        Loading models from @server.Url…
+                                    </div>
+                                }
+                                else if (models.Count == 0)
                                 {
                                     var modelError = ModelErrorOf(server);
 
@@ -251,7 +276,14 @@ else
             <div class="kv">
                 <span class="has-tip" title="Tick the tools this agent may use. Nothing ticked means every tool the engine can reach — the same as before, so an agent nobody has ticked is unaffected. Eight are never granted by that default and have to be ticked deliberately: run_command and run_on_host (shells, here and on the estate), patch_on_host, dispatch_agent, wait, file_read, file_edit, and terminal_push_main — the last being permission to push to a branch that deploys, which is a production release.">Tools</span>
                 <b>
-                    @if (_availableTools.Count > 0)
+                    @if (_loadingTools)
+                    {
+                        <div class="small muted">
+                            <span class="spinner small" aria-hidden="true"></span>
+                            Loading tools for this agent…
+                        </div>
+                    }
+                    else if (_availableTools.Count > 0)
                     {
                         <div class="checklist">
                             @foreach (var tool in _availableTools)
@@ -275,7 +307,7 @@ else
                         </div>
                     }
 
-                    @if (UnavailableTools().Count > 0)
+                    @if (!_loadingTools && UnavailableTools().Count > 0)
                     {
                         <div class="small muted" style="margin-top:6px">
                             Set but not currently offered — keep or untick:
@@ -468,6 +500,7 @@ else
             <a href="/sessions/@_operationId">Open the session log →</a>
         </p>
     }
+    }
 }
 
 @code {
@@ -506,6 +539,17 @@ else
     private bool _confirmDelete;
     private string _status;
     private string _error;
+
+    // Progressive loading state. The page renders immediately with a spinner/status instead of
+    // blocking the initial render on proxy model reads; each section reports what it is waiting for.
+    private bool _loading;
+    private string _loadStatus = string.Empty;
+    private bool _loadStarted;
+    private bool _disposed;
+    private bool _loadingTools;
+    private int _toolsVersion;
+    private string _proxyModelStatus;
+    private readonly HashSet<string> _modelsLoadingByUrl = new(StringComparer.OrdinalIgnoreCase);
 
     // Tools the engine offers this agent, from GetToolList. The SELECTION lives in
     // _draft.ToolIds rather than in a parallel string, so ticking a box makes the
@@ -549,19 +593,61 @@ else
 
     private bool _threadUsable;
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        await LoadProxyServersAsync();
-        await LoadAgentIdsAsync();
-        await LoadAvailableSkillsAsync();
+        _loading = Host.Active(ServiceKind.Engine) != null;
+        _loadStatus = _loading ? "Loading agents, skills and proxy services…" : string.Empty;
+    }
 
-        // Opened with a thread: the agent is a fact rather than a choice, so the page loads
-        // the agent that owns that history instead of the first one in the list.
-        if (await TryLoadThreadAsync())
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _loadStarted || !_loading)
             return;
 
-        if (_agentIds.Count > 0)
-            await LoadAgentAsync(_agentIds[0]);
+        _loadStarted = true;
+        await LoadPageAsync();
+    }
+
+    private async Task LoadPageAsync()
+    {
+        try
+        {
+            _loading = true;
+            _loadStatus = "Loading agents, skills and proxy services…";
+            await NotifyAsync();
+
+            await Task.WhenAll(LoadAgentIdsAsync(), LoadAvailableSkillsAsync(), LoadProxyServersAsync());
+
+            // Opened with a thread: the agent is a fact rather than a choice, so the page loads
+            // the agent that owns that history instead of the first one in the list.
+            bool openedThread = await TryLoadThreadAsync();
+
+            if (!openedThread && _agentIds.Count > 0)
+            {
+                _loadStatus = $"Loading agent '{_agentIds[0]}'…";
+                await NotifyAsync();
+                await LoadAgentAsync(_agentIds[0]);
+            }
+        }
+        finally
+        {
+            _loading = false;
+            await NotifyAsync();
+        }
+
+        // Proxy model lists are fetched only AFTER the page is usable: a dead proxy answers slowly,
+        // and it must never keep the agent list and definition off the screen.
+        _ = LoadProxyModelsAsync();
+    }
+
+    public void Dispose() => _disposed = true;
+
+    private async Task NotifyAsync()
+    {
+        if (_disposed) return;
+
+        try { await InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { /* the page navigated away mid-load */ }
     }
 
     /// <summary>
@@ -660,14 +746,15 @@ else
     /// <summary>
     /// The proxy services this engine can use. Loaded before any agent, because the
     /// editor's LLM proxy section is a selection from this list.
+    ///
+    /// ⚠️ Only the list is fetched here. Model lists belong to each proxy URL and can be slow/fail;
+    /// they load separately (LoadProxyModelsAsync) after the page is visible.
     /// </summary>
     private async Task LoadProxyServersAsync()
     {
         try
         {
             _proxyServers = await Proxies.ListAsync();
-
-            await LoadProxyModelsAsync();
         }
         catch (Exception exc)
         {
@@ -681,32 +768,63 @@ else
     /// The models the proxy offers, so an agent can be limited to a subset of them.
     /// A failure here is not fatal: the page still edits everything else, and it
     /// says the model list is unavailable rather than showing an empty one as fact.
+    ///
+    /// Each distinct URL is asked concurrently and reports its result as it arrives, so one dead proxy
+    /// cannot hold the others (or block the page — this runs after the agent UI is on screen).
     /// </summary>
     private async Task LoadProxyModelsAsync()
     {
         _modelsByUrl.Clear();
         _modelErrorByUrl.Clear();
+        _modelsLoadingByUrl.Clear();
+        _proxyModelStatus = null;
 
-        // One fetch per DISTINCT URL in this engine's catalogue — that is the whole point of the catalog:
-        // each entry names where its proxy lives.
-        foreach (string url in _proxyServers
-                     .Select(server => server?.Url)
-                     .Where(url => !string.IsNullOrWhiteSpace(url))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        List<string> urls = _proxyServers
+            .Select(server => server?.Url)
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (urls.Count == 0)
         {
-            try
-            {
-                _modelsByUrl[url] = await Proxies.ModelsAsync(url);
-            }
-            catch (Exception exc)
+            await NotifyAsync();
+            return;
+        }
+
+        int total = urls.Count;
+        int finished = 0;
+
+        _proxyModelStatus = total == 1
+            ? $"Asking {urls[0]} for its models…"
+            : $"Asking {total} proxy service(s) for their models…";
+
+        await NotifyAsync();
+
+        await ProxyModelsLoad.LoadAllAsync(
+            Proxies,
+            urls,
+            started: url => _modelsLoadingByUrl.Add(url),
+            loaded: (url, models) => _modelsByUrl[url] = models,
+            failed: (url, exc) =>
             {
                 string reason = (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
 
                 _modelErrorByUrl[url] = reason;
 
                 Console.Error.WriteLine($"Engine page could not ask {url} for its models: {reason}");
-            }
-        }
+            },
+            finished: url =>
+            {
+                _modelsLoadingByUrl.Remove(url);
+                finished++;
+
+                _proxyModelStatus = finished >= total
+                    ? null
+                    : $"Asked {finished} of {total} proxy service(s) — waiting on "
+                      + string.Join(", ", urls.Where(u => _modelsLoadingByUrl.Contains(u))) + "…";
+
+                _ = NotifyAsync();
+            });
     }
 
     /// <summary>
@@ -725,18 +843,42 @@ else
         }
     }
 
-    private async Task LoadAvailableToolsAsync(string agentId)
+    private void StartAvailableToolsLoad(string agentId)
+    {
+        int version = ++_toolsVersion;
+
+        _availableTools = new List<AgentToolRow>();
+        _loadingTools = true;
+
+        _ = LoadAvailableToolsAsync(agentId, version);
+    }
+
+    private async Task LoadAvailableToolsAsync(string agentId, int version)
     {
         try
         {
-            _availableTools = await Agents.ToolsAsync(agentId);
+            List<AgentToolRow> tools = await Agents.ToolsAsync(agentId);
+
+            if (version == _toolsVersion)
+                _availableTools = tools;
         }
         catch (Exception exc)
         {
             // A missing list must not stop the editor: the ids already on the agent
             // still show under "set but not currently offered" and can be cleared.
-            _availableTools = new List<AgentToolRow>();
-            _error = $"Could not list tools: {exc.Message}";
+            if (version == _toolsVersion)
+            {
+                _availableTools = new List<AgentToolRow>();
+                _error = $"Could not list tools: {exc.Message}";
+            }
+        }
+        finally
+        {
+            if (version == _toolsVersion)
+            {
+                _loadingTools = false;
+                await NotifyAsync();
+            }
         }
     }
 
@@ -977,6 +1119,7 @@ else
         _confirmDelete = false;
         _status = null;
         _error = null;
+        _toolsVersion++;
 
         if (string.IsNullOrEmpty(agentId))
             return;
@@ -984,6 +1127,11 @@ else
         try
         {
             _selectedId = agentId;
+            _loadStatus = $"Loading agent '{agentId}'…";
+
+            if (_loading)
+                await NotifyAsync();
+
             _original = await Agents.GetAsync(agentId);
             _draft = _original.Clone();
 
@@ -997,21 +1145,25 @@ else
             }
 
             // Tools come from this agent's own proxy connection, so the checklist is
-            // loaded per agent rather than once for the page.
-            await LoadAvailableToolsAsync(agentId);
+            // loaded per agent rather than once for the page. It runs while the draft
+            // is already visible — a slow proxy must not hold the agent definition off
+            // the screen.
+            StartAvailableToolsLoad(agentId);
         }
         catch (Exception exc)
         {
             _error = $"Could not load agent {agentId}: {exc.Message}";
+            await NotifyAsync();
         }
     }
 
-    private async Task NewAgent()
+    private Task NewAgent()
     {
         _isNew = true;
         _confirmDelete = false;
         _status = null;
         _error = null;
+        _toolsVersion++;
 
         _draft = new AgentDefinition
         {
@@ -1043,7 +1195,9 @@ else
 
         // A new agent has no connection of its own yet, so the checklist falls back
         // to the first agent's proxy rather than showing nothing.
-        await LoadAvailableToolsAsync(null);
+        StartAvailableToolsLoad(null);
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -1067,6 +1221,10 @@ else
     /// <summary>Why this service's models are missing — null when it simply has none.</summary>
     private string ModelErrorOf(ProxyRow server) =>
         server?.Url != null && _modelErrorByUrl.TryGetValue(server.Url, out string reason) ? reason : null;
+
+    /// <summary>True while this service's URL is still being asked for its model list.</summary>
+    private bool IsModelsLoading(ProxyRow server) =>
+        server?.Url != null && _modelsLoadingByUrl.Contains(server.Url);
 
     /// <summary>
     /// True when the editor can represent this entry: a service this engine offers,
