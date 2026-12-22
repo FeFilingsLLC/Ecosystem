@@ -122,8 +122,10 @@ tar xzf ecoscratch-update-2026.11.6.tar.gz
 
 `--import` loads **only** the images whose ID differs from what is installed, replaces **only**
 `docker-compose.yml`, `nginx/` and `scripts/`, and recreates **only** the services that changed. Each
-file it replaces is kept beside itself as `.bak-<timestamp>`. If a service does not come up healthy it
-puts the previous images and config back on its own and says so.
+file it replaces is kept beside itself as `.bak-<timestamp>`. Loaded images are retagged to the image
+locator the installation's `.env` resolves (`REGISTRY`/`TAG`) as well as the release tag, so compose
+actually recreates from them without editing `.env`. If a service does not come up healthy it puts the
+previous images and config back on its own and says so.
 
 **Never touched, in any mode:** `state/`, `secrets/`, `kb/`, `config/`, `repos/`, `tls/`, `.env`.
 Your tokens, API keys, corpus, agent and routine records, and the certificate belong to the box.
