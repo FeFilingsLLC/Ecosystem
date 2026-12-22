@@ -145,16 +145,32 @@ namespace ES.Web.Central.Harness
             var config = new Configuration();
 
             foreach (KeyValuePair<string, string> pair in draft.OtherConfig ?? new List<KeyValuePair<string, string>>())
+            {
+                if (string.Equals(pair.Key, TimeoutKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 config.Pairs.Add(new ConfigPair { Key = pair.Key, Value = pair.Value ?? string.Empty });
+            }
 
             config.Pairs.Add(new ConfigPair { Key = "description", Value = draft.Description ?? string.Empty });
+
+            // A blank on an existing connection is sent as an empty pair: that is how MergeTransport removes a
+            // stored override, so clearing the field returns the connection to the proxy's Call behaviour timeout.
+            string timeout = (draft.TimeoutSeconds ?? string.Empty).Trim();
+
+            if (timeout.Length > 0 && (!int.TryParse(timeout, out int seconds) || seconds < 1))
+                throw new InvalidOperationException("Per-attempt timeout must be a whole number of seconds above zero, or blank.");
+
+            if (timeout.Length > 0 || !draft.IsNew)
+                config.Pairs.Add(new ConfigPair { Key = TimeoutKey, Value = timeout });
 
             return config;
         }
 
         private static ProxyRow ToRow(LLMConnection connection) => new(
             connection.Id, connection.Url, connection.Model, ReadDescription(connection),
-            connection.Contextwindow, ToRclCapabilities(connection.Capabilities), ToRclPricing(connection.Pricing));
+            connection.Contextwindow, ToRclCapabilities(connection.Capabilities), ToRclPricing(connection.Pricing),
+            ReadTimeoutSeconds(connection));
 
         private static ProxyDraft ToDraft(LLMConnection connection) => new()
         {
@@ -164,10 +180,12 @@ namespace ES.Web.Central.Harness
             ApiKey = connection.Apikey,
             Description = ReadDescription(connection),
             ContextWindow = connection.Contextwindow > 0 ? connection.Contextwindow.ToString() : string.Empty,
+            TimeoutSeconds = ReadTimeout(connection),
             Capabilities = ToRclCapabilities(connection.Capabilities),
             Pricing = ToRclPricing(connection.Pricing),
             OtherConfig = connection.Config?.Pairs
-                .Where(p => !string.Equals(p.Key, "description", StringComparison.OrdinalIgnoreCase))
+                .Where(p => !string.Equals(p.Key, "description", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(p.Key, TimeoutKey, StringComparison.OrdinalIgnoreCase))
                 .Select(p => new KeyValuePair<string, string>(p.Key, p.Value))
                 .ToList() ?? new List<KeyValuePair<string, string>>()
         };
@@ -176,6 +194,16 @@ namespace ES.Web.Central.Harness
             connection?.Config?.Pairs
                 .FirstOrDefault(p => string.Equals(p.Key, "description", StringComparison.OrdinalIgnoreCase))?.Value
             ?? string.Empty;
+
+        private const string TimeoutKey = "timeout_seconds";
+
+        private static string ReadTimeout(LLMConnection connection) =>
+            connection?.Config?.Pairs
+                .FirstOrDefault(p => string.Equals(p.Key, TimeoutKey, StringComparison.OrdinalIgnoreCase))?.Value?.Trim()
+            ?? string.Empty;
+
+        private static int ReadTimeoutSeconds(LLMConnection connection) =>
+            int.TryParse(ReadTimeout(connection), out int seconds) && seconds > 0 ? seconds : 0;
 
         private static Capabilities ToCapabilities(ProxyCapabilities capabilities) => new()
         {
