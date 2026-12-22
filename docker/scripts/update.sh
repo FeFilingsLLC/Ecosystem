@@ -53,6 +53,33 @@ cd "$INSTALL" 2>/dev/null || die "cannot enter $INSTALL"
 [ -n "${RELEASE:-}" ] || die "release.env has no RELEASE"
 [ -n "${SERVICES:-}" ] || die "release.env has no SERVICES"
 
+# ⚠️ What `docker compose` in $INSTALL will actually resolve. A fresh bundle's .env sets the image
+# locator to the version it was installed from (TAG=0.1.2, not the release's :prod) and this script
+# never edits .env. Retag the loaded images to this locator as well, or compose finds the old image
+# under the old tag, sees no change, and leaves the old containers running while reporting success.
+env_file_value() {
+    local key="$1" default="$2" raw=""
+    if [ -f "$INSTALL/.env" ]; then
+        raw="$(grep -E "^[[:space:]]*${key}=" "$INSTALL/.env" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+        # Compose trims unquoted whitespace and strips surrounding quotes from .env values; match that
+        # before using the value as a docker tag.
+        raw="${raw#"${raw%%[![:space:]]*}"}"
+        raw="${raw%"${raw##*[![:space:]]}"}"
+        case "$raw" in
+            \"*\") raw="${raw#\"}"; raw="${raw%\"}" ;;
+            \'*\') raw="${raw#\'}"; raw="${raw%\'}" ;;
+        esac
+    fi
+    printf '%s' "${raw:-$default}"
+}
+
+INSTALL_REGISTRY="${REGISTRY:-$(env_file_value REGISTRY ghcr.io/fefilingsllc)}"
+INSTALL_TAG="${TAG:-$(env_file_value TAG latest)}"
+
+install_image() {  # the image reference compose will use for a service in this installation
+    printf '%s/ecosystem-%s:%s' "$INSTALL_REGISTRY" "$1" "$INSTALL_TAG"
+}
+
 # ⚠️ `docker compose` is a CLI PLUGIN, and on a host where it was installed for a user (the usual case
 # here) root does not have it. Running this script with sudo then fails inside docker with
 # "unknown shorthand flag: 'd' in -d", which says nothing about the real problem — measured on an ARM host
@@ -73,7 +100,7 @@ container_of() {  # the container this installation runs for a compose SERVICE, 
 
 current_id() {
     # ⚠️ What the container is RUNNING, not what the tag happens to point at. A rebuilt image on the
-    # same host moves :prod without recreating anything, and comparing tags then reports "unchanged"
+    # same host moves the tag without recreating anything, and comparing tags then reports "unchanged"
     # for the one thing that actually needs recreating. The container's image ID is the honest answer.
     local service="$1" container
 
@@ -84,8 +111,9 @@ current_id() {
         return
     fi
 
-    # No container yet (a service this install never started): the tag is the best answer there is.
-    docker image inspect -f '{{.Id}}' "$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG" 2>/dev/null || true
+    # No container yet (a service this install never started): the tag compose would use is the best
+    # answer there is.
+    docker image inspect -f '{{.Id}}' "$(install_image "$service")" 2>/dev/null || true
 }
 
 released_id() {  # the image ID this release carries for a service
@@ -97,6 +125,7 @@ released_id() {  # the image ID this release carries for a service
 do_check() {
     echo "release $RELEASE  ($HERE)"
     echo "install $INSTALL"
+    echo "images  $INSTALL_REGISTRY/ecosystem-*:$INSTALL_TAG"
     echo
 
     printf '%-12s %-14s %-14s %s\n' SERVICE RUNNING RELEASE ACTION
@@ -232,16 +261,21 @@ do_import() {
     {
         echo "RELEASE_PREVIOUS=$previous"
         echo "STAMP=$stamp"
+        echo "INSTALL_REGISTRY='$INSTALL_REGISTRY'"
+        echo "INSTALL_TAG='$INSTALL_TAG'"
         echo "SERVICES_RECREATED='$services_to_recreate'"
         echo "SERVICES_LOADED='$services_to_load'"
     } > "$INSTALL/.last-update"
 
+    # Save what is running, by image ID: the old image need not be tagged at any particular name.
     for service in $services_to_load; do
-        local image
-        image="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
+        local running
+        running="$(current_id "$service")"
 
-        if docker image inspect "$image" >/dev/null 2>&1; then
-            docker tag "$image" "$BUNDLE_REGISTRY/ecosystem-$service:rollback" || die "cannot tag $service"
+        if [ -n "$running" ]; then
+            docker tag "$running" "$BUNDLE_REGISTRY/ecosystem-$service:rollback" || die "cannot tag $service"
+        else
+            docker image rm "$BUNDLE_REGISTRY/ecosystem-$service:rollback" >/dev/null 2>&1 || true
         fi
     done
 
@@ -249,10 +283,17 @@ do_import() {
     for service in $services_to_load; do
         docker load -i "$HERE/images/$service.tar.gz" >/dev/null || die "cannot load $service"
 
-        # The archive carries its images under the RELEASE tag; the stack runs :prod.
-        if docker image inspect "$BUNDLE_REGISTRY/ecosystem-$service:$RELEASE" >/dev/null 2>&1; then
-            docker tag "$BUNDLE_REGISTRY/ecosystem-$service:$RELEASE" \
-                       "$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG" || die "cannot retag $service"
+        # The archive carries its images under the RELEASE tag; retag to both the release tag and the
+        # locator this installation's .env resolves, so compose actually recreates from the new image.
+        released="$BUNDLE_REGISTRY/ecosystem-$service:$RELEASE"
+        docker image inspect "$released" >/dev/null 2>&1 || die "loaded $service but $released is missing"
+
+        prod="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
+        docker tag "$released" "$prod" || die "cannot retag $service"
+
+        locator="$(install_image "$service")"
+        if [ "$locator" != "$prod" ]; then
+            docker tag "$released" "$locator" || die "cannot retag $service for the installation"
         fi
 
         note "$service loaded"
@@ -305,10 +346,16 @@ do_rollback() {
     local restored=""
 
     for service in ${SERVICES_LOADED:-}; do
-        local image="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
+        local rollback prod locator
+        rollback="$BUNDLE_REGISTRY/ecosystem-$service:rollback"
 
-        if docker image inspect "$BUNDLE_REGISTRY/ecosystem-$service:rollback" >/dev/null 2>&1; then
-            docker tag "$BUNDLE_REGISTRY/ecosystem-$service:rollback" "$image" || die "cannot restore $service"
+        if docker image inspect "$rollback" >/dev/null 2>&1; then
+            locator="$(install_image "$service")"
+            prod="$BUNDLE_REGISTRY/ecosystem-$service:$BUNDLE_TAG"
+            docker tag "$rollback" "$locator" || die "cannot restore $service"
+            if [ "$prod" != "$locator" ]; then
+                docker tag "$rollback" "$prod" || die "cannot restore $service"
+            fi
             restored="$restored $service"
             note "$service restored to the previous image"
         fi

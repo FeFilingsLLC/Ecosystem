@@ -128,6 +128,24 @@ $BUNDLE_REGISTRY = $Release['BUNDLE_REGISTRY']
 $BUNDLE_TAG      = $Release['BUNDLE_TAG']
 $Services        = $Release['SERVICES'] -split '\s+' | Where-Object { $_ }
 
+# ! What docker compose in $Install will actually resolve. A fresh bundle's .env sets the image locator
+# to the version it was installed from (TAG=0.1.2, not the release's :prod) and this script never edits
+# .env. Retag the loaded images to this locator as well, or compose finds the old image under the old
+# tag, sees no change, and leaves the old containers running while reporting success.
+$InstallEnv = @{}
+$InstallEnvFile = Join-Path $Install '.env'
+if (Test-Path -LiteralPath $InstallEnvFile) { $InstallEnv = Read-EnvFile $InstallEnvFile }
+
+$InstallRegistry = 'ghcr.io/fefilingsllc'
+if ($InstallEnv['REGISTRY']) { $InstallRegistry = $InstallEnv['REGISTRY'] }
+if ($env:REGISTRY)           { $InstallRegistry = $env:REGISTRY }
+
+$InstallTag = 'latest'
+if ($InstallEnv['TAG']) { $InstallTag = $InstallEnv['TAG'] }
+if ($env:TAG)           { $InstallTag = $env:TAG }
+
+function Get-InstallImage([string] $service) { "$InstallRegistry/ecosystem-$service`:$InstallTag" }
+
 $Compose = $null
 foreach ($candidate in @(@('docker', 'compose'), @('docker-compose'))) {
     try { & $candidate[0] @($candidate[1..($candidate.Length - 1)]) version *> $null }
@@ -166,7 +184,7 @@ function Get-ContainerId([string] $service) {
 
 function Get-CurrentId([string] $service) {
     # ! What the container is RUNNING, not what the tag happens to point at. A rebuilt image on the same host
-    # moves :prod without recreating anything, and comparing tags then reports "unchanged" for the one thing
+    # moves the tag without recreating anything, and comparing tags then reports "unchanged" for the one thing
     # that actually needs recreating. The container's image ID is the honest answer.
     $container = Get-ContainerId $service
 
@@ -175,8 +193,8 @@ function Get-CurrentId([string] $service) {
         return ($image | Out-String).Trim()
     }
 
-    # No container yet (a service this install never started): the tag is the best answer there is.
-    $image = docker image inspect -f '{{.Id}}' "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG" 2>$null
+    # No container yet (a service this install never started): the tag compose would use is the best answer.
+    $image = docker image inspect -f '{{.Id}}' (Get-InstallImage $service) 2>$null
     return ($image | Out-String).Trim()
 }
 
@@ -261,6 +279,7 @@ function Wait-Healthy([int] $limit = 180) {
 function Invoke-Check {
     Write-Host "release $($Release['RELEASE'])  ($Here)"
     Write-Host "install $Install"
+    Write-Host "images  $InstallRegistry/ecosystem-*`:$InstallTag"
     Write-Host ''
 
     '{0,-12} {1,-14} {2,-14} {3}' -f 'SERVICE', 'RUNNING', 'RELEASE', 'ACTION' | Write-Host
@@ -416,17 +435,22 @@ function Invoke-Import {
     @(
         "RELEASE_PREVIOUS=$previous",
         "STAMP=$stamp",
+        "INSTALL_REGISTRY=$InstallRegistry",
+        "INSTALL_TAG=$InstallTag",
         "SERVICES_RECREATED='$($toRecreate -join ' ')'",
         "SERVICES_LOADED='$($toLoad -join ' ')'"
     ) | Set-Content -LiteralPath (Join-Path $Install '.last-update')
 
+    # Save what is running, by image ID: the old image need not be tagged at any particular name.
     foreach ($service in $toLoad) {
-        $image = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
+        $running = Get-CurrentId $service
 
-        docker image inspect $image *> $null
-        if ($LASTEXITCODE -eq 0) {
-            docker tag $image "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" | Out-Null
+        if ($running) {
+            docker tag $running "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "cannot tag $service" }
+        }
+        else {
+            docker image rm "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" *> $null
         }
     }
 
@@ -435,13 +459,21 @@ function Invoke-Import {
         docker load -i (Join-Path $Here "images/$service.tar.gz") *> $null
         if ($LASTEXITCODE -ne 0) { Die "cannot load $service" }
 
-        # The archive carries its images under the RELEASE tag; the stack runs :prod.
+        # The archive carries its images under the RELEASE tag; retag to both the release tag and the
+        # locator this installation's .env resolves, so compose actually recreates from the new image.
         $releasedTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$($Release['RELEASE'])"
 
         docker image inspect $releasedTag *> $null
-        if ($LASTEXITCODE -eq 0) {
-            docker tag $releasedTag "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG" | Out-Null
-            if ($LASTEXITCODE -ne 0) { Die "cannot retag $service" }
+        if ($LASTEXITCODE -ne 0) { Die "loaded $service but $releasedTag is missing" }
+
+        $prodTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
+        docker tag $releasedTag $prodTag | Out-Null
+        if ($LASTEXITCODE -ne 0) { Die "cannot retag $service" }
+
+        $locator = Get-InstallImage $service
+        if ($locator -ne $prodTag) {
+            docker tag $releasedTag $locator | Out-Null
+            if ($LASTEXITCODE -ne 0) { Die "cannot retag $service for the installation" }
         }
 
         Note "$service loaded"
@@ -495,13 +527,26 @@ function Invoke-Rollback([string] $reason = 'requested') {
     $state = Read-EnvFile $record
     $restored = @()
 
-    foreach ($service in (($state['SERVICES_LOADED']) -split '\s+' | Where-Object { $_ })) {
-        $image = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
+    $rollbackRegistry = $InstallRegistry
+    $rollbackTag = $InstallTag
+    if ($state['INSTALL_REGISTRY']) { $rollbackRegistry = $state['INSTALL_REGISTRY'] }
+    if ($state['INSTALL_TAG'])      { $rollbackTag = $state['INSTALL_TAG'] }
 
-        docker image inspect "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" *> $null
+    foreach ($service in (($state['SERVICES_LOADED']) -split '\s+' | Where-Object { $_ })) {
+        $rollbackImage = "$BUNDLE_REGISTRY/ecosystem-$service`:rollback"
+
+        docker image inspect $rollbackImage *> $null
         if ($LASTEXITCODE -eq 0) {
-            docker tag "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" $image | Out-Null
+            $locator = "$rollbackRegistry/ecosystem-$service`:$rollbackTag"
+            $prodTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
+
+            docker tag $rollbackImage $locator | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "cannot restore $service" }
+
+            if ($prodTag -ne $locator) {
+                docker tag $rollbackImage $prodTag | Out-Null
+                if ($LASTEXITCODE -ne 0) { Die "cannot restore $service" }
+            }
 
             $restored += $service
             Note "$service restored to the previous image"
