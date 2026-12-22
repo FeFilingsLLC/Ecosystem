@@ -87,6 +87,12 @@
         </div>
 
         <div class="row">
+            <span class="lbl has-tip" title="How long ONE attempt may take before this proxy abandons it and retries. Overrides the proxy's Call behaviour timeout for this connection — useful for a slow local model. Blank = use the Call behaviour setting.">Timeout</span>
+            <input @bind="_draft.TimeoutSeconds" placeholder="seconds" style="width:8em" />
+            <span class="muted small">per attempt; blank = the proxy's Call behaviour timeout</span>
+        </div>
+
+        <div class="row">
             <span class="lbl">Note</span>
             <input class="grow" @bind="_draft.Description" placeholder="What this connection is for" />
         </div>
@@ -139,6 +145,14 @@ else
                     else
                     {
                         <span class="pill off" title="No window declared; the engine uses its default">default ctx</span>
+                    }
+                    @if (row.TimeoutSeconds > 0)
+                    {
+                        <span class="pill off" title="Per-attempt timeout override for this connection">@row.TimeoutSeconds s timeout</span>
+                    }
+                    else
+                    {
+                        <span class="pill off" title="Uses the proxy's Call behaviour timeout">default timeout</span>
                     }
                 </div>
 
@@ -294,6 +308,16 @@ else
             _error = "a connection needs a URL";
             return;
         }
+
+        string timeout = (_draft.TimeoutSeconds ?? string.Empty).Trim();
+
+        if (timeout.Length > 0 && (!int.TryParse(timeout, out int timeoutSeconds) || timeoutSeconds < 1))
+        {
+            _error = "Timeout must be a whole number of seconds above zero, or blank to use the proxy's Call behaviour timeout.";
+            return;
+        }
+
+        _draft.TimeoutSeconds = timeout;
 
         _busy = true;
         _error = null;

@@ -257,8 +257,24 @@ namespace ES.LLM.ProxyTests
             Assert.True(LlmRequestOptions.IsTransportKey("header.Ocp-Apim-Subscription-Key"));
             Assert.True(LlmRequestOptions.IsTransportKey("entra.tenant"));
 
+            // The per-connection per-attempt timeout must be an editable transport key: an empty value is how
+            // the console removes an override and returns the connection to the service default.
+            Assert.True(LlmRequestOptions.IsTransportKey("timeout_seconds"));
+
             // A description somebody hand-wrote into the cache is not a transport key, so Save cannot eat it.
             Assert.False(LlmRequestOptions.IsTransportKey("description"));
+        }
+
+        [Fact]
+        public void ConnectionTimeout_IsReadWhenValidAndIgnoredWhenBlankOrInvalid()
+        {
+            LLMConnection withTimeout = Connection("http://127.0.0.1:1/v1/chat/completions", ("timeout_seconds", "600"));
+            LLMConnection blankTimeout = Connection("http://127.0.0.1:1/v1/chat/completions", ("timeout_seconds", ""));
+            LLMConnection badTimeout = Connection("http://127.0.0.1:1/v1/chat/completions", ("timeout_seconds", "soon"));
+
+            Assert.Equal(600, LlmRequestOptions.From(withTimeout.Url, withTimeout).TimeoutSeconds);
+            Assert.Null(LlmRequestOptions.From(blankTimeout.Url, blankTimeout).TimeoutSeconds);
+            Assert.Null(LlmRequestOptions.From(badTimeout.Url, badTimeout).TimeoutSeconds);
         }
     }
 }

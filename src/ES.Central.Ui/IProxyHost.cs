@@ -35,7 +35,8 @@ namespace ES.Central.Ui
 
     /// <summary>One proxy service the engine may use, as the list shows it.</summary>
     public sealed record ProxyRow(string Id, string Url, string Model, string Description,
-                                  int ContextWindow, ProxyCapabilities Capabilities, ProxyPricing Pricing);
+                                  int ContextWindow, ProxyCapabilities Capabilities, ProxyPricing Pricing,
+                                  int TimeoutSeconds = 0);
 
     /// <summary>
     /// One MODEL a proxy offers: its connection id and the model that connection is pointed at.
@@ -61,6 +62,13 @@ namespace ES.Central.Ui
         public string ApiKey { get; set; } = "";
         public string Description { get; set; } = "";
         public string ContextWindow { get; set; } = "";
+
+        /// <summary>
+        /// Per-attempt timeout in seconds for an LLM connection, or blank to use the proxy's own
+        /// LLMQUERYTIMEOUTSECONDS ("Call behaviour"). Text for the same reason as ContextWindow: blank means
+        /// "no override", which an edit sends as an empty pair so the proxy removes the stored one.
+        /// </summary>
+        public string TimeoutSeconds { get; set; } = "";
 
         /// <summary>
         /// Every config pair the entry already had, EXCEPT the description.

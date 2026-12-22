@@ -36,7 +36,7 @@
 
 <h2>LLM connections</h2>
 <table class="grid">
-    <thead><tr><th>Endpoint</th><th>Model</th><th>Key</th><th>Context window</th><th class="has-tip" title="What has been CONFIRMED about this model by a person or by its provider: its abilities, and whether it is free or paid. 'unknown' means nobody has said — which is not the same as 'cannot do it' or as 'free', and nothing will select the connection on those points while it reads that way. Importing from a provider fills this in; press Edit to state it yourself.">Declared</th><th>Id</th><th></th></tr></thead>
+    <thead><tr><th>Endpoint</th><th>Model</th><th>Key</th><th>Context window</th><th class="has-tip" title="Per-connection per-attempt timeout override. 'Call behaviour' means the proxy-wide LLMQUERYTIMEOUTSECONDS applies.">Timeout</th><th class="has-tip" title="What has been CONFIRMED about this model by a person or by its provider: its abilities, and whether it is free or paid. 'unknown' means nobody has said — which is not the same as 'cannot do it' or as 'free', and nothing will select the connection on those points while it reads that way. Importing from a provider fills this in; press Edit to state it yourself.">Declared</th><th>Id</th><th></th></tr></thead>
     <tbody>
         @foreach (var c in _connections)
         {
@@ -57,6 +57,17 @@
                     <button class="btn small ghost" @onclick="() => RefreshWindowAsync(c.Id)" disabled="@_connecting">
                         Ask the model
                     </button>
+                </td>
+                <td>
+                    @if (int.TryParse(PairValue(c, "timeout_seconds"), out int timeoutSeconds) && timeoutSeconds > 0)
+                    {
+                        <span class="mono">@timeoutSeconds s</span>
+                        <span class="muted small">override</span>
+                    }
+                    else
+                    {
+                        <span class="muted small">Call behaviour</span>
+                    }
                 </td>
                 <td class="small">@DescribeStoredCapabilities(c)</td>
                 <td class="mono small">@c.Id</td>
@@ -82,7 +93,7 @@
         }
         @if (_connections.Count == 0)
         {
-            <tr><td colspan="6" class="muted">No connections configured.</td></tr>
+            <tr><td colspan="8" class="muted">No connections configured.</td></tr>
         }
     </tbody>
 </table>
@@ -211,6 +222,11 @@
         </div>
 
         <div class="row">
+            <label class="lbl has-tip" title="How long ONE attempt may take before the proxy abandons it and retries. Overrides the proxy's Call behaviour timeout for this connection — raise it for a slow local model. Blank means the Call behaviour timeout applies; saving blank removes an existing override.">Timeout (s)</label>
+            <input placeholder="blank = Call behaviour default" @bind="_draftTimeoutSeconds" style="width:14em" />
+        </div>
+
+        <div class="row">
             <label class="lbl has-tip" title="Off = UNDETERMINED: nobody has confirmed what this model can do, so nothing will select it for a demanding job on its own. On = the ticks beside it ARE the answer, including all of them empty, which says 'text only'.">Declared</label>
             <input type="checkbox" @bind="_draftCapabilities.Declared" />
             <label class="lbl" title="Accepts image input. This is what the knowledge base reads when it needs a model to look at a picture — and the estate's own vLLM publishes nothing about itself, so its vision has to be declared here."><input type="checkbox" @bind="_draftCapabilities.Vision" /> vision</label>
@@ -251,6 +267,10 @@
     <input placeholder="2" @bind="_backoffSeconds" />
     <button class="btn" @onclick="SaveCallSettingsAsync" disabled="@_connecting">@(_connecting ? "Saving…" : "Save")</button>
 </div>
+<p class="muted small">
+    Defaults for every connection on this proxy. A connection that sets its own <span class="mono">Timeout</span>
+    in its edit form uses that instead; clear the connection field to fall back to this setting.
+</p>
 
 <h2>MCP tool servers</h2>
 <table class="grid">
@@ -347,6 +367,7 @@
     private string _draftReasoning = "";
     private string _draftApiVersion = "";
     private string _draftHeaders = "";
+    private string _draftTimeoutSeconds = "";
 
     private string _newMcpName = "";
     private string _newMcpUrl = "";
@@ -758,6 +779,7 @@
         _draftReasoning = "";
         _draftApiVersion = "";
         _draftHeaders = "";
+        _draftTimeoutSeconds = "";
 
         _error = null;
         _message = null;
@@ -815,11 +837,25 @@
     /// ⚠️ Only these keys are sent. The proxy MERGES them into the connection, so a description or
     /// anything hand-written into the cache survives a Save from this page.
     /// </summary>
-    static Configuration TransportConfig(string auth, string reasoning, string apiVersion, string headers, out string error)
+    static Configuration TransportConfig(string auth, string reasoning, string apiVersion, string headers,
+                                          string timeoutSeconds, bool adding, out string error)
     {
         error = null;
 
         Configuration config = new Configuration();
+
+        string timeout = (timeoutSeconds ?? string.Empty).Trim();
+
+        if (timeout.Length > 0 && (!int.TryParse(timeout, out int timeoutValue) || timeoutValue < 1))
+        {
+            error = "Timeout must be a whole number of seconds above zero, or blank to use the Call behaviour timeout.";
+            return config;
+        }
+
+        // An empty pair on an edit is how MergeTransport removes a stored override; a new connection with no
+        // timeout says nothing at all rather than storing an empty pair.
+        if (timeout.Length > 0 || !adding)
+            config.Pairs.Add(new ConfigPair() { Key = "timeout_seconds", Value = timeout });
 
         if (!string.IsNullOrWhiteSpace(auth))
             config.Pairs.Add(new ConfigPair() { Key = "auth", Value = auth.Trim() });
@@ -883,6 +919,7 @@
         _draftReasoning = PairValue(connection, "reasoning_effort");
         _draftApiVersion = PairValue(connection, "query.api-version");
         _draftHeaders = HeaderText(connection);
+        _draftTimeoutSeconds = PairValue(connection, "timeout_seconds");
 
         _draftCapabilities = connection.Capabilities ?? new Capabilities();
         _draftPricing = connection.Pricing ?? new Pricing();
@@ -951,7 +988,8 @@
                 || !string.IsNullOrWhiteSpace(_draftPromptPrice)
                 || !string.IsNullOrWhiteSpace(_draftCompletionPrice);
 
-            Configuration transport = TransportConfig(_draftAuth, _draftReasoning, _draftApiVersion, _draftHeaders, out string transportError);
+            Configuration transport = TransportConfig(_draftAuth, _draftReasoning, _draftApiVersion, _draftHeaders,
+                                                      _draftTimeoutSeconds, _draftIsNew, out string transportError);
 
             if (transportError != null)
             {

@@ -650,8 +650,17 @@ namespace ES.LLM.RpcWrapper.Service
                     ? TimeSpan.FromSeconds(options.TimeoutSeconds.Value)
                     : QueryTimeout();
 
+                int attempts = QueryAttempts();
+                int backoffSeconds = QueryBackoffSeconds();
+
+                // Say the EFFECTIVE numbers, and which layer chose the timeout: the connection's override and the
+                // service-wide Call behaviour setting can differ, and only the override appeared in the shaped line.
+                Logging.Info($"LLM call connection [{request.Connectionid}]: per-attempt timeout={timeout.TotalSeconds:0}s "
+                    + $"({(options.TimeoutSeconds.HasValue ? "connection override" : "service default")}), "
+                    + $"attempts={attempts}, backoff={backoffSeconds}s");
+
                 OpenAIClient client = new OpenAIClient(connInfo.Url, connInfo.Apikey, options,
-                                                       timeout, QueryAttempts(), QueryBackoffSeconds());
+                                                       timeout, attempts, backoffSeconds);
 
                 if (!client.SendLLMQuery(request.ChatInput, connInfo.Model, out string llmResponse,
                                          out int promptTokens, out int cachedTokens,
