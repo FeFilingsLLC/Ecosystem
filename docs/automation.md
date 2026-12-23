@@ -1,13 +1,14 @@
 # Automated improvement workflow
 
-**Status: Phase 4 release + EC2 deploy reconciler.** This document describes
-the intended mechanism and states plainly which parts exist today. Implemented
-now: triage polling; implementation branches/PRs; independent PR review and
-policy-gated auto-merge; release controller (next patch tag + GitHub release,
-wait for workflows/assets, verify the apt mirror delivery, wait for the EC2
-release file); and an idempotent EC2 deploy reconciler (compose pull/up health
-check, env tag pinning, rollback on failure). Protected paths still stop at
-`needs-human`; release/deploy run only when `allow_deploy` is enabled.
+**Status: routine-owned issue intake + host-side implementation/review/release.**
+Triage is moving into Ecosystem itself: a scheduled Routine Manager routine
+(`ecosystem-issue-intake`) polls GitHub and fans out one
+`ecosystem-issue-triage-one` child per untriaged issue. The GitHub credential is
+held by the Http task handler's `github` target (a token file in the engine
+secrets mount), never by an agent. Implementation, independent review/merge and
+release still run through the host controller documented below. Protected
+paths still stop at `needs-human`; release/deploy run only when `allow_deploy`
+is enabled.
 
 ## Intended flow
 
@@ -86,6 +87,31 @@ human approval — so an issue accumulates labels across polls rather than leapi
 straight to `agent/deployed`. Step 7 runs from the separate
 `ecosystem-release-deploy.timer` (every five minutes) and only after `allow_deploy`
 is on.
+
+## Routine-owned issue intake
+
+The first workflow stage lives inside the Routine Manager:
+
+- **`ecosystem-issue-intake`** — scheduled by the Routine Manager (`*/2 * * * *`).
+  It runs `Git SyncMain` on `/home/agent/repos/Ecosystem`, searches GitHub for
+  open issues without `agent/triaged` / `agent/triage-failed` /
+  `agent/needs-human`, extracts the issue numbers with `Json List`, and uses
+  `ForEach Over` (`EachItemsKey=PendingIssues`) to start one
+  `ecosystem-issue-triage-one` child per issue. An empty pending list ends the
+  run as skipped, not failed.
+- **`ecosystem-issue-triage-one`** — one issue per child run. It fetches the
+  issue JSON from GitHub, extracts title/author/URL/body/labels with `Json
+  Fields` / `Json List`, runs the `coordinator` agent, parses its JSON verdict
+  with `Json Fields`, validates the outcome label with `Guard Check`, posts the
+  triage comment, and applies `agent/triaged` + the outcome label.
+- **Credentials:** the `github` target in `HttpTaskHandlerConfig.cfg` carries
+  the bearer token from a file under the engine secrets mount (for example
+  `/home/agent/.secrets/github-reviewer.token`). Agents only see issue text and
+  run values, never the token.
+- **Host timer:** `ecosystem-workflow.timer` is disabled for the routine-owned
+  triage path. The host controller remains responsible for implementation,
+  review/merge and release until those stages are moved too; the EC2 deploy
+  timer is EC2-specific and stays.
 
 ## Trust boundary and credentials
 
