@@ -33,6 +33,11 @@ def _build_parser() -> argparse.ArgumentParser:
     poll.add_argument("--config", type=Path, default=None)
     poll.add_argument("--dry-run", action="store_true", help="list candidates without triggering or writing")
     poll.add_argument("--json", action="store_true", help="print the poll summary as JSON")
+
+    deploy = sub.add_parser("deploy", help="reconcile the EC2 stack to the newest stable release")
+    deploy.add_argument("--config", type=Path, default=None)
+    deploy.add_argument("--tag", default=None, help="force a specific stable tag")
+    deploy.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -71,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "poll":
         from .implementation import ImplementationController
+        from .release import ReleaseController
         from .review import ReviewController
         from .triage import TriageController
 
@@ -81,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
                 "triage": TriageController(config).run(dry_run=dry),
                 "implementation": ImplementationController(config).run(dry_run=dry),
                 "review": ReviewController(config).run(dry_run=dry),
+                "release": ReleaseController(config).run(dry_run=dry),
             }
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"poll failed: {exc}", file=sys.stderr)
@@ -88,16 +95,30 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True))
         else:
-            for part in ("triage", "implementation", "review"):
+            for part in ("triage", "implementation", "review", "release"):
                 section = report[part]
-                print(
+                line = (
                     f"{part}: dry_run={section.get('dry_run')} "
                     f"open={section.get('open_issues', section.get('open_prs'))} "
                     f"processed={len(section.get('processed') or [])}"
                 )
+                if section.get("skipped"):
+                    line += f" skipped={section['skipped']}"
+                print(line)
                 for item in section.get("processed") or []:
                     print(json.dumps(item, sort_keys=True))
         return 0
+
+    if args.command == "deploy":
+        from .deploy import deploy_release
+
+        try:
+            result = deploy_release(config, tag=args.tag, dry_run=args.dry_run)
+        except Exception as exc:  # noqa: BLE001 - CLI boundary
+            print(f"deploy failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"action": result.action, "version": result.version, "previous": result.previous, "detail": result.detail}, sort_keys=True))
+        return 0 if result.action not in ("pull_failed", "up_failed", "health_failed") else 1
 
     return 2
 
