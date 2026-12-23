@@ -920,6 +920,11 @@ namespace ES.Routine.Manager
             {
                 lock (_concurrencyLock)
                 {
+                    // Triggered-only routines can have no schedule; record the run without
+                    // throwing away the outcome just because there is nowhere to put lastruntime.
+                    if (routine.Schedule == null)
+                        routine.Schedule = new EPR.Schedule();
+
                     routine.Schedule.Lastruntime = DateTime.Now.ToString("O");
                     routine.Lastrunsuccess = success;
                     routine.Lastrunmessages.Clear();
@@ -960,7 +965,12 @@ namespace ES.Routine.Manager
                 // lie the operator will plan around. Leave it empty: the scheduler
                 // would skip it anyway.
                 lock (_concurrencyLock)
+                {
+                    if (routine.Schedule == null)
+                        routine.Schedule = new EPR.Schedule();
+
                     routine.Schedule.Nextruntime = string.Empty;
+                }
 
                 return false;
             }
