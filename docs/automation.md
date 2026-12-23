@@ -30,6 +30,54 @@ hold no GitHub token, and their credentials mount never contains the controller
 secrets. Public issue and PR text is untrusted input and is framed as data in
 routine prompts.
 
+## Collaborator flow
+
+The in-order path for an issue reported by a collaborator. Steps 2-6 are a
+single `poll` invocation of the `ecosystem-workflow.timer` oneshot (every two
+minutes); step 7 is the separate `ecosystem-release-deploy.timer` (every five
+minutes) running `deploy`.
+
+1. A collaborator opens a detailed issue: title, reproduction/evidence,
+   expected behavior and acceptance criteria. Issue and PR text is untrusted
+   input and is only ever framed as data.
+2. The triage poller lists open issues, skips any issue that already carries an
+   `agent/` label, and triggers the `ecosystem-issue-triage` routine for the
+   rest. The controller posts one comment carrying the verdict and assessment,
+   applies `agent/triaged` plus the outcome label (`agent/confirmed`,
+   `agent/needs-info` or `agent/declined`), and stops retrying at
+   `triage_max_attempts` (`agent/triage-failed`).
+3. A maintainer reviews that verdict and applies **`agent/ready`**. This gate
+   is deliberate and required: it is the only thing that authorizes agent work,
+   the implementer skips any issue without it, and the merger re-checks it
+   immediately before merging. `agent/confirmed` alone means "awaiting
+   maintainer `agent/ready`".
+4. The implementation poller takes `agent/ready` issues, prepares the branch
+   `agent/issue-<n>`, triggers the `ecosystem-issue-implement` routine, checks
+   every changed path against the policy above, commits and pushes with a
+   short-lived App installation token, and opens a pull request labelled
+   `agent/pr-open`.
+5. The review poller waits for the required check literally named `build`,
+   checks out the pull request head, triggers the `ecosystem-pr-review`
+   routine, posts the formal review from the separate reviewer identity, and
+   squash-merges only when the review is approved, the path policy allows the
+   diff, branch protection passes, `allow_merge` is on and the issue still
+   carries `agent/ready`. The merged change is labelled `agent/merged`.
+6. The release controller computes the next patch tag, waits for the `images`
+   workflow, publishes the GitHub release, verifies the `bundle` and `packages`
+   assets and their checksum files, probes `fefilings.com/apt` for the
+   delivered version, and then waits for the EC2 `.release` marker before
+   recording `agent/released`.
+7. The deploy reconciler pulls the stack to the newest stable release,
+   health-checks the required containers, pins the `.env` tag and writes
+   `.release`, and rolls back to the previous tag if the stack does not come up
+   healthy (`agent/deployed`). fefilings.com and the apt mirror are updated by
+   the landing host's own outbound pull of the release assets, which is outside
+   this document; the controller's evidence for that delivery is the apt mirror
+   probe in step 6.
+
+A collaborator acts only in step 1 and in responding to the posted comments;
+steps 2-7 are controller work gated by the maintainer label in step 3.
+
 ## Trust boundary and credentials
 
 The controller keeps its secrets outside the engine's mount, typically in a
@@ -129,8 +177,9 @@ owner. The triage spec (`ecosystem-issue-triage`) receives a flat payload
 `IssueBody`), runs the read-only `coordinator` agent, and returns
 `TriageResult` ending with `VERDICT:` and `ASSESSMENT:` blocks. The agent never
 edits files and never calls GitHub; the controller posts the comment and applies
-labels. Implement and review specs are added in later phases together with
-their controller handlers.
+labels. The implement (`ecosystem-issue-implement`) and review
+(`ecosystem-pr-review`) specs feed their controller handlers and return the
+structured text the controller validates before it writes to GitHub.
 
 Before enabling any routine, validate its spec with the routine-authoring CLI
 (`routine.py check <spec>`) and make sure the controller safety checks and
