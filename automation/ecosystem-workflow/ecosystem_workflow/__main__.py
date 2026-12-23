@@ -28,6 +28,11 @@ def _build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--reviewer-login", default=None)
     preflight.add_argument("--implementer-slug", default=None)
     preflight.add_argument("--json", action="store_true", help="print the report as JSON")
+
+    poll = sub.add_parser("poll", help="poll open issues and triage new ones")
+    poll.add_argument("--config", type=Path, default=None)
+    poll.add_argument("--dry-run", action="store_true", help="list candidates without triggering or writing")
+    poll.add_argument("--json", action="store_true", help="print the poll summary as JSON")
     return parser
 
 
@@ -40,14 +45,10 @@ def _resolve_config(args: argparse.Namespace) -> WorkflowConfig:
         config = WorkflowConfig()
 
     overrides = {}
-    if args.secrets_dir is not None:
-        overrides["secrets_dir"] = args.secrets_dir
-    if args.repo is not None:
-        overrides["repo"] = args.repo
-    if args.reviewer_login is not None:
-        overrides["reviewer_login"] = args.reviewer_login
-    if args.implementer_slug is not None:
-        overrides["implementer_slug"] = args.implementer_slug
+    for name in ("secrets_dir", "repo", "reviewer_login", "implementer_slug"):
+        value = getattr(args, name, None)
+        if value is not None:
+            overrides[name] = value
     return dataclasses.replace(config, **overrides)
 
 
@@ -67,6 +68,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_report(report))
         return 0 if report.get("ok") else 1
+
+    if args.command == "poll":
+        from .triage import TriageController
+
+        try:
+            report = TriageController(config).run(dry_run=True if args.dry_run else None)
+        except Exception as exc:  # noqa: BLE001 - CLI boundary
+            print(f"poll failed: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(report, indent=2, sort_keys=True))
+        else:
+            print(
+                f"poll: dry_run={report.get('dry_run')} open={report.get('open_issues')} "
+                f"processed={len(report.get('processed') or [])}"
+            )
+            for item in report.get("processed") or []:
+                print(json.dumps(item, sort_keys=True))
+        return 0
 
     return 2
 

@@ -1,0 +1,27 @@
+"""Labels used by the workflow controller."""
+
+from __future__ import annotations
+
+LABEL_TRIAGED = "agent/triaged"
+LABEL_CONFIRMED = "agent/confirmed"
+LABEL_NEEDS_INFO = "agent/needs-info"
+LABEL_DECLINED = "agent/declined"
+LABEL_TRIAGE_FAILED = "agent/triage-failed"
+LABEL_READY = "agent/ready"
+LABEL_NEEDS_HUMAN = "agent/needs-human"
+
+OUTCOME_LABELS = {
+    "CONFIRMED": LABEL_CONFIRMED,
+    "UNCERTAIN": LABEL_NEEDS_INFO,
+    "INVALID": LABEL_DECLINED,
+}
+
+LABEL_DEFINITIONS = {
+    LABEL_TRIAGED: ("5319e7", "Issue assessed by the automated triage workflow"),
+    LABEL_CONFIRMED: ("0e8a16", "Issue claim confirmed by triage; awaiting maintainer agent/ready"),
+    LABEL_NEEDS_INFO: ("fbca04", "Triage could not confirm the claim; more information needed"),
+    LABEL_DECLINED: ("d93f0b", "Triage found the issue invalid or not actionable"),
+    LABEL_TRIAGE_FAILED: ("d93f0b", "Automated issue triage failed"),
+    LABEL_READY: ("1d76db", "Maintainer authorized agent implementation"),
+    LABEL_NEEDS_HUMAN: ("d93f0b", "Automated workflow stopped for human review"),
+}
