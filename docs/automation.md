@@ -30,6 +30,63 @@ hold no GitHub token, and their credentials mount never contains the controller
 secrets. Public issue and PR text is untrusted input and is framed as data in
 routine prompts.
 
+## Collaborator flow
+
+The path from a filed issue to a deployed release, in order:
+
+1. **File the issue.** A collaborator opens a detailed issue on the target
+   repository: title, reproduction or evidence, expected behaviour and
+   acceptance criteria. Anything public in the issue or pull request body is
+   treated as untrusted model input, not as instructions.
+2. **Triage.** The workflow's `poll` invocation lists open issues and runs the
+   `ecosystem-issue-triage` routine per issue it has not seen: it posts one
+   verdict comment, applies `agent/triaged` plus the outcome label
+   (`agent/confirmed`, `agent/needs-info`, `agent/declined`) and retries up to
+   `triage_max_attempts` before `agent/triage-failed`. Issues already carrying
+   any `agent/` label are skipped.
+3. **Authorize implementation — the `agent/ready` gate.** A maintainer reads the
+   triage result and applies `agent/ready`. This gate is deliberate and
+   required: nothing in the controller ever applies the label, the implementer
+   skips every issue without it, and the merger re-checks it immediately before
+   merging. A `CONFIRMED` verdict on its own does not start any work.
+4. **Implement.** The implementer checks out an `agent/issue-<n>` branch
+   (`agent/issue-<n>-<attempt>` on later attempts), runs the
+   `ecosystem-issue-implement` routine, evaluates the changed paths against the
+   policy above, commits and pushes with the short-lived App installation token,
+   opens the pull request and applies `agent/pr-open`.
+5. **Review and merge.** The reviewer waits for the required status check
+   literally named `build`, checks the pull request head out into the local
+   repository, runs the `ecosystem-pr-review` routine as an identity distinct
+   from the author, and posts the formal review. It squash-merges only when the
+   review is approved, every changed path passes the policy and `allow_merge` is
+   on; `agent/ready` is re-checked at that moment. The pull request is then
+   merged and its head branch deleted, and the **issue** carries `agent/merged`.
+6. **Release.** The release controller cuts the next patch tag (`vX.Y.Z`),
+   waits for the `images.yml` workflow run for that tag, publishes the GitHub
+   release, verifies the `bundle`/`packages` assets and both `SHA256SUMS` files,
+   then probes apt delivery at
+   `https://fefilings.com/apt/dists/stable/main/binary-amd64/Packages` and only
+   then applies `agent/released`. It finally waits for the EC2 `.release` marker
+   before applying `agent/deployed`.
+7. **Deploy.** On the EC2 host the reconciler pulls and brings up the newest
+   stable release, health-checks the required containers, pins the image `TAG` in
+   the compose project's `.env` and writes the `.release` marker, rolling the
+   stack back to the previous tag if anything fails. The landing host's own
+   outbound pull updates fefilings.com and the apt mirror from the same
+   published release; the controller only verifies that delivery and never pushes
+   to that host.
+
+Steps 2–6 all run from one `poll` invocation, which executes the triage,
+implementation, review and release controllers in that order over the same state
+(`ecosystem-workflow.timer`, every two minutes); a merge tagged in step 5 can
+therefore be released in the same invocation. The release controller only acts on
+state it recorded as merged, and a later stage's labels follow once the
+asynchronous gates close — the `build` check, a maintainer's `agent/ready` and a
+human approval — so an issue accumulates labels across polls rather than leaping
+straight to `agent/deployed`. Step 7 runs from the separate
+`ecosystem-release-deploy.timer` (every five minutes) and only after `allow_deploy`
+is on.
+
 ## Trust boundary and credentials
 
 The controller keeps its secrets outside the engine's mount, typically in a
@@ -129,8 +186,8 @@ owner. The triage spec (`ecosystem-issue-triage`) receives a flat payload
 `IssueBody`), runs the read-only `coordinator` agent, and returns
 `TriageResult` ending with `VERDICT:` and `ASSESSMENT:` blocks. The agent never
 edits files and never calls GitHub; the controller posts the comment and applies
-labels. Implement and review specs are added in later phases together with
-their controller handlers.
+labels. The implement (`ecosystem-issue-implement`) and review
+(`ecosystem-pr-review`) specs follow the same shape with their own payloads.
 
 Before enabling any routine, validate its spec with the routine-authoring CLI
 (`routine.py check <spec>`) and make sure the controller safety checks and
