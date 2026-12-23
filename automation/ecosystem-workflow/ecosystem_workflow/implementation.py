@@ -59,7 +59,7 @@ class ImplementationDecision:
     status: str
 
 
-_STATUS_RE = re.compile(r"(?im)^\s*STATUS\s*:\s*(READY-FOR-PR|BLOCKED)\b")
+_STATUS_RE = re.compile(r"(?im)\bSTATUS\s*:\s*(READY-FOR-PR|BLOCKED)\b")
 
 
 def parse_implementation_result(text: str) -> ImplementationDecision:
@@ -182,6 +182,10 @@ def _issue_payload(issue: Mapping[str, Any], entry: Mapping[str, Any], branch: s
         assessment = (
             (assessment + "\n\n" if assessment else "")
             + "Review feedback to address in this revision:\n" + feedback
+            + "\n\nApply the feedback above and still end your response with exactly these blocks:\n"
+            + "IMPLEMENTATION:\n<summary of files changed and why>\n"
+            + "TESTS:\n<commands actually run and results, or 'not run: reason'>\n"
+            + "STATUS: READY-FOR-PR"
         )
     return {
         "IssueNumber": str(issue.get("number") or ""),

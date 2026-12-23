@@ -15,6 +15,12 @@ class ImplementationParsingTests(unittest.TestCase):
         self.assertEqual(decision.status, "READY-FOR-PR")
         self.assertIn("docs/example.md", decision.summary)
 
+    def test_inline_status_line_is_accepted(self):
+        decision = parse_implementation_result(
+            "Docs applied on branch agent/issue-5-2 (uncommitted). STATUS: READY-FOR-PR."
+        )
+        self.assertEqual(decision.status, "READY-FOR-PR")
+
     def test_blocked_or_missing_status_rejected(self):
         for text in (
             "",
