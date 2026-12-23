@@ -1,15 +1,15 @@
 # Automated improvement workflow
 
-**Status: Phase 0 scaffold.** This document describes the intended mechanism
-and states plainly which parts exist today. Implemented now:
-`automation/ecosystem-workflow/ecosystem_workflow/` configuration, auto-merge
-path policy, locked JSON state store, GitHub App/reviewer credential loading,
-a `preflight` command, the `ecosystem-issue-triage` routine spec, and unit
-tests. **Not yet implemented:** polling GitHub, triggering routines, posting
-comments/labels, preparing branches or opening PRs, the PR-review step,
-merging/tagging/releasing, the EC2 release reconciler, notification wiring, and
-installed systemd units. Those are later phases; do not enable a controller
-timer expecting them to run.
+**Status: Phase 1 triage poller.** This document describes the intended
+mechanism and states plainly which parts exist today. Implemented now:
+configuration, auto-merge path policy, locked JSON state store, GitHub
+App/reviewer credential loading, a `preflight` command, the issue-triage
+poller (poll open issues, trigger the on-demand triage routine, read the run
+tape, post one comment and apply triage labels, with per-issue state and
+retry caps), the `ecosystem-issue-triage` routine spec and systemd timer
+units. **Not yet implemented:** preparing branches or opening PRs, the
+PR-review step, merging/tagging/releasing, and the EC2 release reconciler.
+Those are later phases; do not enable merge/deploy flags expecting them to run.
 
 ## Intended flow
 
@@ -80,7 +80,11 @@ invalid values are rejected at startup.
 | `auto_merge_allowlist` | Globs for paths eligible for automatic merge. |
 | `protected_paths` | Globs that always stop automatic merge, even if allowlisted. |
 | `max_implementation_rounds` | Upper bound on implement/review loops. |
-| `poll_interval_seconds` | Poll cadence for the future poller. |
+| `poll_interval_seconds` | Poll cadence for the timer-based poller. |
+| `triage_routine_id` | Routine Manager id to trigger (default `ecosystem-issue-triage`). |
+| `triage_max_attempts` | Maximum triage attempts per issue before `agent/triage-failed`. |
+| `run_wait_seconds` | How long the poller waits for a triggered run to finish. |
+| `poll_limit` | Maximum open issues fetched per poll (1–100). |
 | `allow_merge`, `allow_deploy`, `dry_run` | Phase flags; all default **off/safe** (`false`, `false`, `true`). |
 
 ## Auto-merge path policy
@@ -103,7 +107,10 @@ them.
 | `state.py` | `StateStore`: `flock`-guarded, atomic, mode-`0600` JSON document; rejects corrupt state and contention. |
 | `github_auth.py` | Load reviewer PAT and App metadata; create RS256 App JWT with `openssl`; GitHub REST helper; mint installation token. Never logs token values. |
 | `preflight.py` | Live checks: reviewer login/permissions/non-admin, App slug/permissions, installation scope, token reaches only the configured repo. |
-| `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]`. |
+| `labels.py` | Issue labels the workflow applies and their definitions. |
+| `routine.py` | Trigger an on-demand routine on loopback, wait for its run file, read the run tape. |
+| `triage.py` | Phase 1 poller: list open issues, trigger triage once per issue, parse `VERDICT`/`ASSESSMENT`, post one comment, apply `agent/triaged` + outcome label, retry up to the cap. |
+| `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]` and `python3 -m ecosystem_workflow poll [--config PATH] [--dry-run]`. |
 
 ## Routines
 
@@ -136,6 +143,17 @@ PYTHONPATH=automation/ecosystem-workflow python3 -m ecosystem_workflow preflight
 `preflight` exits 0 only when the reviewer token is the configured non-admin
 write identity and the App installation token reaches only the configured
 repository.
+
+Run one poll manually on the controller host:
+
+```bash
+PYTHONPATH=/opt/ecosystem-workflow python3 -m ecosystem_workflow poll \
+  --config /opt/ecosystem-workflow/config.json --dry-run
+```
+
+The systemd units in `automation/ecosystem-workflow/systemd/` run one poll
+every two minutes as an idempotent oneshot; they are installed on the controller
+host only after the routine is enabled and `dry_run` is turned off.
 
 ## Security and operational rules
 
