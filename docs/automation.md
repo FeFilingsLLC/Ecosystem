@@ -1,0 +1,158 @@
+# Automated improvement workflow
+
+**Status: Phase 0 scaffold.** This document describes the intended mechanism
+and states plainly which parts exist today. Implemented now:
+`automation/ecosystem-workflow/ecosystem_workflow/` configuration, auto-merge
+path policy, locked JSON state store, GitHub App/reviewer credential loading,
+a `preflight` command, the `ecosystem-issue-triage` routine spec, and unit
+tests. **Not yet implemented:** polling GitHub, triggering routines, posting
+comments/labels, preparing branches or opening PRs, the PR-review step,
+merging/tagging/releasing, the EC2 release reconciler, notification wiring, and
+installed systemd units. Those are later phases; do not enable a controller
+timer expecting them to run.
+
+## Intended flow
+
+```
+GitHub issue on owner/repo
+  -> host controller polls issue state
+  -> controller triggers an on-demand Routine Manager routine
+  -> engine agent triages / implements / reviews (no GitHub credentials)
+  -> controller validates output, posts comment/labels, pushes branch, opens PR
+  -> independent reviewer agent analyzes the PR; controller posts the review
+  -> controller merges only when branch protection, checks and path policy pass
+  -> controller cuts the next vX.Y.Z tag/release
+  -> existing release workflow builds images/bundle/packages
+  -> host deploy reconciler converges the stack to the newest stable release
+```
+
+The host controller is the only process that writes to GitHub or runs Docker.
+Agents work from a local repository checkout and return structured text; they
+hold no GitHub token, and their credentials mount never contains the controller
+secrets. Public issue and PR text is untrusted input and is framed as data in
+routine prompts.
+
+## Trust boundary and credentials
+
+The controller keeps its secrets outside the engine's mount, typically in a
+`0700` directory with `0600` files:
+
+| File | Purpose |
+|---|---|
+| `secrets/reviewer.token` | Classic PAT for the reviewer/merger identity: non-admin, repository write access, member of `CODEOWNERS` (required for code-owner approval). |
+| `secrets/lander-app.pem` | Private key for the implementer GitHub App. |
+| `secrets/lander-app.json` | `{"app_id": <number>, "slug": "<app-slug>", "installation_id": <number, optional>}`. |
+
+The implementer is a GitHub App installed on the single target repository with
+`contents: write`, `pull_requests: write`, `metadata: read`. Installation tokens
+are short-lived and minted by the controller. The reviewer PAT and the App are
+distinct identities, so the PR author cannot approve its own PR.
+
+Some GitHub repositories cannot use fine-grained PATs for an outside
+collaborator: a fine-grained PAT may only target repositories owned by its own
+user account or an organization it belongs to. A classic `repo` PAT is the
+portable reviewer credential in that case; scope it to the controller host and
+track its expiry/rotation. A GitHub App can still be installed on a personal
+account's repository by its owner.
+
+Do not put either credential in an engine's box-wide or skill credentials, in
+a repository, in the KB, or in a prompt/chat transcript. The controller never
+prints secret values; `preflight` reports identity, permissions and repository
+reach only.
+
+## Configuration
+
+Copy `automation/ecosystem-workflow/config.example.json` to
+`/opt/ecosystem-workflow/config.json` and edit for the host. Unknown keys and
+invalid values are rejected at startup.
+
+| Key | Meaning |
+|---|---|
+| `repo` | `owner/name` of the target repository. |
+| `repo_dir` | Local checkout agents read; prepared by the controller in later phases. |
+| `state_dir` | Controller state directory (`state.json`, lock file). |
+| `secrets_dir` | Host-only controller secrets directory. |
+| `runs_dir` | Routine Manager run records directory (read for tape results in later phases). |
+| `trigger_url` | Routine Manager trigger URL; **must be loopback HTTP** (`127.0.0.1`/`localhost`). |
+| `trigger_key_file` | Routine Manager trigger key file. |
+| `reviewer_login` | Expected GitHub login for `reviewer.token`. |
+| `implementer_slug` | Expected slug of the GitHub App. |
+| `auto_merge_allowlist` | Globs for paths eligible for automatic merge. |
+| `protected_paths` | Globs that always stop automatic merge, even if allowlisted. |
+| `max_implementation_rounds` | Upper bound on implement/review loops. |
+| `poll_interval_seconds` | Poll cadence for the future poller. |
+| `allow_merge`, `allow_deploy`, `dry_run` | Phase flags; all default **off/safe** (`false`, `false`, `true`). |
+
+## Auto-merge path policy
+
+`ecosystem_workflow/policy.py` is deny-by-default: a PR is eligible only when
+every changed path is safe (relative POSIX path, no `..`), matches an allowlist
+pattern, and matches no protected pattern. The default automatic scope is
+`src/**`, `tests/**` and `docs/**`; `.github/**`, `docker/**`, `packaging/**`
+and `automation/**` are always protected. Any violation marks the whole PR
+`needs-human` and leaves it open. Branch protection remains enabled and
+required checks/code-owner review must still pass; the controller never bypasses
+them.
+
+## Implemented modules
+
+| Module | What it does now |
+|---|---|
+| `config.py` | Immutable config object, JSON loading, validation (repo shape, loopback trigger, pattern/flag types). |
+| `policy.py` | Fail-closed path allowlist/protected evaluation. |
+| `state.py` | `StateStore`: `flock`-guarded, atomic, mode-`0600` JSON document; rejects corrupt state and contention. |
+| `github_auth.py` | Load reviewer PAT and App metadata; create RS256 App JWT with `openssl`; GitHub REST helper; mint installation token. Never logs token values. |
+| `preflight.py` | Live checks: reviewer login/permissions/non-admin, App slug/permissions, installation scope, token reaches only the configured repo. |
+| `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]`. |
+
+## Routines
+
+Routine specs live in `automation/ecosystem-workflow/routines/`; each is an
+`on-demand` routine compiled by the routine-authoring tool and enabled by the
+owner. The triage spec (`ecosystem-issue-triage`) receives a flat payload
+(`IssueNumber`, `IssueTitle`, `IssueAuthor`, `IssueUrl`, `IssueLabels`,
+`IssueBody`), runs the read-only `coordinator` agent, and returns
+`TriageResult` ending with `VERDICT:` and `ASSESSMENT:` blocks. The agent never
+edits files and never calls GitHub; the controller posts the comment and applies
+labels. Implement and review specs are added in later phases together with
+their controller handlers.
+
+Before enabling any routine, validate its spec with the routine-authoring CLI
+(`routine.py check <spec>`) and make sure the controller safety checks and
+flags exist for the phase. A saved spec is only a draft.
+
+## Running the preflight and tests
+
+```bash
+# Unit tests (stdlib only; openssl optional for the App JWT test)
+PYTHONPATH=automation/ecosystem-workflow python3 -m unittest discover \
+  -s automation/ecosystem-workflow/tests -v
+
+# Credential preflight on the host holding the secrets
+PYTHONPATH=automation/ecosystem-workflow python3 -m ecosystem_workflow preflight \
+  --config /opt/ecosystem-workflow/config.json
+```
+
+`preflight` exits 0 only when the reviewer token is the configured non-admin
+write identity and the App installation token reaches only the configured
+repository.
+
+## Security and operational rules
+
+- Public issue/PR text is untrusted model input; only a maintainer-applied
+  label authorizes implementation, and a separate agent reviews the PR.
+- Agents hold no GitHub credentials; the controller host holds both identities
+  and enforces merge/release policy in code.
+- Auto-merge/deploy flags default off. A phase is enabled only after its tests
+  and a real end-to-end run are recorded.
+- The controller's trigger calls stay on loopback; do not expose the routine
+  HTTP port to the internet.
+- Release assets are verified (including both checksum files) and the deployed
+  version is health-checked with rollback before success is recorded.
+
+## Deliberately outside this document
+
+Deployment-specific hosts, secret paths on a particular machine, labels,
+rotation dates, release cadence and phase progress live in the operator's
+knowledge base/runbook, not here. This page describes the reusable mechanism
+and its contract.

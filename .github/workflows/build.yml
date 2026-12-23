@@ -22,6 +22,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Workflow controller unit tests
+        run: PYTHONPATH=automation/ecosystem-workflow python3 -m unittest discover -s automation/ecosystem-workflow/tests -v
+
       - name: Restore
         run: dotnet restore Ecosystem.sln
 
