@@ -11,6 +11,11 @@ LABEL_READY = "agent/ready"
 LABEL_IMPLEMENTING = "agent/implementing"
 LABEL_PR_OPEN = "agent/pr-open"
 LABEL_IMPLEMENT_FAILED = "agent/implementation-failed"
+LABEL_REVIEWING = "agent/reviewing"
+LABEL_APPROVED = "agent/approved"
+LABEL_CHANGES_REQUESTED = "agent/changes-requested"
+LABEL_CI_FAILED = "agent/ci-failed"
+LABEL_MERGED = "agent/merged"
 LABEL_NEEDS_HUMAN = "agent/needs-human"
 
 OUTCOME_LABELS = {
@@ -29,5 +34,10 @@ LABEL_DEFINITIONS = {
     LABEL_IMPLEMENTING: ("1d76db", "The workflow is implementing this issue on a branch"),
     LABEL_PR_OPEN: ("0e8a16", "The workflow opened a pull request for this issue"),
     LABEL_IMPLEMENT_FAILED: ("d93f0b", "Automated implementation failed"),
+    LABEL_REVIEWING: ("1d76db", "The workflow is reviewing this pull request"),
+    LABEL_APPROVED: ("0e8a16", "Independent reviewer approved this pull request"),
+    LABEL_CHANGES_REQUESTED: ("fbca04", "Independent reviewer requested changes"),
+    LABEL_CI_FAILED: ("d93f0b", "Required checks failed on this pull request"),
+    LABEL_MERGED: ("0e8a16", "The workflow merged this pull request"),
     LABEL_NEEDS_HUMAN: ("d93f0b", "Automated workflow stopped for human review"),
 }

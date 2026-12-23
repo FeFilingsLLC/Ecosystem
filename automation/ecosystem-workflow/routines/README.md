@@ -16,6 +16,12 @@ a routine is always `trigger: "on-demand"` so nothing fires on its own.
   (or `STATUS: BLOCKED`). The agent does not commit, push, or call GitHub; the
   controller validates paths, commits/pushes with the App token and opens the
   PR.
+- `ecosystem-pr-review.json` — Phase 3. The controller checks out the PR head
+  and passes PR/issue metadata plus the required check result to the
+  `architect` agent. It returns `ReviewResult` ending in `VERDICT: APPROVED` or
+  `VERDICT: CHANGES` and a `REVIEW:` comment; the controller posts the formal
+  review and merges only when policy, checks, reviewer approval and
+  `allow_merge` all permit.
 
 Validate and save a spec with the routine-authoring CLI on the target host
 (`routine.py check <spec>` then `routine.py save <spec>`). Saving creates a
