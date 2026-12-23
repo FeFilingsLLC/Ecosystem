@@ -187,8 +187,11 @@ jobs:
           actual=$(ls dist/*.deb | wc -l)
           [ "$actual" -eq "$expected" ] || { echo "expected $expected packages, found $actual"; exit 1; }
           echo "$expected packages present"
-          ( cd dist && sha256sum *.deb > SHA256SUMS )
-          cat dist/SHA256SUMS
+          # ⚠️ NOT `SHA256SUMS`: the bundle workflow owns that asset on the same release and runs concurrently.
+          # Both uploading the same name with --clobber made one checksum list erase the other, so the landing
+          # puller verified only whichever workflow finished last and skipped the other artifacts.
+          ( cd dist && sha256sum *.deb > SHA256SUMS.packages )
+          cat dist/SHA256SUMS.packages
 
       - name: Attach to the release
         env:
@@ -205,6 +208,6 @@ jobs:
               echo "::error::no release named '$TAG' — packages attach to a published release; create the release or run this from the release event"
               exit 1
           fi
-          gh release upload "$TAG" dist/*.deb dist/SHA256SUMS --clobber
+          gh release upload "$TAG" dist/*.deb dist/SHA256SUMS.packages --clobber
           gh release view "$TAG" --json assets \
              --jq '.assets[] | select(.name | endswith(".deb")) | "\(.name)  \(.size) bytes"'
