@@ -1,13 +1,13 @@
 # Automated improvement workflow
 
-**Status: Phase 3 PR review + policy-gated auto-merge.** This document
-describes the intended mechanism and states plainly which parts exist today.
-Implemented now: triage polling; implementation branches/PRs; independent PR
-review (`architect`) with formal review posting; and auto-merge for
-`agent/ready` PRs when the required `build` check is green, the reviewer
-approves, every changed path is inside the allowlist and merge is explicitly
-enabled (`allow_merge`). Protected or disallowed paths stop at `needs-human`.
-**Not yet implemented:** tagging/releasing and the EC2 release reconciler.
+**Status: Phase 4 release + EC2 deploy reconciler.** This document describes
+the intended mechanism and states plainly which parts exist today. Implemented
+now: triage polling; implementation branches/PRs; independent PR review and
+policy-gated auto-merge; release controller (next patch tag + GitHub release,
+wait for workflows/assets, verify the apt mirror delivery, wait for the EC2
+release file); and an idempotent EC2 deploy reconciler (compose pull/up health
+check, env tag pinning, rollback on failure). Protected paths still stop at
+`needs-human`; release/deploy run only when `allow_deploy` is enabled.
 
 ## Intended flow
 
@@ -70,7 +70,9 @@ invalid values are rejected at startup.
 | `repo_dir` | Local checkout agents read; prepared by the controller in later phases. |
 | `state_dir` | Controller state directory (`state.json`, lock file). |
 | `secrets_dir` | Host-only controller secrets directory. |
-| `runs_dir` | Routine Manager run records directory (read for tape results in later phases). |
+| `runs_dir` | Routine Manager run records directory (read for tape results). |
+| `compose_dir` | Compose project directory reconciled by the EC2 deploy helper. |
+| `release_file` | Marker file recording the deployed release version. |
 | `trigger_url` | Routine Manager trigger URL; **must be loopback HTTP** (`127.0.0.1`/`localhost`). |
 | `trigger_key_file` | Routine Manager trigger key file. |
 | `reviewer_login` | Expected GitHub login for `reviewer.token`. |
@@ -85,6 +87,7 @@ invalid values are rejected at startup.
 | `implement_max_attempts` | Maximum implementation attempts per issue. |
 | `review_routine_id` | Routine Manager id for PR review (default `ecosystem-pr-review`). |
 | `run_wait_seconds` | How long the poller waits for a triggered run to finish. |
+| `release_wait_seconds` | How long release verification may remain pending before `needs-human`. |
 | `poll_limit` | Maximum open issues fetched per poll (1–100). |
 | `allow_merge`, `allow_deploy`, `dry_run` | Phase flags; all default **off/safe** (`false`, `false`, `true`). |
 
@@ -113,7 +116,9 @@ them.
 | `triage.py` | Phase 1 poller: list open issues, trigger triage once per issue, parse `VERDICT`/`ASSESSMENT`, post one comment, apply `agent/triaged` + outcome label, retry up to the cap. |
 | `implementation.py` | Phase 2 poller: for `agent/ready` issues, prepare branch, trigger implement routine, check changed paths, commit/push with the App token and open a PR (`agent/pr-open`). |
 | `review.py` | Phase 3 poller: for agent PRs with a green required check, checkout the PR head, trigger the review routine, post the formal review, and merge only when approved, allowed by path policy and `allow_merge` is on. |
-| `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]` and `python3 -m ecosystem_workflow poll [--config PATH] [--dry-run]`. |
+| `release.py` | Phase 4 controller: for merged changes, cut the next patch tag/release, verify workflow runs/assets and apt delivery, then wait for the EC2 release marker. |
+| `deploy.py` | EC2 reconciler: pull/up the newest stable release, health check, pin `.env` TAG and `.release`, roll back on failure. |
+| `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]`, `poll [--config PATH] [--dry-run]`, and `deploy [--config PATH] [--tag TAG] [--dry-run]`. |
 
 ## Routines
 
@@ -156,7 +161,10 @@ PYTHONPATH=/opt/ecosystem-workflow python3 -m ecosystem_workflow poll \
 
 The systemd units in `automation/ecosystem-workflow/systemd/` run one poll
 every two minutes as an idempotent oneshot; they are installed on the controller
-host only after the routine is enabled and `dry_run` is turned off.
+host only after the routine is enabled and `dry_run` is turned off. The
+`ecosystem-release-deploy.timer` runs the reconciler every five minutes; it is
+enabled after `allow_deploy` is turned on and must run as a user in the docker
+group.
 
 ## Security and operational rules
 
