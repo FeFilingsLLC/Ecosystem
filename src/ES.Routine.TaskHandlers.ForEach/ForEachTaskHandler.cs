@@ -81,8 +81,8 @@ namespace ES.Routine.TaskHandlers.ForEachTask
         {
             { OVER_CLI_ARG, new List<TaskParameter>()
                 {
-                    TaskParameter.In(ITEMS_PARAM, "The items, comma-separated. One child run is started per item, "
-                                     + "so adding a host is one comma — not another task.",
+                    TaskParameter.Optional(ITEMS_PARAM, "The items, comma-separated. One child run is started per item, "
+                                     + "so adding a host is one comma — not another task. Give either this or EachItemsKey.",
                                      "host-a,host-b,host-c,host-d", TaskParameterKind.Text),
                     TaskParameter.Optional(ITEMS_KEY_PARAM, "Read the items from this run value instead of EachItems. "
                                            + "An empty value ends the run as skipped (nothing pending).",
