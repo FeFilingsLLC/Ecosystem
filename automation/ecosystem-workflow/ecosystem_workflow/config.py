@@ -48,6 +48,8 @@ class WorkflowConfig:
     poll_interval_seconds: int = 120
     triage_routine_id: str = "ecosystem-issue-triage"
     triage_max_attempts: int = 2
+    implement_routine_id: str = "ecosystem-issue-implement"
+    implement_max_attempts: int = 1
     run_wait_seconds: int = 600
     poll_limit: int = 50
     allow_merge: bool = False
@@ -79,6 +81,10 @@ class WorkflowConfig:
             raise ConfigError("triage_routine_id must be a non-empty string")
         if not isinstance(self.triage_max_attempts, int) or self.triage_max_attempts < 1:
             raise ConfigError("triage_max_attempts must be an integer >= 1")
+        if not isinstance(self.implement_routine_id, str) or not self.implement_routine_id.strip():
+            raise ConfigError("implement_routine_id must be a non-empty string")
+        if not isinstance(self.implement_max_attempts, int) or self.implement_max_attempts < 1:
+            raise ConfigError("implement_max_attempts must be an integer >= 1")
         if not isinstance(self.run_wait_seconds, int) or self.run_wait_seconds < 30:
             raise ConfigError("run_wait_seconds must be an integer >= 30")
         if not isinstance(self.poll_limit, int) or self.poll_limit < 1 or self.poll_limit > 100:

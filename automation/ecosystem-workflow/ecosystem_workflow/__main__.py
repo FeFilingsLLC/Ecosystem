@@ -70,22 +70,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report.get("ok") else 1
 
     if args.command == "poll":
+        from .implementation import ImplementationController
         from .triage import TriageController
 
+        dry = True if args.dry_run else None
         try:
-            report = TriageController(config).run(dry_run=True if args.dry_run else None)
+            report = {
+                "dry_run": config.dry_run if dry is None else dry,
+                "triage": TriageController(config).run(dry_run=dry),
+                "implementation": ImplementationController(config).run(dry_run=dry),
+            }
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"poll failed: {exc}", file=sys.stderr)
             return 1
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True))
         else:
-            print(
-                f"poll: dry_run={report.get('dry_run')} open={report.get('open_issues')} "
-                f"processed={len(report.get('processed') or [])}"
-            )
-            for item in report.get("processed") or []:
-                print(json.dumps(item, sort_keys=True))
+            for part in ("triage", "implementation"):
+                section = report[part]
+                print(
+                    f"{part}: dry_run={section.get('dry_run')} open={section.get('open_issues')} "
+                    f"processed={len(section.get('processed') or [])}"
+                )
+                for item in section.get("processed") or []:
+                    print(json.dumps(item, sort_keys=True))
         return 0
 
     return 2
