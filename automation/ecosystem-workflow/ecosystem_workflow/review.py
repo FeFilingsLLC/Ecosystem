@@ -326,6 +326,7 @@ class ReviewController:
                     else:
                         self._label(pr_number, [LABEL_CHANGES_REQUESTED])
                         entry["review_status"] = "changes_requested"
+                        entry["review_feedback"] = decision.review
                         self.store.save(state)
                         summary["processed"].append({"pr": pr_number, "action": "changes_requested"})
                 except Exception as exc:  # noqa: BLE001

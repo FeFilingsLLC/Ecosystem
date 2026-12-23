@@ -9,9 +9,11 @@ per-issue state.
 from __future__ import annotations
 
 import re
+import subprocess
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .config import WorkflowConfig
@@ -80,6 +82,25 @@ def build_issue_payload(issue: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def sync_repository(repo_dir: Path) -> None:
+    """Bring the shared checkout to origin/main before a triage agent reads it.
+
+    Triage runs against the host-side checkout mounted into the engine; without
+    this, it inspects whatever commit the last implementation/review left behind.
+    """
+    command = ["git", "-c", f"safe.directory={repo_dir}", "-C", str(repo_dir)]
+    for args in (
+        ["fetch", "origin", "--prune"],
+        ["checkout", "--force", "main"],
+        ["reset", "--hard", "origin/main"],
+        ["clean", "-fd"],
+    ):
+        result = subprocess.run([*command, *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()[:500]
+            raise TriageError(f"git {' '.join(args[:2])} failed: {detail}")
+
+
 def _issue_labels(issue: Mapping[str, Any]) -> set[str]:
     result: set[str] = set()
     for label in issue.get("labels") or []:
@@ -108,11 +129,13 @@ class TriageController:
         api: Callable[..., Any] = api_request,
         trigger: Callable[..., TriggerReply] = trigger_routine,
         wait: Callable[..., RunSnapshot] = wait_for_run,
+        sync: Callable[[Path], None] = sync_repository,
     ) -> None:
         self.config = config
         self.api = api
         self.trigger = trigger
         self.wait = wait
+        self.sync = sync
         self.store = StateStore(config.state_dir)
         self.token = load_reviewer_token(config.secrets_dir)
         self._ensured_labels: set[str] = set()
@@ -210,6 +233,8 @@ class TriageController:
         with self.store.lock():
             state = self.store.load()
             issues_state = state.setdefault("issues", {})
+            if not dry:
+                self.sync(self.config.repo_dir)
             response = self.api(
                 self.token,
                 "GET",

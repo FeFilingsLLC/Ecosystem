@@ -2,6 +2,7 @@ import unittest
 
 from ecosystem_workflow.implementation import (
     ImplementationError,
+    _issue_payload,
     parse_implementation_result,
 )
 
@@ -23,6 +24,18 @@ class ImplementationParsingTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(ImplementationError):
                     parse_implementation_result(text)
+
+
+    def test_review_feedback_is_passed_into_revision_payload(self):
+        payload = _issue_payload(
+            {"number": 5, "title": "Fix docs", "body": "body", "user": {"login": "alice"}, "labels": []},
+            {"triage_verdict": "CONFIRMED", "triage_assessment": "Triage text.", "review_feedback": "Fix the label wording."},
+            "agent/issue-5-2",
+        )
+        self.assertIn("Triage text.", payload["TriageAssessment"])
+        self.assertIn("Review feedback to address in this revision:", payload["TriageAssessment"])
+        self.assertIn("Fix the label wording.", payload["TriageAssessment"])
+        self.assertEqual(payload["BranchName"], "agent/issue-5-2")
 
 
 if __name__ == "__main__":
