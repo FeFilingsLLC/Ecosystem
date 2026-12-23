@@ -59,7 +59,7 @@ class ImplementationDecision:
     status: str
 
 
-_STATUS_RE = re.compile(r"(?im)^\s*STATUS\s*:\s*(READY-FOR-PR|BLOCKED)\b")
+_STATUS_RE = re.compile(r"(?im)\bSTATUS\s*:\s*(READY-FOR-PR|BLOCKED)\b")
 
 
 def parse_implementation_result(text: str) -> ImplementationDecision:
@@ -176,6 +176,17 @@ def _labels_of(issue: Mapping[str, Any]) -> set[str]:
 def _issue_payload(issue: Mapping[str, Any], entry: Mapping[str, Any], branch: str) -> dict[str, str]:
     author = issue.get("user") or {}
     labels = sorted(_labels_of(issue))
+    assessment = str(entry.get("triage_assessment") or "")
+    feedback = str(entry.get("review_feedback") or "").strip()
+    if feedback:
+        assessment = (
+            (assessment + "\n\n" if assessment else "")
+            + "Review feedback to address in this revision:\n" + feedback
+            + "\n\nApply the feedback above and still end your response with exactly these blocks:\n"
+            + "IMPLEMENTATION:\n<summary of files changed and why>\n"
+            + "TESTS:\n<commands actually run and results, or 'not run: reason'>\n"
+            + "STATUS: READY-FOR-PR"
+        )
     return {
         "IssueNumber": str(issue.get("number") or ""),
         "IssueTitle": str(issue.get("title") or ""),
@@ -184,7 +195,7 @@ def _issue_payload(issue: Mapping[str, Any], entry: Mapping[str, Any], branch: s
         "IssueLabels": ", ".join(labels),
         "IssueBody": str(issue.get("body") or ""),
         "TriageVerdict": str(entry.get("triage_verdict") or ""),
-        "TriageAssessment": str(entry.get("triage_assessment") or ""),
+        "TriageAssessment": assessment,
         "BranchName": branch,
     }
 
@@ -316,9 +327,20 @@ class ImplementationController:
 
         self._add_labels(number, [LABEL_PR_OPEN])
         self._comment(number, f"Automated implementation opened PR #{pr_number}: {pr_url}")
+
+        # A revision replaces the reviewed PR; close the superseded one so the
+        # review poller never sees two live PRs for the same issue.
+        previous_pr = entry.get("pr_number") if entry.get("review_status") == "changes_requested" else None
+        if previous_pr and str(previous_pr) != str(pr_number):
+            close_response = self.api(token, "PATCH", f"/repos/{self.config.repo}/pulls/{previous_pr}", {"state": "closed"})
+            if close_response.status in (200, 201):
+                entry["superseded_pr"] = previous_pr
+
         entry["implementation_status"] = "pr_open"
         entry["pr_number"] = pr_number
         entry["pr_url"] = pr_url
+        entry["review_status"] = "pending"
+        entry["review_feedback"] = ""
         entry["implementation_updated_at"] = datetime.now(timezone.utc).isoformat()
         self.store.save(state)
         return {"issue": number, "action": "pr_opened", "pr": pr_number, "branch": branch}
@@ -346,15 +368,21 @@ class ImplementationController:
                 labels = _labels_of(issue)
                 if LABEL_READY not in labels:
                     continue
-                if labels & {LABEL_IMPLEMENTING, LABEL_PR_OPEN, LABEL_IMPLEMENT_FAILED, LABEL_NEEDS_HUMAN}:
-                    continue
                 entry = issues_state.setdefault(number, {})
-                if entry.get("implementation_status") == "pr_open":
+                revising = entry.get("review_status") == "changes_requested"
+                if labels & {LABEL_IMPLEMENTING, LABEL_IMPLEMENT_FAILED, LABEL_NEEDS_HUMAN}:
+                    continue
+                if not revising and (LABEL_PR_OPEN in labels or entry.get("implementation_status") == "pr_open"):
                     continue
                 attempts = int(entry.get("implementation_attempts") or 0)
                 if attempts >= self.config.implement_max_attempts:
                     entry["implementation_status"] = "failed"
                     self.store.save(state)
+                    try:
+                        self._add_labels(number, [LABEL_NEEDS_HUMAN])
+                        self._comment(number, "Automated implementation reached its attempt cap; human review required.")
+                    except Exception:
+                        pass
                     continue
                 if dry:
                     summary["processed"].append({"issue": number, "action": "would_implement"})

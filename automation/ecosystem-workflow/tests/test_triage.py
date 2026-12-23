@@ -118,7 +118,7 @@ class TriageControllerTests(unittest.TestCase):
                 raw={},
             )
 
-        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=fake_wait)
+        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=fake_wait, sync=lambda _: None)
         summary = controller.run()
         self.assertEqual(summary["open_issues"], 1)
         self.assertEqual(summary["processed"][0]["action"], "triaged")
@@ -142,10 +142,34 @@ class TriageControllerTests(unittest.TestCase):
         def fake_wait(config, run_id):
             raise RoutineError("run failed")
 
-        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=fake_wait)
+        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=fake_wait, sync=lambda _: None)
         summary = controller.run()
         self.assertEqual(summary["processed"][0]["action"], "triage_failed")
         self.assertTrue(any(c[0] == "POST" and "/issues/12/labels" in c[1] for c in api.calls))
+
+    def test_syncs_repository_before_triage(self):
+        api = FakeApi()
+        events = []
+
+        def fake_sync(path):
+            events.append("sync")
+
+        def fake_trigger(*args, **kwargs):
+            events.append("trigger")
+            return TriggerReply(run_id="run-1", duplicate=False, raw={})
+
+        def fake_wait(config, run_id):
+            return RunSnapshot(
+                run_id=run_id,
+                state="done",
+                tape={"TriageResult": "VERDICT: CONFIRMED\nASSESSMENT:\nVerified."},
+                messages=(),
+                raw={},
+            )
+
+        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=fake_wait, sync=fake_sync)
+        controller.run()
+        self.assertEqual(events, ["sync", "trigger"])
 
     def test_dry_run_writes_nothing(self):
         api = FakeApi()
@@ -155,7 +179,7 @@ class TriageControllerTests(unittest.TestCase):
             called.append(True)
             raise AssertionError("must not trigger in dry run")
 
-        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=lambda *a, **k: None)
+        controller = TriageController(self.config, api=api, trigger=fake_trigger, wait=lambda *a, **k: None, sync=lambda _: None)
         summary = controller.run(dry_run=True)
         self.assertEqual(summary["processed"], [{"issue": "12", "action": "would_triage"}])
         self.assertEqual(called, [])
