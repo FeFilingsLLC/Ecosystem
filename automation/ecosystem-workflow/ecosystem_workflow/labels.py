@@ -16,6 +16,9 @@ LABEL_APPROVED = "agent/approved"
 LABEL_CHANGES_REQUESTED = "agent/changes-requested"
 LABEL_CI_FAILED = "agent/ci-failed"
 LABEL_MERGED = "agent/merged"
+LABEL_RELEASED = "agent/released"
+LABEL_DEPLOYED = "agent/deployed"
+LABEL_RELEASE_FAILED = "agent/release-failed"
 LABEL_NEEDS_HUMAN = "agent/needs-human"
 
 OUTCOME_LABELS = {
@@ -39,5 +42,8 @@ LABEL_DEFINITIONS = {
     LABEL_CHANGES_REQUESTED: ("fbca04", "Independent reviewer requested changes"),
     LABEL_CI_FAILED: ("d93f0b", "Required checks failed on this pull request"),
     LABEL_MERGED: ("0e8a16", "The workflow merged this pull request"),
+    LABEL_RELEASED: ("0e8a16", "The workflow cut a release for this issue"),
+    LABEL_DEPLOYED: ("0e8a16", "The release containing this change was deployed on EC2"),
+    LABEL_RELEASE_FAILED: ("d93f0b", "Automated release or deployment failed"),
     LABEL_NEEDS_HUMAN: ("d93f0b", "Automated workflow stopped for human review"),
 }

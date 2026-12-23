@@ -38,6 +38,8 @@ class WorkflowConfig:
     state_dir: Path = Path("/opt/ecosystem-workflow/state")
     secrets_dir: Path = Path("/opt/ecosystem-workflow/secrets")
     runs_dir: Path = Path("/opt/ecosystem/state/runs")
+    compose_dir: Path = Path("/opt/ecosystem")
+    release_file: Path = Path("/opt/ecosystem/.release")
     trigger_url: str = "http://127.0.0.1:59798"
     trigger_key_file: Path = Path("/opt/ecosystem-workflow/secrets/routine-trigger.key")
     reviewer_login: str = "FeFilings"
@@ -52,6 +54,7 @@ class WorkflowConfig:
     implement_max_attempts: int = 1
     review_routine_id: str = "ecosystem-pr-review"
     run_wait_seconds: int = 600
+    release_wait_seconds: int = 3600
     poll_limit: int = 50
     allow_merge: bool = False
     allow_deploy: bool = False
@@ -90,6 +93,8 @@ class WorkflowConfig:
             raise ConfigError("review_routine_id must be a non-empty string")
         if not isinstance(self.run_wait_seconds, int) or self.run_wait_seconds < 30:
             raise ConfigError("run_wait_seconds must be an integer >= 30")
+        if not isinstance(self.release_wait_seconds, int) or self.release_wait_seconds < 60:
+            raise ConfigError("release_wait_seconds must be an integer >= 60")
         if not isinstance(self.poll_limit, int) or self.poll_limit < 1 or self.poll_limit > 100:
             raise ConfigError("poll_limit must be an integer between 1 and 100")
 
@@ -108,7 +113,7 @@ class WorkflowConfig:
             raise ConfigError(f"unknown configuration key(s): {', '.join(unknown)}")
 
         values = dict(data)
-        for name in ("repo_dir", "state_dir", "secrets_dir", "runs_dir", "trigger_key_file"):
+        for name in ("repo_dir", "state_dir", "secrets_dir", "runs_dir", "trigger_key_file", "compose_dir", "release_file"):
             if name in values and not isinstance(values[name], (str, Path)):
                 raise ConfigError(f"{name} must be a path string")
             if name in values:

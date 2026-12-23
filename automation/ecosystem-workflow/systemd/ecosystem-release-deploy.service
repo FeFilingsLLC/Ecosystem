@@ -1,0 +1,16 @@
+[Unit]
+Description=Reconcile the Ecosystem EC2 stack to the newest stable release
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/ecosystem-workflow
+Environment=PYTHONPATH=/opt/ecosystem-workflow
+ExecStart=/usr/bin/python3 -m ecosystem_workflow deploy --config /opt/ecosystem-workflow/config.json
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=1200
