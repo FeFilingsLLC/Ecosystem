@@ -1,15 +1,14 @@
 # Automated improvement workflow
 
-**Status: Phase 1 triage poller.** This document describes the intended
-mechanism and states plainly which parts exist today. Implemented now:
-configuration, auto-merge path policy, locked JSON state store, GitHub
-App/reviewer credential loading, a `preflight` command, the issue-triage
-poller (poll open issues, trigger the on-demand triage routine, read the run
-tape, post one comment and apply triage labels, with per-issue state and
-retry caps), the `ecosystem-issue-triage` routine spec and systemd timer
-units. **Not yet implemented:** preparing branches or opening PRs, the
-PR-review step, merging/tagging/releasing, and the EC2 release reconciler.
-Those are later phases; do not enable merge/deploy flags expecting them to run.
+**Status: Phase 2 implementation/PR flow.** This document describes the
+intended mechanism and states plainly which parts exist today. Implemented
+now: triage polling and comments/labels, plus the implementer flow — on an
+issue labelled `agent/ready`, prepare a branch, run the on-demand
+implementation routine, validate changed paths against the allowlist,
+commit/push with the GitHub App, open a PR and label/comment the issue. Human
+review and merge are still required in this phase. **Not yet implemented:**
+the PR-review/analysis step, automatic merge, tagging/releasing, and the EC2
+release reconciler. Do not enable merge/deploy flags expecting them to run.
 
 ## Intended flow
 
@@ -83,6 +82,8 @@ invalid values are rejected at startup.
 | `poll_interval_seconds` | Poll cadence for the timer-based poller. |
 | `triage_routine_id` | Routine Manager id to trigger (default `ecosystem-issue-triage`). |
 | `triage_max_attempts` | Maximum triage attempts per issue before `agent/triage-failed`. |
+| `implement_routine_id` | Routine Manager id for implementation (default `ecosystem-issue-implement`). |
+| `implement_max_attempts` | Maximum implementation attempts per issue. |
 | `run_wait_seconds` | How long the poller waits for a triggered run to finish. |
 | `poll_limit` | Maximum open issues fetched per poll (1–100). |
 | `allow_merge`, `allow_deploy`, `dry_run` | Phase flags; all default **off/safe** (`false`, `false`, `true`). |
@@ -110,6 +111,7 @@ them.
 | `labels.py` | Issue labels the workflow applies and their definitions. |
 | `routine.py` | Trigger an on-demand routine on loopback, wait for its run file, read the run tape. |
 | `triage.py` | Phase 1 poller: list open issues, trigger triage once per issue, parse `VERDICT`/`ASSESSMENT`, post one comment, apply `agent/triaged` + outcome label, retry up to the cap. |
+| `implementation.py` | Phase 2 poller: for `agent/ready` issues, prepare branch, trigger implement routine, check changed paths, commit/push with the App token and open a PR (`agent/pr-open`). |
 | `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]` and `python3 -m ecosystem_workflow poll [--config PATH] [--dry-run]`. |
 
 ## Routines

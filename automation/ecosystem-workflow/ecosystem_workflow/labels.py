@@ -8,6 +8,9 @@ LABEL_NEEDS_INFO = "agent/needs-info"
 LABEL_DECLINED = "agent/declined"
 LABEL_TRIAGE_FAILED = "agent/triage-failed"
 LABEL_READY = "agent/ready"
+LABEL_IMPLEMENTING = "agent/implementing"
+LABEL_PR_OPEN = "agent/pr-open"
+LABEL_IMPLEMENT_FAILED = "agent/implementation-failed"
 LABEL_NEEDS_HUMAN = "agent/needs-human"
 
 OUTCOME_LABELS = {
@@ -23,5 +26,8 @@ LABEL_DEFINITIONS = {
     LABEL_DECLINED: ("d93f0b", "Triage found the issue invalid or not actionable"),
     LABEL_TRIAGE_FAILED: ("d93f0b", "Automated issue triage failed"),
     LABEL_READY: ("1d76db", "Maintainer authorized agent implementation"),
+    LABEL_IMPLEMENTING: ("1d76db", "The workflow is implementing this issue on a branch"),
+    LABEL_PR_OPEN: ("0e8a16", "The workflow opened a pull request for this issue"),
+    LABEL_IMPLEMENT_FAILED: ("d93f0b", "Automated implementation failed"),
     LABEL_NEEDS_HUMAN: ("d93f0b", "Automated workflow stopped for human review"),
 }

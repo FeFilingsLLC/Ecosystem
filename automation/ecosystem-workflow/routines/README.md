@@ -9,6 +9,13 @@ a routine is always `trigger: "on-demand"` so nothing fires on its own.
   `IssueBody`; the `coordinator` agent returns `TriageResult` ending in
   `VERDICT:` and `ASSESSMENT:` blocks. The agent has no GitHub credentials and
   makes no edits; the controller posts the comment and applies labels.
+- `ecosystem-issue-implement.json` — Phase 2. Triggered only for an issue
+  carrying `agent/ready`. The controller checks out `{BranchName}`, passes the
+  issue and triage assessment, and the `software-1` agent edits the working
+  tree and returns `ImplementationResult` ending in `STATUS: READY-FOR-PR`
+  (or `STATUS: BLOCKED`). The agent does not commit, push, or call GitHub; the
+  controller validates paths, commits/pushes with the App token and opens the
+  PR.
 
 Validate and save a spec with the routine-authoring CLI on the target host
 (`routine.py check <spec>` then `routine.py save <spec>`). Saving creates a
