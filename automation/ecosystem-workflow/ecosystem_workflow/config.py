@@ -39,13 +39,17 @@ class WorkflowConfig:
     secrets_dir: Path = Path("/opt/ecosystem-workflow/secrets")
     runs_dir: Path = Path("/opt/ecosystem/state/runs")
     trigger_url: str = "http://127.0.0.1:59798"
-    trigger_key_file: Path = Path("/opt/ecosystem/secrets/routine-trigger.key")
+    trigger_key_file: Path = Path("/opt/ecosystem-workflow/secrets/routine-trigger.key")
     reviewer_login: str = "FeFilings"
     implementer_slug: str = "ecosystemlander"
     auto_merge_allowlist: tuple[str, ...] = DEFAULT_AUTO_MERGE_ALLOWLIST
     protected_paths: tuple[str, ...] = DEFAULT_PROTECTED_PATHS
     max_implementation_rounds: int = 2
     poll_interval_seconds: int = 120
+    triage_routine_id: str = "ecosystem-issue-triage"
+    triage_max_attempts: int = 2
+    run_wait_seconds: int = 600
+    poll_limit: int = 50
     allow_merge: bool = False
     allow_deploy: bool = False
     dry_run: bool = True
@@ -71,6 +75,14 @@ class WorkflowConfig:
             raise ConfigError("max_implementation_rounds must be an integer >= 1")
         if not isinstance(self.poll_interval_seconds, int) or self.poll_interval_seconds < 15:
             raise ConfigError("poll_interval_seconds must be an integer >= 15")
+        if not isinstance(self.triage_routine_id, str) or not self.triage_routine_id.strip():
+            raise ConfigError("triage_routine_id must be a non-empty string")
+        if not isinstance(self.triage_max_attempts, int) or self.triage_max_attempts < 1:
+            raise ConfigError("triage_max_attempts must be an integer >= 1")
+        if not isinstance(self.run_wait_seconds, int) or self.run_wait_seconds < 30:
+            raise ConfigError("run_wait_seconds must be an integer >= 30")
+        if not isinstance(self.poll_limit, int) or self.poll_limit < 1 or self.poll_limit > 100:
+            raise ConfigError("poll_limit must be an integer between 1 and 100")
 
         for name in ("allow_merge", "allow_deploy", "dry_run"):
             if not isinstance(getattr(self, name), bool):

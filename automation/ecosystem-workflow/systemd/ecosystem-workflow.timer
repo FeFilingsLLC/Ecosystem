@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Ecosystem automated issue triage poller
+Requires=ecosystem-workflow.service
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=ecosystem-workflow.service
+
+[Install]
+WantedBy=timers.target

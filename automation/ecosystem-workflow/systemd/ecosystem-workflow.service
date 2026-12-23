@@ -1,0 +1,18 @@
+[Unit]
+Description=Ecosystem automated issue triage poller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/ecosystem-workflow
+Environment=PYTHONPATH=/opt/ecosystem-workflow
+ExecStart=/usr/bin/python3 -m ecosystem_workflow poll --config /opt/ecosystem-workflow/config.json
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# A triage run can review the repository and produce a comment; leave room for
+# a slow model call but not for an unbounded wait.
+TimeoutStartSec=1200
