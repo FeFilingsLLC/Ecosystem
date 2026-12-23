@@ -64,11 +64,23 @@ namespace ES.Routine.Interfaces
 
                 string name = text.Substring(open + 1, close - open - 1).Trim();
 
+                // A JSON document starts with an outer `{` whose first matching `}` can belong to a
+                // nested placeholder. A name holding quotes/colons/braces is not a placeholder: keep
+                // the brace as text and keep scanning, so `{TriageVerdict}` inside a JSON body is
+                // still found. Unknown simple names are left exactly as written.
+                if (!IsPlaceholderName(name))
+                {
+                    result.Append(text, index, open - index + 1);
+                    index = open + 1;
+
+                    continue;
+                }
+
                 result.Append(text, index, open - index);
 
                 string value = ReadValue(config, name);
 
-                if (name.Length > 0 && value != null)
+                if (value != null)
                 {
                     result.Append(transform == null ? value : transform(value));
                     replaced++;
@@ -86,6 +98,21 @@ namespace ES.Routine.Interfaces
                 Logging.Info($"{caller} used {replaced} value(s) from the run");
 
             return result.ToString();
+        }
+
+        /// <summary>A placeholder name is a simple tape key, not the text of a JSON object.</summary>
+        static bool IsPlaceholderName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+
+            foreach (char ch in name)
+            {
+                if (!(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' || ch == '.'))
+                    return false;
+            }
+
+            return true;
         }
 
         /// <summary>Escape a value for use inside a JSON string (without the surrounding quotes).</summary>

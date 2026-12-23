@@ -33,7 +33,7 @@
       "command": "ForEach Over",
       "params": {
         "EachItemsKey": "PendingIssues",
-        "EachRoutine": "ecosystem-issue-triage-one",
+        "EachRoutine": "Ecosystem issue triage one",
         "EachCarry": "IssueNumber",
         "EachResultKey": "TriageResult",
         "EachMax": "10"
