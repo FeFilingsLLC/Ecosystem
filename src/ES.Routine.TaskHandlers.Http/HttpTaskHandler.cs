@@ -56,6 +56,7 @@ namespace ES.Routine.TaskHandlers.HttpTask
         const string PATH_PARAM = "HttpPath";
         const string METHOD_PARAM = "HttpMethod";
         const string BODY_PARAM = "HttpBody";
+        const string BODY_MODE_PARAM = "HttpBodyMode";
         const string HEADERS_PARAM = "HttpHeaders";
         const string TIMEOUT_PARAM = "HttpTimeoutSeconds";
         const string OUTPUT_KEY_PARAM = "HttpOutputKey";
@@ -74,6 +75,10 @@ namespace ES.Routine.TaskHandlers.HttpTask
         /// this handler's own config, which is where their addresses and credentials live.</summary>
         public const string TARGETS_SOURCE = "httptargets";
         public const string METHODS_SOURCE = "httpmethods";
+        public const string BODY_MODES_SOURCE = "httpbodymodes";
+
+        const string BODY_MODE_RAW = "raw";
+        const string BODY_MODE_JSON = "json";
 
         const string CONFIG_FILE_NAME = "HttpTaskHandlerConfig.cfg";
 
@@ -141,6 +146,7 @@ namespace ES.Routine.TaskHandlers.HttpTask
                                            TaskParameterKind.Choice, METHODS_SOURCE),
                     TaskParameter.Optional(BODY_PARAM, "The request body, as JSON. Sent as application/json.",
                                            "{\"columnId\":2,\"title\":\"Nightly check\"}"),
+                    TaskParameter.Optional(BODY_MODE_PARAM, "How values in the body are substituted: raw, or json (escape substituted values inside a JSON template).", BODY_MODE_RAW, TaskParameterKind.Choice, BODY_MODES_SOURCE),
                     TaskParameter.Optional(HEADERS_PARAM, "Extra headers for this call, as Name: value pairs "
                                            + "separated by semicolons.", "X-Board-Request: 1"),
                     TaskParameter.Optional(TIMEOUT_PARAM, "How long to wait for an answer. 30 seconds by default, "
@@ -210,6 +216,8 @@ namespace ES.Routine.TaskHandlers.HttpTask
                 if (string.IsNullOrWhiteSpace(path))
                     return Refuse(config, $"{PATH_PARAM} is required and was empty");
 
+                path = RoutineTape.Substitute(path, config, TASK_COMMAND_ID);
+
                 // ⚠️ The target owns the origin: a routine may choose a PATH, never a destination.
                 if (path.Contains("://"))
                     return Refuse(config, $"{PATH_PARAM} [{path}] looks like a whole URL. Give a path — "
@@ -230,6 +238,19 @@ namespace ES.Routine.TaskHandlers.HttpTask
                 // routine looks like it ran and did nothing.
                 if (!sending && !string.IsNullOrWhiteSpace(body))
                     return Refuse(config, $"{GET_CLI_ARG} does not send a body; use {SEND_CLI_ARG}.");
+
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    string bodyMode = ReadOrKeep(ReadValue(config, BODY_MODE_PARAM), BODY_MODE_RAW).Trim();
+
+                    if (string.Equals(bodyMode, BODY_MODE_JSON, StringComparison.OrdinalIgnoreCase))
+                        body = RoutineTape.SubstituteJson(body, config, TASK_COMMAND_ID);
+                    else if (string.Equals(bodyMode, BODY_MODE_RAW, StringComparison.OrdinalIgnoreCase)
+                             || bodyMode.Length == 0)
+                        body = RoutineTape.Substitute(body, config, TASK_COMMAND_ID);
+                    else
+                        return Refuse(config, $"{BODY_MODE_PARAM} [{bodyMode}] is not a mode this handler knows. Use {BODY_MODE_RAW} or {BODY_MODE_JSON}.");
+                }
 
                 if (!TryBuildHeaders(config, targetName, out List<string> headers, out string headerError))
                     return Refuse(config, headerError);
@@ -510,12 +531,17 @@ namespace ES.Routine.TaskHandlers.HttpTask
             error = string.Empty;
 
             if (_targetHeaders.TryGetValue(targetName, out List<string> configured))
-                headers.AddRange(configured);
+            {
+                foreach (string header in configured)
+                    headers.Add(RoutineTape.Substitute(header, config, TASK_COMMAND_ID));
+            }
 
             string extra = ReadValue(config, HEADERS_PARAM);
 
             if (!string.IsNullOrWhiteSpace(extra))
             {
+                extra = RoutineTape.Substitute(extra, config, TASK_COMMAND_ID);
+
                 foreach (string header in extra.Split(';'))
                 {
                     if (string.IsNullOrWhiteSpace(header))

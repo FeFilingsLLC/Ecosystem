@@ -24,6 +24,16 @@ namespace ES.Routine.Interfaces
         /// labels the log line, so a run's transcript says which step used the values.
         /// </summary>
         public static string Substitute(string text, Configuration config, string caller)
+            => SubstituteCore(text, config, caller, null);
+
+        /// <summary>
+        /// Substitute like <see cref="Substitute"/>, but JSON-escape every substituted value so an agent's
+        /// prose can be placed inside a JSON string template without breaking the document.
+        /// </summary>
+        public static string SubstituteJson(string text, Configuration config, string caller)
+            => SubstituteCore(text, config, caller, EscapeJson);
+
+        static string SubstituteCore(string text, Configuration config, string caller, Func<string, string> transform)
         {
             if (string.IsNullOrEmpty(text) || text.IndexOf('{') < 0 || config == null || config.Pairs == null)
                 return text;
@@ -60,7 +70,7 @@ namespace ES.Routine.Interfaces
 
                 if (name.Length > 0 && value != null)
                 {
-                    result.Append(value);
+                    result.Append(transform == null ? value : transform(value));
                     replaced++;
                 }
                 else
@@ -76,6 +86,37 @@ namespace ES.Routine.Interfaces
                 Logging.Info($"{caller} used {replaced} value(s) from the run");
 
             return result.ToString();
+        }
+
+        /// <summary>Escape a value for use inside a JSON string (without the surrounding quotes).</summary>
+        static string EscapeJson(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return string.Empty;
+
+            StringBuilder escaped = new StringBuilder(value.Length + 16);
+
+            foreach (char ch in value)
+            {
+                switch (ch)
+                {
+                    case '\\': escaped.Append("\\\\"); break;
+                    case '"': escaped.Append("\\\""); break;
+                    case '\n': escaped.Append("\\n"); break;
+                    case '\r': escaped.Append("\\r"); break;
+                    case '\t': escaped.Append("\\t"); break;
+                    case '\b': escaped.Append("\\b"); break;
+                    case '\f': escaped.Append("\\f"); break;
+                    default:
+                        if (ch < ' ')
+                            escaped.Append("\\u").Append(((int)ch).ToString("x4"));
+                        else
+                            escaped.Append(ch);
+                        break;
+                }
+            }
+
+            return escaped.ToString();
         }
 
         /// <summary>

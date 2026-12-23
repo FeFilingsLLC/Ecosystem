@@ -1,14 +1,21 @@
 # Workflow routines
 
-These JSON files are specs for the routine-authoring compiler, not stored
-routines. A controller triggers the resulting routines with a flat payload;
-a routine is always `trigger: "on-demand"` so nothing fires on its own.
+These JSON files are specs for the routine-authoring compiler. The intake
+routine runs on the Routine Manager's cron; the agent routines are triggered
+on demand by the intake or by a controller payload.
 
-- `ecosystem-issue-triage.json` — Phase 1. The controller supplies
-  `IssueNumber`, `IssueTitle`, `IssueAuthor`, `IssueUrl`, `IssueLabels` and
-  `IssueBody`; the `coordinator` agent returns `TriageResult` ending in
-  `VERDICT:` and `ASSESSMENT:` blocks. The agent has no GitHub credentials and
-  makes no edits; the controller posts the comment and applies labels.
+- `ecosystem-issue-intake.json` — scheduled every 2 minutes. Syncs the shared
+  checkout to `origin/main`, queries GitHub for open issues without
+  `agent/triaged` (and without `agent/triage-failed` / `agent/needs-human`),
+  extracts the issue numbers, and fans out `ecosystem-issue-triage-one` with
+  `EachItemsKey=PendingIssues`.
+- `ecosystem-issue-triage-one.json` — per-issue child. Fetches the issue JSON,
+  extracts fields/labels, runs the `coordinator` agent, validates the outcome
+  label, posts the triage comment and applies `agent/triaged` + the outcome
+  label. No agent receives a GitHub credential; the `Http` handler uses the
+  configured `github` target token file.
+- `ecosystem-issue-triage.json` — the original controller-triggered routine
+  retained for the host poller until the routine-owned path is verified.
 - `ecosystem-issue-implement.json` — Phase 2. Triggered only for an issue
   carrying `agent/ready`. The controller checks out `{BranchName}`, passes the
   issue and triage assessment, and the `software-1` agent edits the working

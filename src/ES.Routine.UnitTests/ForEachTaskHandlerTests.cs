@@ -23,6 +23,24 @@ namespace ES.Routine.UnitTests
         // ---- what the runner needs ----------------------------------------------
 
         [Fact]
+        public void Items_can_come_from_a_run_value_and_an_empty_list_skips()
+        {
+            Configuration tape = Tape("EachItemsKey", "PendingIssues", "PendingIssues", "56,57", "EachRoutine", "R");
+            Assert.True(Handler.ExecuteTask("ForEach Over", tape));
+            Assert.Equal("2", Value(tape, FanOutTape.COUNT_KEY));
+            Assert.True(Handler.TryGetChildren("ForEach Over", tape, out IList<RoutineDispatchRequest> children));
+            Assert.Equal(2, children.Count);
+            Assert.Equal("56", RunTape.Get(children[0].Payload, "Item"));
+
+            Configuration empty = Tape("EachItemsKey", "PendingIssues", "PendingIssues", "", "EachRoutine", "R");
+            Assert.True(Handler.ExecuteTask("ForEach Over", empty));
+            Assert.Equal("0", Value(empty, FanOutTape.COUNT_KEY));
+            Assert.True(Handler.TryGetSkip("ForEach Over", empty, out string note));
+            Assert.Contains("nothing pending", note);
+            Assert.False(Handler.TryGetChildren("ForEach Over", empty, out _));
+        }
+
+        [Fact]
         public void It_records_what_the_runner_needs_to_start_and_join()
         {
             Configuration tape = Tape("EachItems", "a,b,c", "EachRoutine", "KB Verify One Host",
@@ -206,7 +224,7 @@ namespace ES.Routine.UnitTests
         {
             IList<TaskParameter> declared = Handler.ParametersForCliArg["Over"];
 
-            Assert.Equal(new[] { "EachItems", "EachRoutine", "EachCarry", "EachResultKey", "EachMax",
+            Assert.Equal(new[] { "EachItems", "EachItemsKey", "EachRoutine", "EachCarry", "EachResultKey", "EachMax",
                                  "EachOnFailure" },
                          declared.Where(p => p.Direction != TaskParameterDirection.Out).Select(p => p.Name));
 
