@@ -16,6 +16,7 @@
   "triage_max_attempts": 2,
   "implement_routine_id": "ecosystem-issue-implement",
   "implement_max_attempts": 1,
+  "review_routine_id": "ecosystem-pr-review",
   "run_wait_seconds": 600,
   "poll_limit": 50,
   "allow_merge": false,
