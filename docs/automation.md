@@ -116,7 +116,7 @@ them.
 | `triage.py` | Phase 1 poller: list open issues, trigger triage once per issue, parse `VERDICT`/`ASSESSMENT`, post one comment, apply `agent/triaged` + outcome label, retry up to the cap. |
 | `implementation.py` | Phase 2 poller: for `agent/ready` issues, prepare branch, trigger implement routine, check changed paths, commit/push with the App token and open a PR (`agent/pr-open`). |
 | `review.py` | Phase 3 poller: for agent PRs with a green required check, checkout the PR head, trigger the review routine, post the formal review, and merge only when approved, allowed by path policy and `allow_merge` is on. |
-| `release.py` | Phase 4 controller: for merged changes, cut the next patch tag/release, verify workflow runs/assets and apt delivery, then wait for the EC2 release marker. |
+| `release.py` | Phase 4 controller: for merged changes, create the next patch tag, wait for the `images` workflow, publish the GitHub release, verify `bundle`/`packages` assets and apt delivery, then wait for the EC2 release marker. |
 | `deploy.py` | EC2 reconciler: pull/up the newest stable release, health check, pin `.env` TAG and `.release`, roll back on failure. |
 | `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]`, `poll [--config PATH] [--dry-run]`, and `deploy [--config PATH] [--tag TAG] [--dry-run]`. |
 

@@ -82,7 +82,7 @@ class ReleaseController:
         response = self.api(self.token, "GET", f"/repos/{self.config.repo}/releases/tags/{tag}")
         return response.status == 200
 
-    def _create_release(self, number: str, entry: dict[str, Any], state: dict[str, Any]) -> str:
+    def _create_tag(self, number: str, entry: dict[str, Any], state: dict[str, Any]) -> str:
         ref = self.api(self.token, "GET", f"/repos/{self.config.repo}/git/ref/heads/main")
         if ref.status != 200 or not isinstance(ref.data, dict):
             raise ReleaseError(f"cannot read main ref: HTTP {ref.status}")
@@ -90,13 +90,23 @@ class ReleaseController:
         if not main_sha:
             raise ReleaseError("main ref has no sha")
         tag = self._next_tag(self._latest_release_tag())
+        tag_ref = self.api(
+            self.token, "POST", f"/repos/{self.config.repo}/git/refs",
+            {"ref": f"refs/tags/{tag}", "sha": main_sha},
+        )
+        if tag_ref.status not in (201, 200, 422):
+            raise ReleaseError(f"tag {tag} failed: HTTP {tag_ref.status}")
+        entry["release_tag"] = tag
+        entry["release_sha"] = main_sha
+        entry["release_created_at"] = datetime.now(timezone.utc).isoformat()
+        entry["release_status"] = "waiting_images"
+        self.store.save(state)
+        return tag
+
+    def _create_github_release(self, number: str, entry: dict[str, Any], state: dict[str, Any]) -> str:
+        tag = str(entry["release_tag"])
+        main_sha = str(entry["release_sha"])
         if not self._release_exists(tag):
-            tag_ref = self.api(
-                self.token, "POST", f"/repos/{self.config.repo}/git/refs",
-                {"ref": f"refs/tags/{tag}", "sha": main_sha},
-            )
-            if tag_ref.status not in (201, 200, 422):
-                raise ReleaseError(f"tag {tag} failed: HTTP {tag_ref.status}")
             body = f"Automated release for issue #{number}.\n\nMerged on main at `{main_sha}`."
             release = self.api(
                 self.token, "POST", f"/repos/{self.config.repo}/releases",
@@ -109,8 +119,6 @@ class ReleaseController:
         else:
             existing = self.api(self.token, "GET", f"/repos/{self.config.repo}/releases/tags/{tag}")
             release_url = existing.data.get("html_url") if isinstance(existing.data, dict) else None
-        entry["release_tag"] = tag
-        entry["release_sha"] = main_sha
         entry["release_url"] = release_url
         entry["release_created_at"] = datetime.now(timezone.utc).isoformat()
         entry["release_status"] = "waiting_workflows"
@@ -124,42 +132,50 @@ class ReleaseController:
         except Exception:
             return None
 
-    def _workflow_state(self, tag: str, sha: str, created_at: str) -> tuple[str, str]:
+    def _workflow_run_state(
+        self, workflow: str, event: str, tag: str, sha: str, created_at: str, branch_required: bool
+    ) -> tuple[str, str]:
         created = self._parse_time(created_at)
-        for workflow, expected_event in (
-            ("images.yml", "push"),
-            ("bundle.yml", "release"),
-            ("packages.yml", "release"),
-        ):
-            response = self.api(
-                self.token, "GET",
-                f"/repos/{self.config.repo}/actions/workflows/{workflow}/runs?per_page=50",
-            )
-            if response.status != 200 or not isinstance(response.data, dict):
-                return "waiting", f"{workflow} runs unavailable"
-            runs = [r for r in response.data.get("workflow_runs", []) if isinstance(r, dict)]
-            matching = []
-            for run in runs:
-                if str(run.get("event") or "").lower() != expected_event:
-                    continue
-                if sha and str(run.get("head_sha") or "") != sha:
-                    continue
-                if workflow == "images.yml" and str(run.get("head_branch") or "") != tag:
-                    continue
-                run_created = self._parse_time(run.get("created_at"))
-                if created and run_created and run_created < created:
-                    continue
-                matching.append(run)
-            if not matching:
-                return "waiting", f"{workflow} run not found"
-            run = max(matching, key=lambda r: str(r.get("created_at") or ""))
-            status = str(run.get("status") or "").lower()
-            conclusion = str(run.get("conclusion") or "").lower()
-            if status != "completed":
-                return "waiting", f"{workflow} is {status}"
-            if conclusion != "success":
-                return "failed", f"{workflow} concluded {conclusion}"
-        return "success", "all three workflows succeeded"
+        response = self.api(
+            self.token, "GET",
+            f"/repos/{self.config.repo}/actions/workflows/{workflow}/runs?per_page=50",
+        )
+        if response.status != 200 or not isinstance(response.data, dict):
+            return "waiting", f"{workflow} runs unavailable"
+        matching = []
+        for run in response.data.get("workflow_runs", []):
+            if not isinstance(run, dict):
+                continue
+            if str(run.get("event") or "").lower() != event:
+                continue
+            if sha and str(run.get("head_sha") or "") != sha:
+                continue
+            if branch_required and str(run.get("head_branch") or "") != tag:
+                continue
+            run_created = self._parse_time(run.get("created_at"))
+            if created and run_created and run_created < created:
+                continue
+            matching.append(run)
+        if not matching:
+            return "waiting", f"{workflow} run not found"
+        run = max(matching, key=lambda r: str(r.get("created_at") or ""))
+        status = str(run.get("status") or "").lower()
+        conclusion = str(run.get("conclusion") or "").lower()
+        if status != "completed":
+            return "waiting", f"{workflow} is {status}"
+        if conclusion != "success":
+            return "failed", f"{workflow} concluded {conclusion}"
+        return "success", f"{workflow} succeeded"
+
+    def _images_state(self, tag: str, sha: str, created_at: str) -> tuple[str, str]:
+        return self._workflow_run_state("images.yml", "push", tag, sha, created_at, True)
+
+    def _workflow_state(self, tag: str, sha: str, created_at: str) -> tuple[str, str]:
+        for workflow in ("bundle.yml", "packages.yml"):
+            state, detail = self._workflow_run_state(workflow, "release", tag, sha, created_at, False)
+            if state != "success":
+                return state, detail
+        return "success", "bundle and packages succeeded"
 
     def _assets_ok(self, tag: str) -> tuple[bool, str]:
         response = self.api(self.token, "GET", f"/repos/{self.config.repo}/releases/tags/{tag}")
@@ -241,13 +257,25 @@ class ReleaseController:
                     continue
                 try:
                     if not entry.get("release_tag"):
-                        tag = self._create_release(number, entry, state)
-                        summary["processed"].append({"issue": number, "action": "release_created", "tag": tag})
+                        tag = self._create_tag(number, entry, state)
+                        summary["processed"].append({"issue": number, "action": "tag_created", "tag": tag})
                         continue
                     tag = str(entry["release_tag"])
                     if self._timed_out(entry, self.config.release_wait_seconds):
                         self._fail(number, entry, state, f"release {tag} timed out in state {status}")
                         summary["processed"].append({"issue": number, "action": "release_failed", "tag": tag, "error": "timeout"})
+                        continue
+                    if status == "waiting_images":
+                        workflow_state, detail = self._images_state(tag, str(entry.get("release_sha") or ""), str(entry.get("release_created_at") or ""))
+                        if workflow_state == "waiting":
+                            summary["processed"].append({"issue": number, "action": "waiting_images", "tag": tag, "detail": detail})
+                            continue
+                        if workflow_state == "failed":
+                            self._fail(number, entry, state, detail)
+                            summary["processed"].append({"issue": number, "action": "release_failed", "tag": tag, "error": detail})
+                            continue
+                        self._create_github_release(number, entry, state)
+                        summary["processed"].append({"issue": number, "action": "release_created", "tag": tag})
                         continue
                     if status == "waiting_workflows":
                         workflow_state, detail = self._workflow_state(tag, str(entry.get("release_sha") or ""), str(entry.get("release_created_at") or ""))
