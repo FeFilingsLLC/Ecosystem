@@ -30,6 +30,56 @@ hold no GitHub token, and their credentials mount never contains the controller
 secrets. Public issue and PR text is untrusted input and is framed as data in
 routine prompts.
 
+## Collaborator flow
+
+The path a reported problem takes to a running release. Step 3 is the only step
+that needs a human; the rest is the controller.
+
+1. A collaborator opens a detailed issue: title, reproduction or evidence,
+   expected behavior and acceptance criteria. Triage self-skips any issue that
+   already carries an `agent/` label, so a manually-labelled issue is left to the
+   maintainers.
+2. The triage controller lists the open issues, triggers the
+   `ecosystem-issue-triage` routine, posts one comment with the verdict and
+   assessment, applies `agent/triaged` plus the outcome label (`agent/confirmed`,
+   `agent/needs-info` or `agent/declined`), and stops at `agent/triage-failed`
+   after `triage_max_attempts` attempts.
+3. A maintainer reviews that result and applies `agent/ready`. The gate is
+   deliberate and required on both sides: the implement controller skips any
+   issue without it, and the review controller re-checks it before merging. The
+   controller never applies it itself.
+4. The implement controller prepares an `agent/issue-<n>` branch (a retry, or a
+   branch that already exists, becomes `agent/issue-<n>-<attempt>`), triggers
+   the `ecosystem-issue-implement` routine, checks the changed paths against the
+   `## Auto-merge path policy` rules below, commits and pushes with the App
+   installation token, opens a pull request and applies `agent/pr-open`.
+5. The review controller waits for the required check literally named `build`,
+   checks out the pull request head, triggers the `ecosystem-pr-review` routine
+   and posts the review from the separate reviewer identity. It squash-merges
+   only when the review approves, every changed path is allowed by the policy
+   below, `allow_merge` is on and `agent/ready` is still present; the merged
+   pull request then carries `agent/merged`.
+6. The release controller cuts the next patch tag, waits for the `images`
+   workflow, publishes the GitHub release, verifies the `bundle`/`packages`
+   assets including `SHA256SUMS.packages`, and probes
+   `https://fefilings.com/apt/dists/stable/main/binary-amd64/Packages` to
+   confirm the apt mirror serves the tag. It applies `agent/released` once that
+   delivery check passes.
+7. The deploy reconciler pulls up the newest stable release, health-checks the
+   required containers, pins the `.env` TAG and writes the `.release` marker,
+   rolling back on failure. It never writes to GitHub: the release controller
+   reads the marker and is what applies `agent/deployed`. The landing host
+   pulls the new packages itself; the apt probe in step 6 is the delivery check
+   this document can make.
+
+Steps 2, 4, 5 and 6 are the triage, implementation, review and release
+controllers that one `poll` invocation runs in order, driven by
+`ecosystem-workflow.timer` every two minutes; the reconciler is the separate
+`ecosystem-release-deploy.timer` every five minutes. An invocation advances an
+issue by at most one stage: each handler stops as soon as it has tagged an
+issue, opened a pull request or merged one, so an issue collects its labels
+over several polls rather than in a single pass.
+
 ## Trust boundary and credentials
 
 The controller keeps its secrets outside the engine's mount, typically in a
@@ -129,8 +179,9 @@ owner. The triage spec (`ecosystem-issue-triage`) receives a flat payload
 `IssueBody`), runs the read-only `coordinator` agent, and returns
 `TriageResult` ending with `VERDICT:` and `ASSESSMENT:` blocks. The agent never
 edits files and never calls GitHub; the controller posts the comment and applies
-labels. Implement and review specs are added in later phases together with
-their controller handlers.
+labels. The implement spec (`ecosystem-issue-implement`) and the review spec
+(`ecosystem-pr-review`) return structured results the same way; their controller
+handlers (`implementation.py`, `review.py`) are implemented.
 
 Before enabling any routine, validate its spec with the routine-authoring CLI
 (`routine.py check <spec>`) and make sure the controller safety checks and
