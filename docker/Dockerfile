@@ -174,7 +174,8 @@ RUN set -eux; \
 
 # JDK 21 (Temurin), as the engine's JAVA_HOME points at /opt/tools/jdk.
 RUN set -eux; \
-    curl -fsSL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk.tar.gz; \
+    # Pin the Temurin 21 release asset: the Adoptium API redirect started answering 403 from CI.
+    curl -fsSL "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz" -o /tmp/jdk.tar.gz; \
     tar xzf /tmp/jdk.tar.gz -C /dist/jdk --strip-components=1; \
     rm /tmp/jdk.tar.gz /tmp/node.tar.xz; \
     /dist/jdk/bin/java -version; \
