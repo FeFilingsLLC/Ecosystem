@@ -249,11 +249,21 @@ namespace ES.Routine.TaskHandlers.JsonTask
                     int firstLine = json.IndexOf('\n');
                     if (firstLine >= 0)
                         json = json.Substring(firstLine + 1);
+                    else if (json.Length > 3)
+                        json = json.Substring(3);
 
                     json = json.TrimEnd();
                     if (json.EndsWith("```", StringComparison.Ordinal))
                         json = json.Substring(0, json.Length - 3).TrimEnd();
                 }
+
+                if (TryParseElement(json, out root))
+                    return true;
+
+                // An agent can put a few lines of prose BEFORE the JSON even when the prompt asks
+                // for JSON only. Find the largest valid JSON object or array in the text.
+                if (TryExtractJson(json, out root))
+                    return true;
 
                 using (JsonDocument document = JsonDocument.Parse(json))
                 {
@@ -268,9 +278,60 @@ namespace ES.Routine.TaskHandlers.JsonTask
             }
         }
 
+        static bool TryParseElement(string json, out JsonElement root)
+        {
+            root = default;
+
+            try
+            {
+                using (JsonDocument document = JsonDocument.Parse(json))
+                {
+                    root = document.RootElement.Clone();
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        static bool TryExtractJson(string text, out JsonElement root)
+        {
+            root = default;
+            int bestLength = 0;
+
+            for (int start = 0; start < text.Length; start++)
+            {
+                char open = text[start];
+                if (open != '{' && open != '[')
+                    continue;
+
+                char close = open == '{' ? '}' : ']';
+                int end = text.LastIndexOf(close);
+                if (end <= start)
+                    continue;
+
+                int length = end - start + 1;
+                if (length <= bestLength)
+                    continue;
+
+                if (TryParseElement(text.Substring(start, length), out JsonElement candidate))
+                {
+                    root = candidate;
+                    bestLength = length;
+                }
+            }
+
+            return bestLength > 0;
+        }
+
         static bool TryNavigate(JsonElement element, string path, out JsonElement found)
         {
             found = element;
+
+            if (string.IsNullOrWhiteSpace(path) || path.Trim() == "." || path.Trim() == "$")
+                return true;
 
             foreach (string rawPart in path.Split('.'))
             {
@@ -296,6 +357,8 @@ namespace ES.Routine.TaskHandlers.JsonTask
                     string inner = part.Substring(bracket + 1, part.Length - bracket - 2);
                     if (!int.TryParse(inner, out int index))
                         return false;
+                    if (index < 0)
+                        index = found.GetArrayLength() + index;
                     if (found.ValueKind != JsonValueKind.Array || index < 0 || index >= found.GetArrayLength())
                         return false;
 

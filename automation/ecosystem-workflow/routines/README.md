@@ -1,19 +1,30 @@
 # Workflow routines
 
-These JSON files are specs for the routine-authoring compiler. The intake
-routine runs on the Routine Manager's cron; the agent routines are triggered
-on demand by the intake or by a controller payload.
+These JSON files are specs for the routine-authoring compiler. The intake routine runs on the Routine Manager's cron; the triage and
+implementation child routines are triggered on demand by the intake (or by a
+controller payload for the retained host-side specs).
 
 - `ecosystem-issue-intake.json` — scheduled every 2 minutes. Syncs the shared
   checkout to `origin/main`, queries GitHub for open issues without
   `agent/triaged` (and without `agent/triage-failed` / `agent/needs-human`),
   extracts the issue numbers, and fans out `ecosystem-issue-triage-one` with
-  `EachItemsKey=PendingIssues`.
+  `EachItemsKey=PendingIssues` and `EachEmpty=Continue`. After that child batch
+  finishes, the same tick searches for one ready, unimplemented issue and fans
+  out `ecosystem-issue-implement-one` (`EachEmpty=Continue`, `EachMax=1`) so
+  repository writes stay serialized.
 - `ecosystem-issue-triage-one.json` — per-issue child. Fetches the issue JSON,
   extracts fields/labels, runs the `coordinator` agent, validates the outcome
   label, posts the triage comment and applies `agent/triaged` + the outcome
   label. No agent receives a GitHub credential; the `Http` handler uses the
   configured `github` target token file.
+- `ecosystem-issue-implement-one.json` — per-issue implementation child. Runs
+  only after a maintainer applies `agent/ready`. It checks out
+  `agent/issue-<n>` from `origin/main`, fetches the issue and comments, runs the
+  `software-1` implementer agent, enforces the `STATUS: READY-FOR-PR` gate and
+  the `src/`, `tests/`, `docs/` path allowlist, commits and pushes the branch
+  with the GitHub App identity (`githubapp` Http target and Git App auth), opens
+  the pull request, and posts the PR link + `agent/pr-open` label. Review and
+  merge remain host-side for now.
 - `ecosystem-issue-triage.json` — the original controller-triggered routine
   retained for the host poller until the routine-owned path is verified.
 - `ecosystem-issue-implement.json` — Phase 2. Triggered only for an issue

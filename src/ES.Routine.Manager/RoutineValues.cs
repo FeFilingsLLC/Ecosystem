@@ -66,6 +66,10 @@ namespace ES.Routine.Manager
                     new List<string>() { "Continue", "Stop" }
                 },
                 {
+                    "eachempty",
+                    new List<string>() { "Skip", "Continue" }
+                },
+                {
                     "httpmethods",
                     new List<string>() { "GET", "POST", "PUT", "PATCH", "DELETE" }
                 },

@@ -1,4 +1,5 @@
-﻿using ES.Routine.Interfaces;
+﻿using ES.Routine.GitHubAuth;
+using ES.Routine.Interfaces;
 using Fe.Core;
 using Fe.Core.ClassFactory;
 using Fe.Core.Interfaces.FileSystem;
@@ -8,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace ES.Routine.TaskHandlers.Git
 {
@@ -68,12 +70,20 @@ namespace ES.Routine.TaskHandlers.Git
         const string RESET_CLI_ARG = "Reset";
         const string HISTORY_CLI_ARG = "History";
         const string SYNC_MAIN_CLI_ARG = "SyncMain";
+        const string CHECKOUT_CLI_ARG = "Checkout";
+        const string COMMIT_CLI_ARG = "Commit";
+        const string PUSH_CLI_ARG = "Push";
+        const string CHANGED_CLI_ARG = "ChangedPaths";
 
         const string REPO_ROOT_PARAM = "RepoRoot";
         const string REPOS_PARAM = "Repos";
         const string REPO_PARAM = "Repo";
         const string FORCE_PARAM = "Force";
         const string HISTORY_COUNT_PARAM = "HistoryCount";
+        const string BRANCH_PARAM = "Branch";
+        const string START_POINT_PARAM = "StartPoint";
+        const string MESSAGE_PARAM = "Message";
+        const string GITHUB_REPO_PARAM = "GitHubRepo";
 
         const string REPOS_DIRTY_PARAM = "ReposDirty";
         const string REPOS_AHEAD_PARAM = "ReposAhead";
@@ -87,6 +97,11 @@ namespace ES.Routine.TaskHandlers.Git
         const string SYNC_NOTE_PARAM = "SyncNote";
         const string HISTORY_OUTPUT_PARAM = "HistoryOutput";
         const string REPO_HEAD_PARAM = "RepoHead";
+        const string BRANCH_NAME_PARAM = "BranchName";
+        const string COMMIT_SHA_PARAM = "CommitSha";
+        const string PUSHED_BRANCH_PARAM = "PushedBranch";
+        const string CHANGED_PATHS_PARAM = "ChangedPaths";
+        const string CHANGED_COUNT_PARAM = "ChangedCount";
 
         /// <summary>Where a handler leaves the reason for its own failure. The runner reads this when a
         /// step returns false, and only from the step that failed.</summary>
@@ -194,6 +209,46 @@ namespace ES.Routine.TaskHandlers.Git
                     TaskParameter.Out(REPO_HEAD_PARAM, "The commit main now points at."),
                     TaskParameter.Out(SYNC_NOTE_PARAM, "What SyncMain did.")
                 }
+            },
+            { CHECKOUT_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(REPO_PARAM, "The repository to check out the branch in.", "/home/agent/repos/Ecosystem"),
+                    TaskParameter.In(BRANCH_PARAM, "The branch to create or reset.", "agent/issue-56"),
+                    TaskParameter.Optional(START_POINT_PARAM, "The starting revision.", "origin/main"),
+                    TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos"),
+                    TaskParameter.Optional(FORCE_PARAM, "Yes to discard local work before checkout.", "No", TaskParameterKind.Toggle),
+
+                    TaskParameter.Out(BRANCH_NAME_PARAM, "The branch checked out."),
+                    TaskParameter.Out(REPO_HEAD_PARAM, "The commit the branch starts at.")
+                }
+            },
+            { COMMIT_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(REPO_PARAM, "The repository to commit in.", "/home/agent/repos/Ecosystem"),
+                    TaskParameter.In(MESSAGE_PARAM, "The commit message.", "fix: address issue #56"),
+                    TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos"),
+
+                    TaskParameter.Out(COMMIT_SHA_PARAM, "The new commit SHA.")
+                }
+            },
+            { PUSH_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(REPO_PARAM, "The repository to push from.", "/home/agent/repos/Ecosystem"),
+                    TaskParameter.In(BRANCH_PARAM, "The branch to push to origin.", "agent/issue-56"),
+                    TaskParameter.Optional(GITHUB_REPO_PARAM, "The owner/repo slug to push to; empty uses the configured GitHubSlug.", "FeFilingsLLC/Ecosystem"),
+                    TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos"),
+
+                    TaskParameter.Out(PUSHED_BRANCH_PARAM, "The branch pushed to origin.")
+                }
+            },
+            { CHANGED_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(REPO_PARAM, "The repository to inspect.", "/home/agent/repos/Ecosystem"),
+                    TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos"),
+
+                    TaskParameter.Out(CHANGED_PATHS_PARAM, "Changed paths, one per line."),
+                    TaskParameter.Out(CHANGED_COUNT_PARAM, "How many changed paths there are.")
+                }
             }
         };
         #endregion
@@ -206,7 +261,7 @@ namespace ES.Routine.TaskHandlers.Git
 
         public IList<string> AvailableCliArgs
         {
-            get { return new List<string>() { STATUS_CLI_ARG, SYNC_CLI_ARG, RESET_CLI_ARG, HISTORY_CLI_ARG, SYNC_MAIN_CLI_ARG }; }
+            get { return new List<string>() { STATUS_CLI_ARG, SYNC_CLI_ARG, RESET_CLI_ARG, HISTORY_CLI_ARG, SYNC_MAIN_CLI_ARG, CHECKOUT_CLI_ARG, COMMIT_CLI_ARG, PUSH_CLI_ARG, CHANGED_CLI_ARG }; }
         }
 
         public IDictionary<string, IList<TaskParameter>> ParametersForCliArg
@@ -241,6 +296,14 @@ namespace ES.Routine.TaskHandlers.Git
                         return DoHistory(config);
                     case "SYNCMAIN":
                         return DoSyncMain(config);
+                    case "CHECKOUT":
+                        return DoCheckout(config);
+                    case "COMMIT":
+                        return DoCommit(config);
+                    case "PUSH":
+                        return DoPush(config);
+                    case "CHANGEDPATHS":
+                        return DoChangedPaths(config);
                     default:
                         return Fail(config, "Unknown task command [" + method + "] for " + TASK_COMMAND_ID
                                             + ". This handler implements: " + string.Join(", ", AvailableCliArgs) + ".");
@@ -640,8 +703,307 @@ namespace ES.Routine.TaskHandlers.Git
             return true;
         }
 
-        /// <summary>
-        /// The newest commits, read from the LOCAL clone.
+        private bool DoCheckout(Configuration config)
+        {
+            string named = Substitute(config, ReadValue(config, REPO_PARAM));
+            string branch = Substitute(config, ReadValue(config, BRANCH_PARAM));
+
+            if (named.Length == 0)
+                return Fail(config, $"{REPO_PARAM} is required and was empty.");
+
+            if (!IsValidBranch(branch))
+                return Fail(config, $"Branch [{branch}] is not a valid branch name.");
+
+            if (!TryResolveOne(named, Substitute(config, ReadValue(config, REPO_ROOT_PARAM)), out GitRepo repo, out string error))
+                return Fail(config, error);
+
+            GitConfig cfg;
+            if (!TryLoadConfig(out cfg))
+                cfg = new GitConfig();
+
+            GitRepoState state = ReadState(repo);
+            if (!state.Readable)
+                return Fail(config, repo.Name + " could not be read: " + state.Verdict);
+
+            if (state.HoldsWork && !IsYes(ReadValue(config, FORCE_PARAM)))
+                return Fail(config, "Refused to switch " + repo.Name + " — it holds work (" + state.Verdict
+                                    + "). Pass " + FORCE_PARAM + "=Yes to discard it deliberately.");
+
+            string startPoint = Substitute(config, ReadValue(config, START_POINT_PARAM));
+            if (startPoint.Length == 0)
+                startPoint = "origin/main";
+
+            string fetchOut, fetchErr;
+            int fetchExit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "fetch", "--prune" }, out fetchOut, out fetchErr, out fetchExit) || fetchExit != 0)
+                return Fail(config, repo.Name + ": FETCH FAILED — " + Trim(string.IsNullOrWhiteSpace(fetchErr) ? fetchOut : fetchErr, 240));
+
+            string checkOut, checkErr;
+            int checkExit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "checkout", "-B", branch, startPoint }, out checkOut, out checkErr, out checkExit) || checkExit != 0)
+                return Fail(config, repo.Name + ": CHECKOUT FAILED — " + Trim(string.IsNullOrWhiteSpace(checkErr) ? checkOut : checkErr, 240));
+
+            string headOut, headErr;
+            int headExit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "rev-parse", "--short", "HEAD" }, out headOut, out headErr, out headExit) || headExit != 0)
+                return Fail(config, repo.Name + ": could not read HEAD — " + Trim(headErr, 200));
+
+            SetTapeValue(config, BRANCH_NAME_PARAM, branch);
+            SetTapeValue(config, REPO_HEAD_PARAM, headOut.Trim());
+            Logging.Info(TASK_COMMAND_ID + " " + CHECKOUT_CLI_ARG + ": " + repo.Name + " on " + branch + " at " + headOut.Trim());
+            return true;
+        }
+
+        private bool DoCommit(Configuration config)
+        {
+            string named = Substitute(config, ReadValue(config, REPO_PARAM));
+            string message = Substitute(config, ReadValue(config, MESSAGE_PARAM));
+
+            if (named.Length == 0)
+                return Fail(config, $"{REPO_PARAM} is required and was empty.");
+
+            if (string.IsNullOrWhiteSpace(message))
+                return Fail(config, $"{MESSAGE_PARAM} is required and was empty.");
+
+            if (!TryResolveOne(named, Substitute(config, ReadValue(config, REPO_ROOT_PARAM)), out GitRepo repo, out string error))
+                return Fail(config, error);
+
+            GitConfig cfg;
+            if (!TryLoadConfig(out cfg))
+                cfg = new GitConfig();
+
+            string addOut, addErr;
+            int addExit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "add", "-A" }, out addOut, out addErr, out addExit) || addExit != 0)
+                return Fail(config, repo.Name + ": ADD FAILED — " + Trim(string.IsNullOrWhiteSpace(addErr) ? addOut : addErr, 240));
+
+            string diffOut, diffErr;
+            int diffExit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "diff", "--cached", "--quiet" }, out diffOut, out diffErr, out diffExit))
+                return Fail(config, repo.Name + ": could not inspect staged changes — " + Trim(diffErr, 200));
+
+            if (diffExit == 0)
+                return Fail(config, repo.Name + ": no changes to commit.");
+
+            if (diffExit != 1)
+                return Fail(config, repo.Name + ": git diff --cached --quiet exited " + diffExit + " — " + Trim(diffErr, 200));
+
+            string commitOut, commitErr;
+            int commitExit;
+            if (!TryGitArgs(repo.Path, cfg, null,
+                    new[]
+                    {
+                        "-c", "user.name=EcosystemLander",
+                        "-c", "user.email=ecosystemlander@users.noreply.github.com",
+                        "commit", "-m", message
+                    }, out commitOut, out commitErr, out commitExit) || commitExit != 0)
+                return Fail(config, repo.Name + ": COMMIT FAILED — " + Trim(string.IsNullOrWhiteSpace(commitErr) ? commitOut : commitErr, 300));
+
+            string shaOut, shaErr;
+            int shaExit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "rev-parse", "--short", "HEAD" }, out shaOut, out shaErr, out shaExit) || shaExit != 0)
+                return Fail(config, repo.Name + ": could not read commit SHA — " + Trim(shaErr, 200));
+
+            SetTapeValue(config, COMMIT_SHA_PARAM, shaOut.Trim());
+            Logging.Info(TASK_COMMAND_ID + " " + COMMIT_CLI_ARG + ": " + repo.Name + " committed " + shaOut.Trim());
+            return true;
+        }
+
+        private bool DoPush(Configuration config)
+        {
+            string named = Substitute(config, ReadValue(config, REPO_PARAM));
+            string branch = Substitute(config, ReadValue(config, BRANCH_PARAM));
+
+            if (named.Length == 0)
+                return Fail(config, $"{REPO_PARAM} is required and was empty.");
+
+            if (!IsValidBranch(branch))
+                return Fail(config, $"Branch [{branch}] is not a valid branch name.");
+
+            if (!TryResolveOne(named, Substitute(config, ReadValue(config, REPO_ROOT_PARAM)), out GitRepo repo, out string error))
+                return Fail(config, error);
+
+            GitConfig cfg;
+            if (!TryLoadConfig(out cfg))
+                cfg = new GitConfig();
+
+            string slug = Substitute(config, ReadValue(config, GITHUB_REPO_PARAM));
+            if (slug.Length == 0)
+                slug = cfg.GitHubSlug;
+
+            if (!IsValidSlug(slug))
+                return Fail(config, $"GitHub repository slug [{slug}] is not valid; set GitHubRepo or GitHubSlug.");
+
+            if (string.IsNullOrWhiteSpace(cfg.AppMetadataPath) || string.IsNullOrWhiteSpace(cfg.AppPrivateKeyPath))
+                return Fail(config, "Git Push needs GitHub App metadata and private key configured (GitTaskHandlerConfig.cfg).");
+
+            string token;
+            try
+            {
+                token = GitHubAppAuth.GetInstallationToken(cfg.AppMetadataPath, cfg.AppPrivateKeyPath);
+            }
+            catch (Exception exc)
+            {
+                return Fail(config, "Could not mint a GitHub App token for push: " + exc.Message);
+            }
+
+            string askpass = Path.Combine(Path.GetTempPath(), "git-askpass-" + Guid.NewGuid().ToString("N") + ".sh");
+
+            try
+            {
+                File.WriteAllText(askpass,
+                    "#!/bin/sh\n"
+                    + "case \"$1\" in\n"
+                    + "  *Username*|*username*) echo x-access-token ;;\n"
+                    + "  *) echo \"$ECOSYSTEM_GIT_TOKEN\" ;;\n"
+                    + "esac\n");
+                File.SetUnixFileMode(askpass, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+                var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "GIT_ASKPASS", askpass },
+                    { "GIT_TERMINAL_PROMPT", "0" },
+                    { "ECOSYSTEM_GIT_TOKEN", token }
+                };
+
+                string pushOut, pushErr;
+                int pushExit;
+                string url = "https://github.com/" + slug + ".git";
+                if (!TryGitArgs(repo.Path, cfg, env,
+                        new[] { "push", url, "HEAD:refs/heads/" + branch }, out pushOut, out pushErr, out pushExit)
+                    || pushExit != 0)
+                {
+                    return Fail(config, repo.Name + ": PUSH FAILED — " + Trim(string.IsNullOrWhiteSpace(pushErr) ? pushOut : pushErr, 300));
+                }
+
+                SetTapeValue(config, PUSHED_BRANCH_PARAM, branch);
+                Logging.Info(TASK_COMMAND_ID + " " + PUSH_CLI_ARG + ": pushed " + branch + " to " + slug);
+                return true;
+            }
+            finally
+            {
+                try { if (File.Exists(askpass)) File.Delete(askpass); } catch { }
+            }
+        }
+
+        private bool DoChangedPaths(Configuration config)
+        {
+            string named = Substitute(config, ReadValue(config, REPO_PARAM));
+
+            if (named.Length == 0)
+                return Fail(config, $"{REPO_PARAM} is required and was empty.");
+
+            if (!TryResolveOne(named, Substitute(config, ReadValue(config, REPO_ROOT_PARAM)), out GitRepo repo, out string error))
+                return Fail(config, error);
+
+            GitConfig cfg;
+            if (!TryLoadConfig(out cfg))
+                cfg = new GitConfig();
+
+            string output, gitError;
+            int exit;
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "status", "--porcelain", "--untracked-files=all" }, out output, out gitError, out exit) || exit != 0)
+                return Fail(config, repo.Name + ": could not read changed paths — " + Trim(gitError, 240));
+
+            List<string> paths = new List<string>();
+            foreach (string line in output.Split('\n'))
+            {
+                if (line.Length < 4)
+                    continue;
+                string path = line.Substring(3).Trim();
+                if (path.Contains(" -> "))
+                    path = path.Split(new[] { " -> " }, StringSplitOptions.None)[1];
+                if (path.StartsWith("\"") && path.EndsWith("\""))
+                    path = path.Substring(1, path.Length - 2);
+                if (path.Length > 0)
+                    paths.Add(path);
+            }
+
+            SetTapeValue(config, CHANGED_PATHS_PARAM, string.Join("\n", paths));
+            SetTapeValue(config, CHANGED_COUNT_PARAM, paths.Count.ToString());
+            Logging.Info(TASK_COMMAND_ID + " " + CHANGED_CLI_ARG + ": " + paths.Count + " changed path(s)");
+            return true;
+        }
+
+        private static string Substitute(Configuration config, string value)
+            => RoutineTape.Substitute(value ?? string.Empty, config, TASK_COMMAND_ID);
+
+        private static bool IsValidBranch(string branch)
+        {
+            if (string.IsNullOrWhiteSpace(branch) || branch.Contains("..") || branch.StartsWith("/") || branch.EndsWith("/")
+                || branch.Contains("//") || branch.Contains(" ") || branch.Contains("~") || branch.Contains("^")
+                || branch.Contains(":") || branch.Contains("?") || branch.Contains("*") || branch.Contains("["))
+                return false;
+
+            foreach (char ch in branch)
+                if (!(char.IsLetterOrDigit(ch) || ch == '/' || ch == '-' || ch == '_' || ch == '.'))
+                    return false;
+
+            return true;
+        }
+
+        private static bool IsValidSlug(string slug)
+        {
+            int slash = (slug ?? string.Empty).IndexOf('/');
+            return slash > 0 && slash < slug.Length - 1 && slug.IndexOf('/', slash + 1) < 0
+                   && slug.IndexOf(' ') < 0;
+        }
+
+        private bool TryGitArgs(string repoPath, GitConfig cfg, IDictionary<string, string> env,
+                                IReadOnlyList<string> arguments, out string output, out string error, out int exitCode)
+        {
+            output = string.Empty;
+            error = string.Empty;
+            exitCode = -1;
+            int timeoutSeconds = cfg != null && cfg.TimeoutSeconds > 0 ? cfg.TimeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
+
+            try
+            {
+                ProcessStartInfo info = new ProcessStartInfo("git");
+                info.WorkingDirectory = repoPath;
+                info.UseShellExecute = false;
+                info.RedirectStandardOutput = true;
+                info.RedirectStandardError = true;
+                info.CreateNoWindow = true;
+
+                foreach (string arg in arguments)
+                    info.ArgumentList.Add(arg);
+
+                info.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+                if (cfg != null && !string.IsNullOrEmpty(cfg.AskPassPath))
+                    info.EnvironmentVariables["GIT_ASKPASS"] = cfg.AskPassPath;
+                if (env != null)
+                    foreach (KeyValuePair<string, string> pair in env)
+                        info.EnvironmentVariables[pair.Key] = pair.Value;
+
+                using (Process process = new Process())
+                {
+                    process.StartInfo = info;
+                    process.Start();
+                    Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+                    Task<string> stderr = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(timeoutSeconds * 1000))
+                    {
+                        try { process.Kill(); } catch { }
+                        error = "git " + string.Join(" ", arguments) + " timed out after " + timeoutSeconds + "s";
+                        return false;
+                    }
+                    process.WaitForExit();
+                    output = stdout.Result;
+                    error = stderr.Result;
+                    exitCode = process.ExitCode;
+                    return true;
+                }
+            }
+            catch (Exception exc)
+            {
+                error = exc.Message;
+                Logging.Error("Could not run git " + string.Join(" ", arguments) + " in " + repoPath, exc);
+                return false;
+            }
+        }
+
+        /// <summary>The newest commits, read from the LOCAL clone.
         ///
         /// This is what the old handler's <c>History</c> verb was for — "watch the newest commit" — without
         /// the GitHub API key it needed: the repositories are on this box, so a local <c>git log</c> answers
@@ -1075,6 +1437,9 @@ namespace ES.Routine.TaskHandlers.Git
         {
             public string RepoRoot = string.Empty;
             public string AskPassPath = string.Empty;
+            public string AppMetadataPath = string.Empty;
+            public string AppPrivateKeyPath = string.Empty;
+            public string GitHubSlug = "FeFilingsLLC/Ecosystem";
             public int TimeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
         }
 
@@ -1110,6 +1475,12 @@ namespace ES.Routine.TaskHandlers.Git
                         cfg.RepoRoot = pair.Value;
                     else if (string.Equals(pair.Key, "AskPassPath", StringComparison.OrdinalIgnoreCase))
                         cfg.AskPassPath = pair.Value;
+                    else if (string.Equals(pair.Key, "AppMetadataPath", StringComparison.OrdinalIgnoreCase))
+                        cfg.AppMetadataPath = pair.Value;
+                    else if (string.Equals(pair.Key, "AppPrivateKeyPath", StringComparison.OrdinalIgnoreCase))
+                        cfg.AppPrivateKeyPath = pair.Value;
+                    else if (string.Equals(pair.Key, "GitHubSlug", StringComparison.OrdinalIgnoreCase))
+                        cfg.GitHubSlug = pair.Value;
                     else if (string.Equals(pair.Key, "TimeoutSeconds", StringComparison.OrdinalIgnoreCase))
                     {
                         int parsed;

@@ -1,14 +1,15 @@
 # Automated improvement workflow
 
-**Status: routine-owned issue intake + host-side implementation/review/release.**
-Triage is moving into Ecosystem itself: a scheduled Routine Manager routine
-(`ecosystem-issue-intake`) polls GitHub and fans out one
-`ecosystem-issue-triage-one` child per untriaged issue. The GitHub credential is
-held by the Http task handler's `github` target (a token file in the engine
-secrets mount), never by an agent. Implementation, independent review/merge and
-release still run through the host controller documented below. Protected
-paths still stop at `needs-human`; release/deploy run only when `allow_deploy`
-is enabled.
+**Status: routine-owned issue intake, triage and implementation + host-side
+review/release.** A scheduled Routine Manager routine (`ecosystem-issue-intake`)
+polls GitHub, fans out one `ecosystem-issue-triage-one` child per untriaged
+issue, then dispatches one `ecosystem-issue-implement-one` child for an issue
+carrying the maintainer's `agent/ready` label. The GitHub credentials are held
+by the Http/Git task handlers (token files and the GitHub App installation key
+in the engine secrets mount), never by an agent. Independent review/merge and
+release still run through the host controller documented below. Protected paths
+still stop at `needs-human`; release/deploy run only when `allow_deploy` is
+enabled.
 
 ## Intended flow
 
@@ -97,8 +98,8 @@ The first workflow stage lives inside the Routine Manager:
   open issues without `agent/triaged` / `agent/triage-failed` /
   `agent/needs-human`, extracts the issue numbers with `Json List`, and uses
   `ForEach Over` (`EachItemsKey=PendingIssues`) to start one
-  `ecosystem-issue-triage-one` child per issue. An empty pending list ends the
-  run as skipped, not failed.
+  `ecosystem-issue-triage-one` child per issue. An empty pending list continues
+  to the ready-issue step (`EachEmpty=Continue`) rather than ending the run.
 - **`ecosystem-issue-triage-one`** — one issue per child run. It fetches the
   issue JSON from GitHub, extracts title/author/URL/body/labels with `Json
   Fields` / `Json List`, runs the `coordinator` agent, parses its JSON verdict
@@ -112,6 +113,32 @@ The first workflow stage lives inside the Routine Manager:
   triage path. The host controller remains responsible for implementation,
   review/merge and release until those stages are moved too; the EC2 deploy
   timer is EC2-specific and stays.
+
+## Routine-owned issue implementation
+
+After triage and the maintainer's `agent/ready` gate, the same scheduled routine
+dispatches one implementation child per tick:
+
+- **`ecosystem-issue-implement-one`** — checks out `agent/issue-<n>` from
+  `origin/main`; fetches the issue and its comments; runs the `software-1`
+  implementer agent; requires its `STATUS: READY-FOR-PR` block; checks the
+  changed paths against the `src/`, `tests/`, `docs/` allowlist with `Guard
+  Check`; commits and pushes the branch with the GitHub App installation token;
+  opens the pull request through the `githubapp` Http target; then comments the
+  PR link and applies `agent/pr-open` with the reviewer `github` target.
+- **Serialization:** intake processes at most one ready issue per tick
+  (`EachMax=1`) and waits for its implementation child to finish, so two
+  children never share the writable checkout. The next tick's `Git SyncMain`
+  returns to `origin/main` before triage.
+- **Credentials:** the App metadata and private key are mounted as
+  `/home/agent/.secrets/github-app.json` and `github-app.pem`; the `Http`
+  handler mints an installation token per call for the `githubapp` target, and
+  the `Git Push` verb does the same for the push. Agents see the branch and
+  issue text only. The reviewer token remains distinct, so the PR author cannot
+  approve it.
+- **Boundary:** this stage stops once the PR is open. Independent review, merge,
+  release and EC2 convergence are the remaining stages; EC2 redeploy stays an
+  EC2-specific host responsibility.
 
 ## Trust boundary and credentials
 

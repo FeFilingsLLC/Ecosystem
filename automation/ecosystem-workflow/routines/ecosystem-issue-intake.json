@@ -1,7 +1,7 @@
 {
   "id": "ecosystem-issue-intake",
   "name": "Ecosystem issue intake",
-  "description": "Polls GitHub for open issues that have not been triaged yet and dispatches one triage run per issue",
+  "description": "Polls GitHub for untriaged issues and then for maintainer-approved ready issues, dispatching triage and implementation runs sequentially",
   "trigger": "*/2 * * * *",
   "steps": [
     {
@@ -33,10 +33,39 @@
       "command": "ForEach Over",
       "params": {
         "EachItemsKey": "PendingIssues",
+        "EachEmpty": "Continue",
         "EachRoutine": "Ecosystem issue triage one",
         "EachCarry": "IssueNumber",
         "EachResultKey": "TriageResult",
         "EachMax": "10"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+label%3Aagent%2Fready+-label%3Aagent%2Fpr-open+-label%3Aagent%2Fimplementing+-label%3Aagent%2Fneeds-human+-label%3Aagent%2Fmerged&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "ReadySearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "ReadySearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "ReadyIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "ReadyIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem issue implement one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "ImplementationResult",
+        "EachMax": "1"
       }
     }
   ]

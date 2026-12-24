@@ -79,6 +79,34 @@ namespace ES.Routine.UnitTests
         }
 
         [Fact]
+        public void Json_preceded_by_prose_is_still_Read()
+        {
+            Configuration config = Tape(
+                ("JsonInput", "Result"),
+                ("JsonMap", "Status=status;Summary=summary"),
+                ("Result", "I checked the tree and here is my verdict.\n\n{\"status\":\"READY-FOR-PR\",\"summary\":\"docs updated\"}\n"));
+
+            JsonTaskHandler handler = new JsonTaskHandler();
+            Assert.True(handler.ExecuteTask("Json Fields", config));
+            Assert.Equal("READY-FOR-PR", Value(config, "Status"));
+            Assert.Equal("docs updated", Value(config, "Summary"));
+        }
+
+        [Fact]
+        public void Last_array_item_works_for_root_comment_arrays()
+        {
+            Configuration config = Tape(
+                ("JsonInput", "CommentsJson"),
+                ("JsonPath", "[-1].body"),
+                ("JsonOutput", "LastComment"),
+                ("CommentsJson", "[{\"body\":\"first\"},{\"body\":\"last\"}]"));
+
+            JsonTaskHandler handler = new JsonTaskHandler();
+            Assert.True(handler.ExecuteTask("Json Field", config));
+            Assert.Equal("last", Value(config, "LastComment"));
+        }
+
+        [Fact]
         public void Invalid_json_fails_with_reason()
         {
             Configuration config = Tape(

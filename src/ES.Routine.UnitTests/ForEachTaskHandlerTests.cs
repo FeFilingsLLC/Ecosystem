@@ -23,6 +23,18 @@ namespace ES.Routine.UnitTests
         // ---- what the runner needs ----------------------------------------------
 
         [Fact]
+        public void Empty_list_can_continue_to_the_next_step_when_asked()
+        {
+            Configuration empty = Tape("EachItemsKey", "ReadyIssues", "ReadyIssues", "", "EachRoutine", "Implement",
+                                       "EachEmpty", "Continue");
+
+            Assert.True(Handler.ExecuteTask("ForEach Over", empty));
+            Assert.Equal("0", Value(empty, FanOutTape.COUNT_KEY));
+            Assert.False(Handler.TryGetSkip("ForEach Over", empty, out _));
+            Assert.False(Handler.TryGetChildren("ForEach Over", empty, out _));
+        }
+
+        [Fact]
         public void Items_can_come_from_a_run_value_and_an_empty_list_skips()
         {
             Configuration tape = Tape("EachItemsKey", "PendingIssues", "PendingIssues", "56,57", "EachRoutine", "R");
@@ -224,7 +236,7 @@ namespace ES.Routine.UnitTests
         {
             IList<TaskParameter> declared = Handler.ParametersForCliArg["Over"];
 
-            Assert.Equal(new[] { "EachItems", "EachItemsKey", "EachRoutine", "EachCarry", "EachResultKey", "EachMax",
+            Assert.Equal(new[] { "EachItems", "EachItemsKey", "EachEmpty", "EachRoutine", "EachCarry", "EachResultKey", "EachMax",
                                  "EachOnFailure" },
                          declared.Where(p => p.Direction != TaskParameterDirection.Out).Select(p => p.Name));
 
