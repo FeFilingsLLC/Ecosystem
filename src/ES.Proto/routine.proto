@@ -81,6 +81,21 @@ service esroutine {
 	// wait without living through it.
 	rpc WakeRun(WakeRunRequest) returns (WakeRunReply);
 
+	// Routine groups — the names a list of routines is filed under, so a long list can be read as sets of
+	// related routines instead of one flat collection. The groups live in the MANAGER (routine_groups.dat),
+	// not in a console: two consoles filing the same routine under different names would be no grouping at all.
+	//
+	// Three verbs, and all there is to it: list what exists, file a routine under a group (the group comes
+	// into being with its first member), and take it out again. Removing the last routine from a group
+	// removes the group, so there is no empty group for an owner to clean up by hand.
+	rpc ListGroups(GroupListRequest) returns (GroupListReply);
+
+	// File a routine under the groups named. The routine may be in several.
+	rpc AddToGroup(GroupMembershipRequest) returns (GroupMembershipReply);
+
+	// Take a routine out of the groups named. Idempotent: removing from a group it was never in is a success.
+	rpc RemoveFromGroup(GroupMembershipRequest) returns (GroupMembershipReply);
+
 	// Delete a run's record. ⚠️ Not the same as cancelling: a run in flight must be
 	// stopped first, because deleting the record of work still happening leaves the
 	// scheduler with a task it cannot report on.
@@ -192,6 +207,20 @@ message Routine {
 	// Creation through the HTTP surface always sets it; enabling clears it. A routine written before this
 	// field existed has draft=false, which is right: it was authored by hand and is live.
 	bool draft = 16;
+
+	// Which groups this routine is filed under — the answer to "which of these routines belong together",
+	// which a flat list of a hundred routines cannot say. Many-to-many on purpose: a routine that both backs
+	// up the estate and watches a board is in two groups, and forcing a choice would put it in neither.
+	//
+	// ⚠️ Owned by the routine MANAGER (routine_groups.dat), and moved only through AddToGroup /
+	// RemoveFromGroup. It is stored with the routine so a console gets it for free with the routine it
+	// already fetches.
+	//
+	// A CreateRoutine or UpdateRoutine that NAMES groups is filing the routine there, and the manager's group
+	// store follows. One that names NONE keeps the routine's existing groups rather than clearing them — a
+	// spec cannot say "no groups", and a page that had not heard of groups must not be able to unfile one.
+	// Removing is the RemoveFromGroup verb, and a console that means to unfile says so with it.
+	repeated string groups = 17;
 }
 
 // One execution of a routine. A Routine is the recipe; this is a run of it.
@@ -310,6 +339,47 @@ message DeleteRunReply {
 
 message RoutineList {
 	repeated Routine routines = 1;
+}
+
+// The on-disk shape of the manager's group store (routine_groups.dat) — the same wrapper-and-repeated-field
+// shape as RoutineList, so it is read and written the same way.
+message RoutineGroupList {
+	repeated RoutineGroup groups = 1;
+}
+
+// A group of routines. A NAME, not an entity with its own lifecycle: it exists because a routine was
+// filed under it, and it goes away when the last one is removed from it — so there is nothing here for a
+// group to be deleted "while empty" or to outlive the routines that made it worth having.
+message RoutineGroup {
+	string groupname = 1;
+	repeated string routineids = 2;
+}
+
+message GroupListRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+message GroupListReply {
+	Status status = 1;
+	repeated RoutineGroup groups = 2;
+}
+
+// File a routine under a group, or take it out again. One ROUTINE per call — the manager stores a
+// membership per routine, so a bulk move would need a reply per routine to say which ones took.
+message GroupMembershipRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+	repeated string groups = 4;
+}
+
+message GroupMembershipReply {
+	Status status = 1;
+
+	// The routine as it now stands, grouping included, so a console does not have to re-read it to show the
+	// change it just made.
+	Routine routine = 2;
 }
 //*****************************************//
 

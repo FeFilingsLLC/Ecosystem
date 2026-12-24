@@ -140,6 +140,10 @@ namespace ES.Routine.Manager
                 if (string.IsNullOrEmpty(routine.Notifyonfail))
                     routine.Notifyonfail = Text(root, "notifyOnFail") ?? string.Empty;
 
+                // Which groups it is filed under. Optional: a spec that says nothing leaves the routine
+                // ungrouped, and RoutineWriter carries the stored grouping forward on an update.
+                routine.Groups.AddRange(Groups(root, result));
+
                 routine.Allowconcurrent = Flag(root, "allowConcurrent");
                 routine.Maxconcurrent = Number(root, "maxConcurrent") ?? 0;
 
@@ -731,6 +735,84 @@ namespace ES.Routine.Manager
             element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
                 ? value.GetString()
                 : null;
+
+        /// <summary>
+        /// The group names a spec filed this routine under, either as a string or as a list of them.
+        ///
+        /// ⚠️ A group the compiler cannot use is a REFUSAL, not a silent drop. A spec that said `"groups":
+        /// ["estate backup"]` and stored nothing would look like it worked, and the routine would turn up in
+        /// the flat list with no way to tell the author the filing was lost.
+        /// </summary>
+        static IList<string> Groups(JsonElement root, Result result)
+        {
+            List<string> names = new List<string>();
+
+            if (!root.TryGetProperty("groups", out JsonElement groups))
+                return names;
+
+            if (groups.ValueKind == JsonValueKind.String)
+            {
+                string name = (groups.GetString() ?? string.Empty).Trim();
+
+                if (name.Length == 0)
+                {
+                    result.Errors.Add($"\"groups\" names an empty group: a group name needs at least one character"
+                                      + $" and at most {RoutineGroups.MAX_NAME_LENGTH}.");
+
+                    return names;
+                }
+
+                if (!RoutineGroups.NameIsUsable(name))
+                {
+                    // ⚠️ REFUSED, NOT DROPPED. A spec that named a group and stored nothing would look as
+                    // though it worked, and the routine would turn up in the flat list with no way to tell the
+                    // author the filing was lost.
+                    result.Errors.Add($"\"groups\" names [{name}]: a group name needs at least one character"
+                                      + $" and at most {RoutineGroups.MAX_NAME_LENGTH}.");
+
+                    return names;
+                }
+
+                names.Add(name);
+
+                return names;
+            }
+
+            if (groups.ValueKind != JsonValueKind.Array)
+            {
+                result.Errors.Add("\"groups\" must be a name or a list of names, e.g. \"groups\": [\"estate\"].");
+
+                return names;
+            }
+
+            foreach (JsonElement element in groups.EnumerateArray())
+            {
+                string name = (element.ValueKind == JsonValueKind.String ? element.GetString() : null) ?? string.Empty;
+                name = name.Trim();
+
+                if (name.Length == 0)
+                {
+                    if (element.ValueKind == JsonValueKind.String)
+                        result.Errors.Add($"\"groups\" names an empty group: a group name needs at least one character"
+                                          + $" and at most {RoutineGroups.MAX_NAME_LENGTH}.");
+
+                    continue;
+                }
+
+                if (!RoutineGroups.NameIsUsable(name))
+                {
+                    result.Errors.Add($"\"groups\" names [{name}]: a group name needs at least one character"
+                                      + $" and at most {RoutineGroups.MAX_NAME_LENGTH}.");
+
+                    continue;
+                }
+
+                if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    names.Add(name);
+            }
+
+            return names;
+        }
 
         static bool Flag(JsonElement element, string name) =>
             element.TryGetProperty(name, out JsonElement value)

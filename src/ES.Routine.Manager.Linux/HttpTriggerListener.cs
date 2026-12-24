@@ -83,7 +83,8 @@ namespace ES.Routine.Manager
                 Task.Run(() => AcceptLoop());
 
                 Logging.Info($"Routine HTTP endpoint listening on port {_port} — "
-                             + "POST /trigger/{id}, GET /catalogue|/routines|/runs, POST /routines (drafts), "
+                             + "POST /trigger/{id}, GET /catalogue|/routines|/groups|/runs, "
+                             + "POST /routines (drafts), POST /routines/{id}/groups, "
                              + "POST /routines/{id}/enable|disable (owner key)");
 
                 return true;
@@ -220,8 +221,9 @@ namespace ES.Routine.Manager
         }
 
         static string Describe() =>
-            "GET /health | GET /catalogue | GET /routines | GET /routines/{id} | GET /routines/{id}/runs | "
-            + "POST /trigger/{id} (trigger key) | POST /routines?dryRun=1 (authoring key) | "
+            "GET /health | GET /catalogue | GET /routines | GET /groups | GET /routines/{id} | "
+            + "GET /routines/{id}/runs | POST /trigger/{id} (trigger key) | POST /routines?dryRun=1 (authoring key) | "
+            + "POST /routines/{id}/groups (file a routine under groups) | DELETE /routines/{id}/groups | "
             + "POST /routines/{id}/enable|disable (owner key) | DELETE /routines/{id} (draft: authoring, live: owner)";
 
         #endregion
@@ -247,6 +249,22 @@ namespace ES.Routine.Manager
             if (string.Equals(path, "/routines", StringComparison.OrdinalIgnoreCase))
             {
                 Write(context, 200, RoutineJson.RoutineList(_routines));
+
+                return;
+            }
+
+            // The group names the manager files routines under. Readable with the same key as /routines:
+            // knowing that two routines belong together is not a privilege, and a caller that could not read
+            // the grouping could not tell what it was filing.
+            if (string.Equals(path, "/groups", StringComparison.OrdinalIgnoreCase))
+            {
+                Write(context, 200, new Dictionary<string, object>
+                {
+                    { "groups", RoutineJson.Groups(_routines) },
+                    { "howto", "POST /routines/{id}/groups with {\"groups\":[\"name\"]} to file a routine, and "
+                              + "DELETE /routines/{id}/groups to take it out again. A group exists while it has "
+                              + "a member and goes when the last one leaves." }
+                });
 
                 return;
             }
@@ -346,6 +364,24 @@ namespace ES.Routine.Manager
             if (path.StartsWith("/routines/", StringComparison.OrdinalIgnoreCase))
             {
                 string rest = Uri.UnescapeDataString(path.Substring("/routines/".Length));
+
+                // ⚠️ POST /routines/{id}/groups — file a routine under the groups named in the body. This
+                // branch belongs HERE: it used to sit in HandleGet, so a POST fell through to the 404 and the
+                // documented filing endpoint never filed, while a GET to the same path with a body DID mutate
+                // membership. A read verb must not write, and a write verb must not 404.
+                if (rest.EndsWith("/groups", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (scope < RoutineKeys.Scope.Authoring)
+                    {
+                        Deny(context, scope, "author");
+
+                        return;
+                    }
+
+                    HandleSetGroups(context, rest.Substring(0, rest.Length - "/groups".Length), false, scope);
+
+                    return;
+                }
 
                 bool enable = rest.EndsWith("/enable", StringComparison.OrdinalIgnoreCase);
                 bool disable = rest.EndsWith("/disable", StringComparison.OrdinalIgnoreCase);
@@ -493,14 +529,172 @@ namespace ES.Routine.Manager
                 return;
             }
 
-            string id = Uri.UnescapeDataString(path.Substring("/routines/".Length));
+            string rest = Uri.UnescapeDataString(path.Substring("/routines/".Length));
+            string routineId = rest;
 
-            RoutineWriter.Reply reply = RoutineWriter.Delete(_routines, id, scope >= RoutineKeys.Scope.Owner);
+            // DELETE /routines/{id}/groups — take the routine out of the groups named in the body.
+            if (rest.EndsWith("/groups", StringComparison.OrdinalIgnoreCase))
+            {
+                if (scope < RoutineKeys.Scope.Authoring)
+                {
+                    Deny(context, scope, "author");
+
+                    return;
+                }
+
+                routineId = rest.Substring(0, rest.Length - "/groups".Length);
+
+                RoutineWriter.Reply reply = RoutineWriter.SetGroup(_routines, routineId,
+                                                                   GroupNames(context), true,
+                                                                   scope >= RoutineKeys.Scope.Owner);
+
+                Write(context, reply.Status, reply.Body);
+
+                return;
+            }
+
+            RoutineWriter.Reply routine = RoutineWriter.Delete(_routines, routineId, scope >= RoutineKeys.Scope.Owner);
+
+            Write(context, routine.Status, routine.Body);
+        }
+
+        #endregion
+
+        /// <summary>
+        /// File a routine under the groups named in the body, or take it out of them. The body is the same
+        /// shape either way — { "groups": ["nightly", "estate"] } — because the two verbs differ in what they
+        /// DO to a name, not in how a name is written.
+        /// </summary>
+        private void HandleSetGroups(HttpListenerContext context, string routineId, bool remove, RoutineKeys.Scope scope)
+        {
+            string body;
+
+            try
+            {
+                using (StreamReader reader = new StreamReader(context.Request.InputStream,
+                                                              context.Request.ContentEncoding ?? Encoding.UTF8))
+                {
+                    body = reader.ReadToEnd();
+                }
+            }
+            catch (Exception exc)
+            {
+                Write(context, 400, new Dictionary<string, object> { { "error", $"Could not read the body: {exc.Message}" } });
+
+                return;
+            }
+
+            RoutineWriter.Reply reply = RoutineWriter.SetGroup(_routines, routineId, GroupNames(body), remove,
+                                                               scope >= RoutineKeys.Scope.Owner);
 
             Write(context, reply.Status, reply.Body);
         }
 
-        #endregion
+        /// <summary>
+        /// The group names a DELETE body carries. A DELETE with no body is allowed and means "take it out of
+        /// every group" — the HttpListener answers a bodiless DELETE with no framing, and a caller emptying a
+        /// routine must not have to invent a JSON body to say so.
+        /// </summary>
+        private IList<string> GroupNames(HttpListenerContext context)
+        {
+            string body;
+
+            try
+            {
+                using (StreamReader reader = new StreamReader(context.Request.InputStream,
+                                                              context.Request.ContentEncoding ?? Encoding.UTF8))
+                {
+                    body = reader.ReadToEnd();
+                }
+            }
+            catch (Exception)
+            {
+                return new List<string>();
+            }
+
+            return string.IsNullOrWhiteSpace(body) ? AllGroups() : GroupNames(body);
+        }
+
+        /// <summary>
+        /// Every group the manager knows, for a caller that means "ungroup this routine" and did not want to
+        /// name them. Empty when the manager cannot be asked, which leaves the call a no-op rather than a crash.
+        /// </summary>
+        private IList<string> AllGroups()
+        {
+            List<string> names = new List<string>();
+
+            try
+            {
+                EPR.GroupListReply reply = _routines.ListGroups(
+                    new EPR.GroupListRequest
+                    {
+                        Clientid = new Fe.Proto.Clients.ClientId { Id = "http" },
+                        Timestamp = RoutineJson.Stamp()
+                    }, null).GetAwaiter().GetResult();
+
+                if (reply?.Groups != null)
+                    foreach (EPR.RoutineGroup group in reply.Groups)
+                        names.Add(group.Groupname);
+            }
+            catch (Exception)
+            {
+                // The manager could not answer; the caller is told nothing changed rather than that it did.
+            }
+
+            return names;
+        }
+
+        /// <summary>
+        /// The group names out of a JSON body: { "groups": ["a", "b"] }.
+        ///
+        /// ⚠️ A body that is not that shape is an EMPTY list, not a guessed one. A caller that posted the wrong
+        /// thing gets "nothing was filed" back and can read it; a caller whose body was silently interpreted
+        /// would have a routine filed somewhere it never asked to be.
+        /// </summary>
+        private static IList<string> GroupNames(string body)
+        {
+            List<string> names = new List<string>();
+
+            if (string.IsNullOrWhiteSpace(body))
+                return names;
+
+            try
+            {
+                using (JsonDocument document = JsonDocument.Parse(body))
+                {
+                    if (document.RootElement.ValueKind != JsonValueKind.Object
+                        || !document.RootElement.TryGetProperty("groups", out JsonElement groups))
+                        return names;
+
+                    if (groups.ValueKind == JsonValueKind.String)
+                    {
+                        string one = (groups.GetString() ?? string.Empty).Trim();
+
+                        if (one.Length > 0)
+                            names.Add(one);
+
+                        return names;
+                    }
+
+                    if (groups.ValueKind != JsonValueKind.Array)
+                        return names;
+
+                    foreach (JsonElement element in groups.EnumerateArray())
+                    {
+                        string name = (element.ValueKind == JsonValueKind.String ? element.GetString() : null) ?? string.Empty;
+
+                        if (name.Trim().Length > 0)
+                            names.Add(name.Trim());
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Not JSON: nothing is filed, and the reply says what the routine is now in.
+            }
+
+            return names;
+        }
 
         #region Helpers
 

@@ -69,6 +69,25 @@ else
             </span>
         </div>
 
+        @*
+            ⚠️ THE GROUPS ARE A NAME PER LINE, AND THE MANAGER OWNS THE NAMES. AddToGroup/RemoveFromGroup on
+            the service is what files a routine; this box is how a person reaches those. A name typed here that
+            the manager has never seen becomes a group when the routine is filed under it — the same rule the
+            manager applies to a spec's "groups", so the two cannot disagree.
+
+            Emptying the box UNFILES the routine, which is the removal the issue asks for. The manager keeps
+            the group only while it has a member, so the last routine out takes the group with it.
+        *@
+        <div class="row">
+            <span class="lbl">Groups</span>
+            <textarea class="grow mono" rows="@Math.Max(2, _draft.Groups.Count)"
+                      @bind="_groupsText" @bind:event="oninput"
+                      placeholder="one group name per line — leave empty to file it nowhere" />
+            <span class="muted small">
+                related routines this one belongs with@(_draft.Groups.Count > 0 ? $" · {_draft.Groups.Count}" : "")
+            </span>
+        </div>
+
         @if (!string.IsNullOrWhiteSpace(_draft.NotifyOnFail))
         {
             <p class="muted small">Failures are reported to <span class="mono">@_draft.NotifyOnFail</span>.</p>
@@ -140,6 +159,13 @@ else
     [Parameter] public string Id { get; set; }
 
     private RoutineDraft _draft;
+
+    /// <summary>
+    /// The groups box, as text. ⚠️ A SEPARATE FIELD, not the draft's list bound directly: a list cannot be
+    /// bound to a textarea, and splitting on every keystroke would fight the person typing. Parsed on save.
+    /// </summary>
+    private string _groupsText = string.Empty;
+
     private bool _busy;
     private bool _confirmDelete;
     private string _error;
@@ -159,6 +185,9 @@ else
                 ? new RoutineDraft { Id = Guid.NewGuid().ToString(), IsNew = true, Enabled = false, Cron = "0 7 * * *" }
                 : await Manager.DraftAsync(Id);
 
+            // One name per line, in the order the manager stores them.
+            _groupsText = _draft == null ? string.Empty : string.Join("\n", _draft.Groups);
+
             if (_draft == null && !IsNew)
                 _error = $"No routine [{Id}].";
         }
@@ -174,6 +203,7 @@ else
 
     private void AddTask() => _draft.Tasks.Add(new RoutineTaskDraft());
 
+
     private void RemoveTask(int index)
     {
         if (index >= 0 && index < _draft.Tasks.Count)
@@ -187,6 +217,15 @@ else
             _error = "a routine needs a name";
             return;
         }
+
+        // The groups are read HERE rather than on every keystroke, and blanks and repeats are dropped: the
+        // manager stores one membership per name, so a repeated name would be refused as "already filed".
+        _draft.Groups = _groupsText
+            .Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         _busy = true;
         _error = null;

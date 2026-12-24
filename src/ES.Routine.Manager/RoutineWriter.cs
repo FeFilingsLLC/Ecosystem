@@ -69,6 +69,7 @@ namespace ES.Routine.Manager
             RoutineCompiler.Result compiled = RoutineCompiler.Compile(json, handlers, values, author);
 
             List<string> errors = new List<string>(compiled.Errors);
+
             List<string> warnings = new List<string>(compiled.Warnings);
 
             // The compiler only knows what a spec can say; the validator knows the estate.
@@ -213,6 +214,17 @@ namespace ES.Routine.Manager
             // The AUTHOR is who wrote it first. An edit by someone else is a log line, not a rewrite of the
             // record of origin — and a caller with no header would otherwise be recorded as "authoring-key".
             incoming.Author = existing.Author;
+
+            // ⚠️ THE GROUPING SURVIVES A SAVE THAT DOES NOT MENTION IT. A spec cannot say "no groups" — it
+            // either names some or says nothing — so a save with nothing named keeps the ones the routine is
+            // already in rather than silently unfiled it. A caller that means to ungroup says so with
+            // RemoveFromGroup, which is the verb for it.
+            if (RoutineGroups.Names(incoming).Count == 0)
+            {
+                incoming.Groups.Clear();
+                incoming.Groups.AddRange(RoutineGroups.NamesOf(existing));
+            }
+
             incoming.Lastrunsuccess = existing.Lastrunsuccess;
             incoming.Lastrunmessages.Clear();
             incoming.Lastrunmessages.AddRange(existing.Lastrunmessages);
@@ -224,6 +236,84 @@ namespace ES.Routine.Manager
             incoming.Schedule.Nextruntime = existing.Schedule?.Nextruntime ?? string.Empty;
         }
 
+        /// <summary>
+        /// Move a routine between groups — the HTTP answer to the manager's AddToGroup/RemoveFromGroup.
+        ///
+        /// ⚠️ Its own verb, NOT part of a save. A save replaces the definition and carries the grouping
+        /// forward; grouping is a separate act so that an edit cannot unfile a routine by accident, and so a
+        /// caller that moves one is logged as moving one.
+        /// </summary>
+        public static Reply SetGroup(ESRoutineImpl routines, string id, IEnumerable<string> groups, bool remove, bool mayTouchLive)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return Fail(400, "There is no routine id to group.");
+
+            EPR.Routine existing = Fetch(routines, id);
+
+            if (existing == null)
+                return Fail(404, $"There is no routine [{id}].");
+
+            if (!existing.Draft && !mayTouchLive)
+                return Fail(403, $"Routine [{id}] is live. Only the owner key may change a live routine's groups.");
+
+            List<string> requested = (groups ?? Enumerable.Empty<string>())
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(RoutineGroups.Normalise)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (requested.Count == 0)
+                return Fail(400, "No usable group names were given.");
+
+            // ⚠️ The grouping is a filing decision about a routine the caller can already see, so either key
+            // that can write a routine may do it: an agent filing its own draft under a name is not the
+            // privilege escalation that enabling a routine is.
+            //
+            // One call per group name — the manager files a routine under one name at a time — so a caller
+            // asking for two is told which one took rather than getting one answer for a pair it cannot see
+            // into.
+            
+            List<string> failed = new List<string>();
+
+            foreach (string name in requested)
+            {
+                EPR.GroupMembershipRequest request = new EPR.GroupMembershipRequest
+                {
+                    Clientid = Client(),
+                    Timestamp = Stamp(),
+                    Routineid = id
+                };
+
+                request.Groups.Add(RoutineGroups.Normalise(name));
+
+                EPR.GroupMembershipReply reply = remove
+                    ? routines.RemoveFromGroup(request, null).GetAwaiter().GetResult()
+                    : routines.AddToGroup(request, null).GetAwaiter().GetResult();
+
+                if (reply?.Status == null || !reply.Status.Success)
+                    failed.Add($"{RoutineGroups.Normalise(name)}: {string.Join("; ", Messages(reply?.Status))}");
+            }
+
+            if (failed.Count > 0)
+                return Fail(422, remove ? "The manager refused to remove it." : "The manager refused to file it.",
+                            failed);
+
+            EPR.Routine after = Fetch(routines, id);
+
+            return new Reply
+            {
+                Status = 200,
+                Body = new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "id", id },
+                    { "groups", RoutineGroups.NamesOf(after).ToList() },
+                    { "message", remove
+                        ? "Removed from the group(s) asked for."
+                        : "Filed under the group(s) asked for." }
+                }
+            };
+        }
         #endregion
 
         /// <summary>
@@ -364,6 +454,7 @@ namespace ES.Routine.Manager
                 { "cron", routine.Schedule?.Cron ?? string.Empty },
                 { "notifyOnFail", routine.Notifyonfail },
                 { "author", routine.Author },
+                { "groups", RoutineGroups.NamesOf(routine).ToList() },
                 { "tasks", tasks }
             };
         }

@@ -104,7 +104,39 @@ namespace ES.Routine.Manager
                     list.Add(Summary(routine));
             }
 
-            return new Dictionary<string, object> { { "routines", list }, { "count", list.Count } };
+            // The group names, straight from the manager's ListGroups. A caller that only reads /routines can
+            // still tell which routines belong together; the names come from the SERVICE, so two callers
+            // cannot end up with two different ideas of what a group is.
+            return new Dictionary<string, object>
+            {
+                { "routines", list },
+                { "count", list.Count },
+                { "groups", Groups(routines) }
+            };
+        }
+
+        /// <summary>
+        /// The groups that exist, as the manager lists them: { name, routineIds }.
+        ///
+        /// ⚠️ PROJECTED, NOT INVENTED. The names are the manager's; this only turns them into JSON so an HTTP
+        /// caller and a gRPC caller cannot end up with two different ideas of what a group is.
+        /// </summary>
+        public static List<object> Groups(ESRoutineImpl routines)
+        {
+            EPR.GroupListReply reply = routines.ListGroups(
+                new EPR.GroupListRequest { Clientid = Client(), Timestamp = Stamp() }, null)
+                .GetAwaiter().GetResult();
+
+            if (reply?.Groups == null)
+                return new List<object>();
+
+            return reply.Groups
+                .Select(g => (object)new Dictionary<string, object>
+                {
+                    { "name", g.Groupname },
+                    { "routineIds", g.Routineids.ToList() }
+                })
+                .ToList();
         }
 
         public static IDictionary<string, object> Routine(ESRoutineImpl routines, string id)
@@ -157,6 +189,9 @@ namespace ES.Routine.Manager
             { "lastRunSuccess", routine.Lastrunsuccess },
             { "notifyOnFail", routine.Notifyonfail },
             { "steps", routine.Tasks.Count },
+
+            // The groups it is filed under, so `GET /routines` can be read as sets of related routines.
+            { "groups", RoutineGroups.NamesOf(routine).ToList() },
             { "author", routine.Author },
             { "draft", routine.Draft }
         };

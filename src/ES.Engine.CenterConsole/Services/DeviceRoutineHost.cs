@@ -95,6 +95,46 @@ namespace ES.Engine.CenterConsole.Services
             return reply?.Runs == null ? new List<RoutineRunRow>() : reply.Runs.Select(ToRun).ToList();
         }
 
+        public async Task<List<RoutineGroupRow>> GroupsAsync()
+        {
+            esroutine.esroutineClient client = Client(out string error);
+
+            if (client == null)
+                throw new InvalidOperationException(error);
+
+            GroupListReply reply = await Task.Run(() => client.ListGroups(
+                new GroupListRequest { Clientid = NewClient(), Timestamp = Now() }));
+
+            Require(reply?.Status, "reading the routine groups");
+
+            return reply.Groups
+                .Select(g => new RoutineGroupRow(g.Groupname, g.Routineids.ToList()))
+                .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        public async Task SetGroupsAsync(string id, List<string> groups, bool remove)
+        {
+            esroutine.esroutineClient client = Client(out string error);
+
+            if (client == null)
+                throw new InvalidOperationException(error);
+
+            var request = new GroupMembershipRequest { Clientid = NewClient(), Timestamp = Now(), Routineid = id };
+
+            foreach (string name in groups ?? new List<string>())
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    request.Groups.Add(name.Trim());
+            }
+
+            GroupMembershipReply reply = remove
+                ? await Task.Run(() => client.RemoveFromGroup(request))
+                : await Task.Run(() => client.AddToGroup(request));
+
+            Require(reply?.Status, remove ? $"removing {id} from its groups" : $"filing {id} under a group");
+        }
+
         public async Task<List<string>> HandlersAsync()
         {
             esroutine.esroutineClient client = Client(out string error);
@@ -214,21 +254,62 @@ namespace ES.Engine.CenterConsole.Services
 
         public async Task SaveAsync(RoutineDraft draft)
         {
+            // ⚠️ THE GROUPING IS WRITTEN BY THE MANAGER'S OWN VERBS, NOT BY THE DEFINITION. An update that
+            // mentions no groups keeps the ones the routine has — which is right for a spec, but would mean a
+            // person who cleared the Groups box had it silently restored. So a difference between what the
+            // routine is in and what the box says is sent as AddToGroup/RemoveFromGroup before the save.
+            // ⚠️ A NEW ROUTINE HAS NOTHING TO DIFF AGAINST, AND THE VERBS WOULD FAIL. The editor gives a new
+            // draft an id it invented, so GetAsync finds no such routine and `before` comes back empty; every
+            // name in the box would then be sent as AddToGroup for an id that does not exist yet, which the
+            // manager refuses — and with it the whole create. Instead write the definition first: its Groups
+            // already travel with the routine, and the manager files them on create.
+            if (draft.IsNew || string.IsNullOrWhiteSpace(draft.Id))
+            {
+                await CreateAsync(draft);
+
+                return;
+            }
+
+            RoutineRow row = await GetAsync(draft.Id);
+            List<string> before = row?.Groups ?? new List<string>();
+            List<string> now = draft.Groups ?? new List<string>();
+
+            foreach (string gone in before.Where(b => !now.Any(n => string.Equals(n, b, StringComparison.OrdinalIgnoreCase))))
+                await SetGroupsAsync(draft.Id, new List<string> { gone }, true);
+
+            foreach (string added in now.Where(n => !before.Any(b => string.Equals(b, n, StringComparison.OrdinalIgnoreCase))))
+                await SetGroupsAsync(draft.Id, new List<string> { added }, false);
+
+            await SaveDefinitionAsync(draft);
+        }
+
+        /// <summary>
+        /// Write the definition itself, kept apart from <see cref="SaveAsync"/> so the grouping can be moved
+        /// first without this part having to know about groups at all.
+        /// </summary>
+        private async Task CreateAsync(RoutineDraft draft)
+        {
             esroutine.esroutineClient client = Client(out string error);
 
             if (client == null) throw new InvalidOperationException(error);
 
             ES.Proto.Routine.Routine routine = ToProto(draft);
 
-            if (draft.IsNew)
-            {
-                CreateRoutineReply created = await client.CreateRoutineAsync(
-                    new CreateRoutineRequest { Clientid = NewClient(), Timestamp = Now(), Routine = routine });
+            // The reply carries the groups too: CreateRoutine files whatever the routine names itself.
+            CreateRoutineReply created = await client.CreateRoutineAsync(
+                new CreateRoutineRequest { Clientid = NewClient(), Timestamp = Now(), Routine = routine });
 
-                Require(created?.Status, "create the routine");
+            Require(created?.Status, "create the routine");
+        }
 
-                return;
-            }
+        /// <summary>Rewrite an existing definition. The grouping is already in place by the time this runs.</summary>
+        private async Task SaveDefinitionAsync(RoutineDraft draft)
+        {
+            esroutine.esroutineClient client = Client(out string error);
+
+            if (client == null) throw new InvalidOperationException(error);
+
+            ES.Proto.Routine.Routine routine = ToProto(draft);
 
             UpdateRoutineReply updated = await client.UpdateRoutineAsync(
                 new UpdateRoutineRequest { Clientid = NewClient(), Timestamp = Now(), Routine = routine });
@@ -264,6 +345,7 @@ namespace ES.Engine.CenterConsole.Services
             NotifyOnFail = routine.Notifyonfail,
             Draft = routine.Draft,
             Author = routine.Author ?? string.Empty,
+            Groups = routine.Groups?.ToList() ?? new List<string>(),
             Cron = routine.Schedule?.Cron ?? string.Empty,
             Repeats = routine.Schedule?.Repeats ?? true,
             LastRunTime = routine.Schedule?.Lastruntime ?? string.Empty,
@@ -296,6 +378,11 @@ namespace ES.Engine.CenterConsole.Services
                 // these would promote an agent's draft to live and forget who wrote it.
                 Draft = draft.Draft,
                 Author = draft.Author ?? string.Empty,
+
+                // ⚠️ The grouping travels with the draft, because a save writes the whole routine. The
+                // manager only takes a grouping from a caller that NAMES one, so a caller that knows nothing
+                // of groups cannot unfile a routine by omitting it.
+                Groups = { },
                 Schedule = new Schedule
                 {
                     Cron = draft.Cron ?? string.Empty,
@@ -307,6 +394,12 @@ namespace ES.Engine.CenterConsole.Services
             };
 
             routine.Lastrunmessages.AddRange(draft.LastRunMessages ?? new List<string>());
+
+            foreach (string name in draft.Groups ?? new List<string>())
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    routine.Groups.Add(name.Trim());
+            }
 
             foreach (RoutineTaskDraft task in draft.Tasks ?? new List<RoutineTaskDraft>())
             {
@@ -363,7 +456,8 @@ namespace ES.Engine.CenterConsole.Services
             routine.Schedule?.Cron,
             routine.Schedule?.Nextruntime,
             routine.Draft,
-            routine.Author ?? string.Empty);
+            routine.Author ?? string.Empty,
+            routine.Groups?.ToList() ?? new List<string>());
 
         private static RoutineRunRow ToRun(RoutineRun run) => new(
             run.Runid,

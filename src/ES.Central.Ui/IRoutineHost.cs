@@ -12,10 +12,18 @@ namespace ES.Central.Ui
     /// two apart because they need different verbs — a draft is waiting for a decision, a disabled routine is not.
     /// <paramref name="Author"/> is audit only (who typed it), never a permission.
     /// </summary>
+    /// ⚠️ <paramref name="Groups"/> are the MANAGER's group names (AddToGroup/RemoveFromGroup), not a
+    /// convention the page invented. A routine may be in several, and a routine in none is simply ungrouped —
+    /// which is every routine written before grouping existed, and must keep rendering as it always has.
     public sealed record RoutineRow(string Id, string Name, string Description, bool Enabled,
                                     string TriggerMode, bool LastRunSuccess, List<string> LastRunMessages,
                                     int TaskCount, string Cron, string NextRun, bool Draft = false,
-                                    string Author = "");
+                                    string Author = "", List<string> Groups = null);
+
+    /// <summary>
+    /// One group, as the manager stores it: a name and the routines filed under it.
+    /// </summary>
+    public sealed record RoutineGroupRow(string Name, List<string> RoutineIds);
 
     /// <summary>One step of a routine. The parameters are shown as the engine stores them.</summary>
     public sealed record RoutineTaskRow(string TaskId, string Command);
@@ -105,6 +113,16 @@ namespace ES.Central.Ui
 
         public string Author { get; set; } = "";
 
+        /// <summary>
+        /// Which groups this routine is filed under, as the manager stores them.
+        ///
+        /// ⚠️ CARRIED BY THE DRAFT AND EDITED HERE, because the grouping is the one field a person is meant to
+        /// change from the console. But a save writes the WHOLE routine: a draft that did not carry these
+        /// would unfile the routine on every save, which is the same mistake NotifyOnFail and MaxConcurrent
+        /// already taught this file.
+        /// </summary>
+        public List<string> Groups { get; set; } = new();
+
         public List<RoutineTaskDraft> Tasks { get; set; } = new();
 
         /// <summary>
@@ -185,6 +203,21 @@ namespace ES.Central.Ui
         /// happened, and they age out with the manager's retention. A run in flight makes the manager refuse.
         /// </summary>
         Task DeleteRoutineAsync(string id);
+
+        /// <summary>
+        /// The group names the manager knows about, each with the routines filed under it.
+        ///
+        /// ⚠️ From the SERVICE, not derived from the list rows. A console that worked the names out of the
+        /// routines it happened to have would offer a different set of groups to every page and invent a name
+        /// for a routine whose group has no other member left.
+        /// </summary>
+        Task<List<RoutineGroupRow>> GroupsAsync();
+
+        /// <summary>
+        /// File a routine under the groups named, or take it out of the ones named. The manager owns the
+        /// names; a page cannot invent one here and expect the next page to see it.
+        /// </summary>
+        Task SetGroupsAsync(string id, List<string> groups, bool remove);
 
         Task<List<string>> HandlersAsync();
 
