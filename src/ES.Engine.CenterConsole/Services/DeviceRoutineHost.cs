@@ -258,7 +258,19 @@ namespace ES.Engine.CenterConsole.Services
             // mentions no groups keeps the ones the routine has — which is right for a spec, but would mean a
             // person who cleared the Groups box had it silently restored. So a difference between what the
             // routine is in and what the box says is sent as AddToGroup/RemoveFromGroup before the save.
-            RoutineRow row = string.IsNullOrWhiteSpace(draft.Id) ? null : await GetAsync(draft.Id);
+            // ⚠️ A NEW ROUTINE HAS NOTHING TO DIFF AGAINST, AND THE VERBS WOULD FAIL. The editor gives a new
+            // draft an id it invented, so GetAsync finds no such routine and `before` comes back empty; every
+            // name in the box would then be sent as AddToGroup for an id that does not exist yet, which the
+            // manager refuses — and with it the whole create. Instead write the definition first: its Groups
+            // already travel with the routine, and the manager files them on create.
+            if (draft.IsNew || string.IsNullOrWhiteSpace(draft.Id))
+            {
+                await CreateAsync(draft);
+
+                return;
+            }
+
+            RoutineRow row = await GetAsync(draft.Id);
             List<string> before = row?.Groups ?? new List<string>();
             List<string> now = draft.Groups ?? new List<string>();
 
@@ -268,21 +280,36 @@ namespace ES.Engine.CenterConsole.Services
             foreach (string added in now.Where(n => !before.Any(b => string.Equals(b, n, StringComparison.OrdinalIgnoreCase))))
                 await SetGroupsAsync(draft.Id, new List<string> { added }, false);
 
+            await SaveDefinitionAsync(draft);
+        }
+
+        /// <summary>
+        /// Write the definition itself, kept apart from <see cref="SaveAsync"/> so the grouping can be moved
+        /// first without this part having to know about groups at all.
+        /// </summary>
+        private async Task CreateAsync(RoutineDraft draft)
+        {
             esroutine.esroutineClient client = Client(out string error);
 
             if (client == null) throw new InvalidOperationException(error);
 
             ES.Proto.Routine.Routine routine = ToProto(draft);
 
-            if (draft.IsNew)
-            {
-                CreateRoutineReply created = await client.CreateRoutineAsync(
-                    new CreateRoutineRequest { Clientid = NewClient(), Timestamp = Now(), Routine = routine });
+            // The reply carries the groups too: CreateRoutine files whatever the routine names itself.
+            CreateRoutineReply created = await client.CreateRoutineAsync(
+                new CreateRoutineRequest { Clientid = NewClient(), Timestamp = Now(), Routine = routine });
 
-                Require(created?.Status, "create the routine");
+            Require(created?.Status, "create the routine");
+        }
 
-                return;
-            }
+        /// <summary>Rewrite an existing definition. The grouping is already in place by the time this runs.</summary>
+        private async Task SaveDefinitionAsync(RoutineDraft draft)
+        {
+            esroutine.esroutineClient client = Client(out string error);
+
+            if (client == null) throw new InvalidOperationException(error);
+
+            ES.Proto.Routine.Routine routine = ToProto(draft);
 
             UpdateRoutineReply updated = await client.UpdateRoutineAsync(
                 new UpdateRoutineRequest { Clientid = NewClient(), Timestamp = Now(), Routine = routine });
