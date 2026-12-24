@@ -33,9 +33,15 @@ a new routine with the ones it belongs to.
 ## Why a save does not un-file a routine
 
 Every writer in this stack rebuilds a routine from the caller's payload — that is how `notifyOnFail`,
-`maxConcurrent` and `draft` were nearly lost, and the same rule keeps costing. So `RoutineWriter.CarryForward`
-carries the group forward whenever the incoming routine has none, the way it carries `enabled`, `draft` and
-`author`. An edit of a routine's DEFINITION must not also change where it is filed.
+`maxConcurrent` and `draft` were nearly lost, and the same rule keeps costing. So one rule,
+`RoutineWriter.CarryGroupForward`, carries the group forward whenever the incoming routine has none, the way
+`CarryForward` carries `enabled`, `draft` and `author`. An edit of a routine's DEFINITION must not also change
+where it is filed.
+
+⚠️ The rule is applied by **both** write paths, not only the spec path. The manager's own gRPC `UpdateRoutine`
+verb stores a caller's payload and calls the same helper (`ESRoutineImpl.cs`), because a client built before
+the field existed reaches that verb without ever meeting `RoutineWriter` — and a rule one door enforces is a
+rule a client can go around.
 
 The consequence is deliberate: an absent `"group"` in a spec means "keep what it had", so removing a routine
 from a group is `SetRoutineGroup`, not a spec. `src/ES.Routine.UnitTests/RoutineGroupTests.cs` pins both

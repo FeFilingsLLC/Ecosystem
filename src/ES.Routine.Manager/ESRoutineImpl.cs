@@ -598,6 +598,13 @@ namespace ES.Routine.Manager
                     };
                 }
 
+                // ⚠️ THE GROUP IS CARRIED FORWARD HERE TOO, because this verb is the manager's OWN door and a
+                // caller can come through it without ever meeting RoutineWriter. A client built before the field
+                // existed sends an empty `group` — and storing that payload verbatim would un-file a routine
+                // nobody decided to move, which is the exact loss the spec path's carry-forward exists to stop.
+                // Moving a routine out of its group is SetRoutineGroup, not the absence of a value.
+                RoutineWriter.CarryGroupForward(_routines[routineId], request.Routine);
+
                 _routines[routineId] = request.Routine;
 
                 if (!SaveRoutines())

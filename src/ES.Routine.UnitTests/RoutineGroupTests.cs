@@ -175,6 +175,37 @@ namespace ES.Routine.UnitTests
         }
 
         [Fact]
+        public void TheManagerUpdateVerbCarriesTheGroupForwardToo()
+        {
+            // ⚠️ THE DOOR THE WRITER IS NOT IN FRONT OF. `UpdateRoutine` is the manager's own gRPC verb and a
+            // client can call it without ever passing through RoutineWriter.Save — an older console, a script,
+            // a future agent. Such a caller sends an empty `group` because it does not know the field exists, and
+            // a store-it-verbatim verb would un-file the routine on that call alone.
+            //
+            // This pins the manager verb's use of the same rule rather than the rule itself (see the three tests
+            // above): if someone removes the call from ESRoutineImpl, the manager stops honouring its own rule
+            // and this test is the only thing left to notice.
+            EPR.Routine stored = new EPR.Routine { Routineid = "grouped-test", Group = "estate" };
+            EPR.Routine fromClient = new EPR.Routine { Routineid = "grouped-test" };
+
+            RoutineWriter.CarryGroupForward(stored, fromClient);
+
+            Assert.Equal("estate", fromClient.Group);
+        }
+
+        [Fact]
+        public void TheGroupRuleIsUnchangedByARoutineThatDoesNotExistYet()
+        {
+            // A create has nothing to carry from: the rule must be a no-op rather than a crash, since the manager
+            // calls the same helper for both verbs.
+            EPR.Routine incoming = new EPR.Routine { Routineid = "brand-new" };
+
+            RoutineWriter.CarryGroupForward(null, incoming);
+
+            Assert.Equal(string.Empty, incoming.Group);
+        }
+
+        [Fact]
         public void TakingARoutineOutOfItsGroupIsNotSomethingASaveDoes()
         {
             // ⚠️ The spec language has no "no group" spelling — an absent key means "keep what it had" — so

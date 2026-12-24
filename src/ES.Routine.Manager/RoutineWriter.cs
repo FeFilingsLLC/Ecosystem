@@ -230,14 +230,7 @@ namespace ES.Routine.Manager
             incoming.Enabled = existing.Enabled;
             incoming.Draft = existing.Draft;
 
-            // ⚠️ THE GROUP SURVIVES A SAVE THAT DID NOT MENTION IT. The compiler reads "group" when the spec
-            // has one and leaves it empty when it does not, so carrying the stored one forward on the empty
-            // case is what stops a re-save from quietly un-filing a routine that is still filed. Taking a
-            // routine OUT of its group is SetRoutineGroup's job: the spec language has no "no group" spelling,
-            // and an unconditional overwrite here would be the one way a routine could lose its filing without
-            // anyone deciding to.
-            if (string.IsNullOrWhiteSpace(incoming.Group))
-                incoming.Group = existing.Group ?? string.Empty;
+            CarryGroupForward(existing, incoming);
 
             // The AUTHOR is who wrote it first. An edit by someone else is a log line, not a rewrite of the
             // record of origin — and a caller with no header would otherwise be recorded as "authoring-key".
@@ -251,6 +244,33 @@ namespace ES.Routine.Manager
 
             incoming.Schedule.Lastruntime = existing.Schedule?.Lastruntime ?? string.Empty;
             incoming.Schedule.Nextruntime = existing.Schedule?.Nextruntime ?? string.Empty;
+        }
+
+        /// <summary>
+        /// ⚠️ THE GROUP SURVIVES A WRITE THAT DID NOT MENTION IT — the whole rule, in one place.
+        ///
+        /// A group is a filing label the CALLER did not choose to send: a spec with no "group" key, or a client
+        /// built before the field existed, both arrive with an empty one. Overwriting the stored routine with
+        /// that would quietly un-file a routine nobody decided to move — the same mistake `notifyOnFail`,
+        /// `maxConcurrent` and `draft` already made on this estate.
+        ///
+        /// Taking a routine OUT of its group is therefore a decision, not an omission: `SetRoutineGroup` with
+        /// an empty name is the only thing that does it. An unconditional overwrite here would be the one way a
+        /// routine could lose its filing without anyone deciding to.
+        ///
+        /// ⚠️ Applied by EVERY write path that replaces a stored routine, not only this one: the manager's own
+        /// gRPC `UpdateRoutine` stores a caller's payload directly and calls this too. A rule that only covers
+        /// the spec path is a rule a client can go around.
+        ///
+        /// Internal so the tests can pin it, for the same reason `CarryForward` is.
+        /// </summary>
+        internal static void CarryGroupForward(EPR.Routine existing, EPR.Routine incoming)
+        {
+            if (existing == null || incoming == null)
+                return;
+
+            if (string.IsNullOrWhiteSpace(incoming.Group))
+                incoming.Group = existing.Group ?? string.Empty;
         }
 
         #endregion
