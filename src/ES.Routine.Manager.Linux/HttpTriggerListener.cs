@@ -527,11 +527,12 @@ namespace ES.Routine.Manager
             }
 
             string rest = Uri.UnescapeDataString(path.Substring("/routines/".Length));
+            string routineId = rest;
 
             // DELETE /routines/{id}/groups — take the routine out of the groups named in the body.
             if (rest.EndsWith("/groups", StringComparison.OrdinalIgnoreCase))
             {
-                string routineId = rest.Substring(0, rest.Length - "/groups".Length);
+                routineId = rest.Substring(0, rest.Length - "/groups".Length);
 
                 RoutineWriter.Reply reply = RoutineWriter.SetGroup(_routines, routineId,
                                                                    GroupNames(context), true);
@@ -544,8 +545,6 @@ namespace ES.Routine.Manager
             RoutineWriter.Reply routine = RoutineWriter.Delete(_routines, routineId, scope >= RoutineKeys.Scope.Owner);
 
             Write(context, routine.Status, routine.Body);
-
-            Write(context, reply.Status, reply.Body);
         }
 
         #endregion
@@ -584,7 +583,7 @@ namespace ES.Routine.Manager
         /// every group" — the HttpListener answers a bodiless DELETE with no framing, and a caller emptying a
         /// routine must not have to invent a JSON body to say so.
         /// </summary>
-        private static IList<string> GroupNames(HttpListenerContext context)
+        private IList<string> GroupNames(HttpListenerContext context)
         {
             string body;
 
@@ -608,7 +607,7 @@ namespace ES.Routine.Manager
         /// Every group the manager knows, for a caller that means "ungroup this routine" and did not want to
         /// name them. Empty when the manager cannot be asked, which leaves the call a no-op rather than a crash.
         /// </summary>
-        private static IList<string> AllGroups()
+        private IList<string> AllGroups()
         {
             List<string> names = new List<string>();
 
@@ -621,8 +620,9 @@ namespace ES.Routine.Manager
                         Timestamp = RoutineJson.Stamp()
                     }, null).GetAwaiter().GetResult();
 
-                foreach (EPR.RoutineGroup group in reply?.Groups ?? new List<EPR.RoutineGroup>())
-                    names.Add(group.Groupname);
+                if (reply?.Groups != null)
+                    foreach (EPR.RoutineGroup group in reply.Groups)
+                        names.Add(group.Groupname);
             }
             catch (Exception)
             {

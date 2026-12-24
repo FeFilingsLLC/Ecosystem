@@ -755,7 +755,12 @@ namespace ES.Routine.Manager
                 string name = (groups.GetString() ?? string.Empty).Trim();
 
                 if (name.Length == 0)
+                {
+                    result.Errors.Add($"\"groups\" names an empty group: a group name needs at least one character"
+                                      + $" and at most {RoutineGroups.MAX_NAME_LENGTH}.");
+
                     return names;
+                }
 
                 if (!RoutineGroups.NameIsUsable(name))
                 {
@@ -786,7 +791,13 @@ namespace ES.Routine.Manager
                 name = name.Trim();
 
                 if (name.Length == 0)
+                {
+                    if (element.ValueKind == JsonValueKind.String)
+                        result.Errors.Add($"\"groups\" names an empty group: a group name needs at least one character"
+                                          + $" and at most {RoutineGroups.MAX_NAME_LENGTH}.");
+
                     continue;
+                }
 
                 if (!RoutineGroups.NameIsUsable(name))
                 {

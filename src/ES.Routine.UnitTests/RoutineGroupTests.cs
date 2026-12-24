@@ -136,7 +136,7 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void ASpecMayFileItsRoutineUnderAGroup()
         {
-            RoutineCompiler.Result result = RoutineCompiler.Compile(Spec(@"""groups"": [""estate backup""]"), Handlers(), Values(), "frontDesk");
+            RoutineCompiler.Result result = RoutineCompiler.Compile(Spec("\"groups\": [\"estate backup\"]"), Handlers(), Values(), "frontDesk");
 
             Assert.True(result.CanSave, string.Join(" | ", result.Errors));
             Assert.Equal(new List<string> { "estate backup" }, RoutineGroups.NamesOf(result.Routine));
@@ -145,7 +145,7 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void AGroupMayBeNamedAsOneString()
         {
-            RoutineCompiler.Result result = RoutineCompiler.Compile(Spec(@"""groups"": ""nightly"""),
+            RoutineCompiler.Result result = RoutineCompiler.Compile(Spec("\"groups\": \"nightly\""),
                                                                 Handlers(), Values(), "frontDesk");
 
             Assert.True(result.CanSave, string.Join(" | ", result.Errors));
@@ -166,7 +166,7 @@ namespace ES.Routine.UnitTests
         {
             // ⚠️ A spec that named a group and stored nothing would look as though it worked: the routine
             // would turn up in the flat list with no way to tell the author the filing was lost.
-            RoutineCompiler.Result result = Compile(Spec(@"""groups"": [""""]"));
+            RoutineCompiler.Result result = Compile(Spec("\"groups\": [\"\"]"));
 
             Assert.False(result.CanSave);
             Assert.Contains(result.Errors, e => e.Contains("groups"));
@@ -176,7 +176,7 @@ namespace ES.Routine.UnitTests
         public void ANonStringGroupNameIsSkippedRatherThanGuessedAt()
         {
             // A number is not a name; inventing "12" as one would file the routine somewhere nobody asked for.
-            RoutineCompiler.Result result = Compile(Spec(@"""groups"": [12]"));
+            RoutineCompiler.Result result = Compile(Spec("\"groups\": [12]"));
 
             Assert.True(result.CanSave, string.Join(" | ", result.Errors));
             Assert.Empty(RoutineGroups.NamesOf(result.Routine));
@@ -193,13 +193,14 @@ namespace ES.Routine.UnitTests
         /// A routine spec with one extra property spliced in, so the test is about the GROUPS and not about
         /// remembering the rest of the spec.
         /// </summary>
-        static string Spec(string extra) => @"{
-            ""id"": ""a-test-routine"",
-            ""name"": ""A test routine"",
-            ""trigger"": { ""cron"": ""30 4 * * *"" },
-            """ + extra.Trim() + @",
-            ""steps"": [ { ""agent"": ""software-3"", ""prompt"": ""Do the thing."" } ]
-        }";
+        static string Spec(string extra) =>
+            "{\n"
+            + "    \"id\": \"a-test-routine\",\n"
+            + "    \"name\": \"A test routine\",\n"
+            + "    \"trigger\": { \"cron\": \"30 4 * * *\" },\n"
+            + "    " + extra.Trim() + ",\n"
+            + "    \"steps\": [ { \"agent\": \"software-3\", \"prompt\": \"Do the thing.\" } ]\n"
+            + "}";
 
         static EPR.RoutineGroup Group(string name, params string[] members)
         {

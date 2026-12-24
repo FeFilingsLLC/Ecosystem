@@ -1,4 +1,4 @@
-using ES.Proto.Routine;
+using EPR = ES.Proto.Routine;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -48,7 +48,7 @@ namespace ES.Routine.Manager
         /// The groups a caller has just named on a routine. The same reading <see cref="NamesOf"/> gives, so a
         /// caller and the manager cannot disagree about what "named no groups" means.
         /// </summary>
-        public static IList<string> Names(Routine routine) => NamesOf(routine);
+        public static IList<string> Names(EPR.Routine routine) => NamesOf(routine);
 
         /// <summary>
         /// Which groups a routine is in, read the way the list wants it: trimmed, in the order they were
@@ -58,7 +58,7 @@ namespace ES.Routine.Manager
         /// free; this is the one place that reads them, so a stray whitespace or a double entry cannot show
         /// two groups that are the same group.
         /// </summary>
-        public static IList<string> NamesOf(Routine routine) // null is "nothing to file", not an error
+        public static IList<string> NamesOf(EPR.Routine routine) // null is "nothing to file", not an error
         {
             List<string> names = new List<string>();
 
@@ -85,7 +85,7 @@ namespace ES.Routine.Manager
         /// has drifted from the store would list differently from every other view of it. This is called on
         /// every read of a routine so the two cannot disagree for long.
         /// </summary>
-        public static Routine Sync(Routine routine, IEnumerable<RoutineGroup> groups)
+        public static EPR.Routine Sync(EPR.Routine routine, IEnumerable<EPR.RoutineGroup> groups)
         {
             if (routine == null)
                 return null;
@@ -95,7 +95,7 @@ namespace ES.Routine.Manager
             if (groups == null)
                 return routine;
 
-            foreach (RoutineGroup group in groups)
+            foreach (EPR.RoutineGroup group in groups)
             {
                 if (group?.Routineids == null || group.Routineids.Count == 0)
                     continue;

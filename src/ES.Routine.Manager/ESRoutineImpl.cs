@@ -1407,7 +1407,9 @@ namespace ES.Routine.Manager
                             _groups.Remove(name);
                     }
 
-                    routine.Groups.RemoveAll(name => gone.Contains(name, StringComparer.OrdinalIgnoreCase));
+                    for (int i = routine.Groups.Count - 1; i >= 0; i--)
+                        if (gone.Contains(routine.Groups[i], StringComparer.OrdinalIgnoreCase))
+                            routine.Groups.RemoveAt(i);
 
                     if (!SaveGroups())
                         return Task.FromResult(GroupFailed(verb, "the group names could not be saved", routine));
@@ -1512,6 +1514,8 @@ namespace ES.Routine.Manager
                 Routine = routine
             };
         }
+
+        #endregion
 
         #endregion
     }
