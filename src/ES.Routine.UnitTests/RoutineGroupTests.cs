@@ -221,6 +221,37 @@ namespace ES.Routine.UnitTests
         }
 
         #endregion
+
+        #region Retiring a group that has nothing left in it
+
+        [Fact]
+        public void AGroupNameAnotherRoutineStillUsesIsNotRetired()
+        {
+            // ⚠️ The half of the rule that protects an estate. Filing a routine OUT of a group it shares with
+            // others must not take the name away from the ones that stayed: `members` is what every routine's
+            // filing looks like AFTER the change, and a name still in it is a live group whoever is asking.
+            Assert.False(RoutineGroups.RetireIfEmpty("estate", new[] { "billing", "estate" }));
+        }
+
+        [Fact]
+        public void ANullOrEmptyMemberListIsNotANameToRetire()
+        {
+            // "Filed nowhere" is not a group name, so it is never asked about — and a blank name asked about
+            // is answered with nothing rather than with a write to the manager's file.
+            Assert.False(RoutineGroups.RetireIfEmpty(string.Empty, new[] { "estate" }));
+            Assert.False(RoutineGroups.RetireIfEmpty("   ", new string[0]));
+        }
+
+        [Fact]
+        public void TheRetireRuleComparesNamesTheWayTheFileDoes()
+        {
+            // The file's own comparison is case-insensitive, so " Estate " is the same group as "estate" and
+            // must not be reported as free while a routine is still filed under it. (The file itself is not
+            // read on a machine that has no file system, so this pins the COMPARISON rather than the write.)
+            Assert.False(RoutineGroups.RetireIfEmpty("estate", new[] { " Estate " }));
+        }
+
+        #endregion
     }
 
     /// <summary>

@@ -30,6 +30,21 @@ a new routine with the ones it belongs to.
 - **On the consoles:** the web console's routine editor offers the manager's names in a dropdown and its
   routines list can be filtered to one group; the device console orders its list by group.
 
+## A group retires when nothing is left in it
+
+The names list only ever grows by itself, and a name that grows a group keeps offering it forever. So two acts
+retire a name — both through the one rule `RoutineGroups.RetireIfEmpty`, which removes a name ONLY when no
+routine's filing names it any more:
+
+- **Deleting the last routine in a group** (`DELETE /routines/{id}`, `RoutineWriter.Delete`) — the reply carries
+  `"groupRetired": "estate"` when that happened.
+- **Filing the last routine out of a group** (`SetRoutineGroup` with an empty name).
+
+⚠️ A name another routine still uses is left alone even when the caller is talking about one routine: the
+member list is every OTHER routine's filing after the change, compared case-insensitively the way the file is.
+And a failure to retire is a warning, never a reason to claim a delete failed — the routine is gone either way.
+`src/ES.Routine.UnitTests/RoutineGroupTests.cs` pins the comparison and the "never retire a live name" half.
+
 ## Why a save does not un-file a routine
 
 Every writer in this stack rebuilds a routine from the caller's payload — that is how `notifyOnFail`,

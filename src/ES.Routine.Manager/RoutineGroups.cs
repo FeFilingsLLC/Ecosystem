@@ -188,6 +188,50 @@ namespace ES.Routine.Manager
             return trimmed.Length > 0 && All().Contains(trimmed, StringComparer.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Retire a group name that has just lost its LAST routine — the one act that can make a name dead.
+        ///
+        /// ⚠️ WHY THIS EXISTS AND WHY IT IS THE ONLY TIME. `Add` grows the list the consoles offer, and nothing
+        /// in this class shrinks it: without this, the last member of a group is deleted (or re-filed out of it)
+        /// and the name stays offered forever, so `GET /groups` and every console dropdown keep suggesting a
+        /// group with nothing in it. That is the drift the "the manager owns the names" rule exists to prevent,
+        /// arriving by the other door.
+        ///
+        /// ⚠️ IT ONLY EVER REMOVES A NAME WHEN THE SET IS EMPTY. <paramref name="members"/> is every routine's
+        /// group, as it looks AFTER the change: a name another routine still uses is left alone even when the
+        /// caller asked about it, because the caller is talking about one routine and the file lists names.
+        /// A name nobody has is retired; one that was never in the list is a no-op returning false.
+        ///
+        /// ⚠️ NOT a re-file. Removing a name never moves a routine — see the class note — so this asks the
+        /// question the manager can answer honestly (is anything still filed here?) and does nothing else.
+        /// </summary>
+        /// <returns>True when the name was in the manager's list and the file was rewritten without it.
+        /// False means NOTHING changed — not a fault, and the usual answer on a machine whose file system
+        /// cannot be reached (a unit test), which is why every caller treats false as ordinary.</returns>
+        public static bool RetireIfEmpty(string name, IEnumerable<string> members)
+        {
+            string trimmed = (name ?? string.Empty).Trim();
+
+            if (trimmed.Length == 0)
+                return false;
+
+            // Anything still filed here is a live group, whoever is asking. The comparison is the file's own
+            // (case-insensitive), so "Estate " and "estate" are one group and not two.
+            if (members != null && members.Any(m => string.Equals((m ?? string.Empty).Trim(), trimmed,
+                                                                  StringComparison.OrdinalIgnoreCase)))
+                return false;
+
+            if (!IsKnown(trimmed))
+                return false;
+
+            if (!Remove(trimmed))
+                return false;
+
+            Logging.Info($"Routine group [{trimmed}] retired — its last routine is gone");
+
+            return true;
+        }
+
         /// <summary>Write the names back as one ';'-separated pair. The only writer of this file.</summary>
         static bool Write(string path, IList<string> names)
         {

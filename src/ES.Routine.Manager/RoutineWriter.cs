@@ -362,19 +362,79 @@ namespace ES.Routine.Manager
 
             Logging.Info($"Routine [{id}] deleted (was draft: {existing.Draft})");
 
-            return new Reply
+            // ⚠️ RETIRE THE GROUP WHEN THIS WAS ITS LAST ROUTINE. A group is offered because something is filed
+            // in it, so a delete that empties one has to say so or `GET /groups` keeps offering a group with
+            // nothing in it forever. Only an emptied name is touched (see RoutineGroups.RetireIfEmpty), and a
+            // name another routine still uses is left exactly as it was.
+            bool retired = RetireGroupIfEmptied(routines, existing);
+
+            Dictionary<string, object> body = new Dictionary<string, object>
             {
-                Status = 200,
-                Body = new Dictionary<string, object>
-                {
-                    { "ok", true }, { "deleted", id }, { "wasDraft", existing.Draft }
-                }
+                { "ok", true }, { "deleted", id }, { "wasDraft", existing.Draft }
             };
+
+            if (retired)
+                body["groupRetired"] = existing.Group.Trim();
+
+            return new Reply { Status = 200, Body = body };
         }
 
         #endregion
 
         #region Helpers
+
+        /// <summary>
+        /// Retire the group the deleted routine was filed in, when nothing else is filed in it any more.
+        ///
+        /// ⚠️ The deleted routine is already gone, so the member list read here is the estate AFTER the delete
+        /// — which is exactly the question the rule needs answered.
+        ///
+        /// ⚠️ A failure here NEVER fails the delete. The routine is gone and the caller is told so; the group
+        /// list being one name too long is a warning in the reply and a line in the log, not a reason to claim
+        /// the routine still exists.
+        /// </summary>
+        static bool RetireGroupIfEmptied(ESRoutineImpl routines, EPR.Routine deleted)
+        {
+            string group = (deleted?.Group ?? string.Empty).Trim();
+
+            if (group.Length == 0)
+                return false;
+
+            try
+            {
+                // The manager's own id list, then each surviving routine's filing — no second list of what
+                // exists, so the answer is the one a console would get from the same surface.
+                EPR.RoutineIdListReply listing = routines.GetRoutineIds(
+                    new EPR.RoutineIdListRequest { Clientid = Client(), Timestamp = Stamp() }, null)
+                    .GetAwaiter().GetResult();
+
+                if (listing?.Status == null || !listing.Status.Success)
+                {
+                    Logging.Warn($"Could not list routines after deleting [{deleted.Routineid}]: the group "
+                                 + $"[{group}] may be offered although nothing is filed in it");
+
+                    return false;
+                }
+
+                List<string> members = new List<string>();
+
+                foreach (string id in listing.Routineids)
+                {
+                    EPR.Routine survivor = Fetch(routines, id);
+
+                    if (survivor != null)
+                        members.Add(survivor.Group);
+                }
+
+                return RoutineGroups.RetireIfEmpty(group, members);
+            }
+            catch (Exception exc)
+            {
+                Logging.Warn($"Retiring the empty group [{group}] failed; the delete itself is done", exc);
+
+                return false;
+            }
+        }
 
         internal static EPR.Routine Fetch(ESRoutineImpl routines, string id)
         {

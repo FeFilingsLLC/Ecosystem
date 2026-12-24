@@ -1130,6 +1130,9 @@ namespace ES.Routine.Manager
 
                 EPR.Routine routine = _routines[routineId];
 
+                // The filing this routine is LEAVING, read before the assignment below overwrites it.
+                string previous = routine.Group ?? string.Empty;
+
                 routine.Group = group;
 
                 if (!SaveRoutines())
@@ -1145,6 +1148,21 @@ namespace ES.Routine.Manager
                         },
                         Routine = routine
                     });
+                }
+
+                // ⚠️ TAKING THE LAST ROUTINE OUT RETIRES THE NAME. A group is offered because something is
+                // filed in it, so an empty filing that empties one has to stop offering it — otherwise the
+                // consoles keep suggesting a group with nothing in it. Only an emptied name is touched, and a
+                // name another routine still uses is left alone; a routine the manager is NOT storing any more
+                // (it has just been deleted) is not a member, and the dictionary it came out of is the truth.
+                if (group.Length == 0 && !string.IsNullOrWhiteSpace(previous))
+                {
+                    List<string> members = _routines.Values.Where(r => r != null)
+                        .Select(r => r.Group).ToList();
+
+                    if (RoutineGroups.RetireIfEmpty(previous, members))
+                        Logging.Info($"Routine group [{previous.Trim()}] retired — routine [{routineId}] was "
+                                     + "its last member");
                 }
 
                 Logging.Info($"Routine [{routineId}] " + (group.Length > 0
