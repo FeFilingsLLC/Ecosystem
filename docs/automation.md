@@ -54,7 +54,11 @@ The path from a filed issue to a deployed release, in order:
    (`agent/issue-<n>-<attempt>` on later attempts), runs the
    `ecosystem-issue-implement` routine, evaluates the changed paths against the
    policy above, commits and pushes with the short-lived App installation token,
-   opens the pull request and applies `agent/pr-open`.
+   opens the pull request and applies `agent/pr-open`. The branch and the pull
+   request are therefore attributed to the implementer GitHub App rather than to
+   the reviewer PAT, and the stage stops once the pull request is open: review
+   and merge belong to the next stage. This stage runs from the host controller,
+   not from the Routine Manager.
 5. **Review and merge.** The reviewer waits for the required status check
    literally named `build`, checks the pull request head out into the local
    repository, runs the `ecosystem-pr-review` routine as an identity distinct
