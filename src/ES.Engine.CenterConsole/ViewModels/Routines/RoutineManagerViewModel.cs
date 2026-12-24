@@ -36,6 +36,21 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
         /// order it implies has to come from the same field everywhere.
         /// </summary>
         public ObservableCollection<RoutineViewModel> Routines { get; set; } = new ObservableCollection<RoutineViewModel>();
+
+        /// <summary>
+        /// The group names the MANAGER knows, read once with the routine list. The page offers them beside
+        /// the routine's own group field, so an owner filing a routine can pick a name the manager has rather
+        /// than type a spelling that becomes a second group of the same name.
+        ///
+        /// ⚠️ ASKED FOR, NEVER KEPT HERE. The manager owns the names (RoutineGroups.cfg) and the web console
+        /// asks it the same way; a console with its own list is the drift this design exists to avoid.
+        ///
+        /// ⚠️ THE FIRST ENTRY IS ALWAYS THE EMPTY ONE — "no group" — and it is not one of the manager's names.
+        /// If the manager cannot answer, the list holds just that entry and the field below stays free text,
+        /// which is how a routine is still filed into a group the manager has never seen.
+        /// </summary>
+        public ObservableCollection<string> Groups { get; set; } = new ObservableCollection<string>();
+
         public RoutineViewModel SelectedRoutine
         {
             get => _selectedRoutine;
@@ -57,6 +72,17 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
             foreach (var routineId in routineIds)
                 if (RoutineManagerClient.GetRoutine(routineId, out var routine))
                     Routines.Add(new RoutineViewModel(this, routine));
+
+            // ⚠️ THE EMPTY CHOICE FIRST, and it is the VERB "no group": an absent group means "keep what
+            // the routine had" on every write path, so taking a routine out of its group has to be something
+            // the owner can pick rather than something they can only fail to type.
+            Groups.Add(string.Empty);
+
+            // ⚠️ A manager that cannot answer is NOT fatal and is not retried: the routine list is the page
+            // and the names are a hint beside it, so the free-text field below still takes any name.
+            if (RoutineManagerClient.GetRoutineGroups(out var groupNames))
+                foreach (var name in groupNames)
+                    Groups.Add(name);
 
             Sort();
         }

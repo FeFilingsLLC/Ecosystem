@@ -87,19 +87,31 @@
                 Grid.Column="1"
                 Grid.Row="1"
                 IsChecked="{Binding SelectedRoutine.Enabled, Mode=TwoWay}"/>
-            <!--The group this routine is filed under. ⚠️ FREE TEXT: this console holds no list of the
-                manager's group names, and an empty entry takes the routine out of its group.-->
+            <!--The group this routine is filed under. ⚠️ THE CHOICES COME FROM THE MANAGER (its
+                RoutineGroups.cfg, read with the routine list), never from a list this console keeps: an
+                owner who types "estate " where the manager has "estate" has made a second group of the same
+                name. The empty first entry is "no group", which is how a routine is taken out of one.
+                ⚠️ A name the manager has not seen is still a valid filing — the first routine into a group
+                is how that group is born — so the field stays a Picker WITH free text below it, and the
+                current value is shown even when it is not one of the manager's.-->
             <Label
                 Grid.Column="0"
                 Grid.Row="2"
                 Text="Group"
                 FontSize="Small"
                 Margin="0,10,0,0"/>
-            <Entry
+            <VerticalStackLayout
                 Grid.Column="1"
-                Grid.Row="2"
-                Text="{Binding SelectedRoutine.Group, Mode=TwoWay}"
-                Placeholder="Empty means no group"/>
+                Grid.Row="2">
+                <!-- ⚠️ The empty first choice is what TAKES a routine out of its group; the manager's
+                     names below it are what files one. -->
+                <Picker
+                    ItemsSource="{Binding Groups}"
+                    SelectedItem="{Binding SelectedRoutine.Group, Mode=TwoWay}"/>
+                <Entry
+                    Text="{Binding SelectedRoutine.Group, Mode=TwoWay}"
+                    Placeholder="Empty means no group"/>
+            </VerticalStackLayout>
 
             <Button
                 Grid.Column="1"

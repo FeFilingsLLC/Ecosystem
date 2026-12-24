@@ -28,7 +28,9 @@ a new routine with the ones it belongs to.
   enough: filing changes what a routine is related to, never whether it runs.
 - **Over gRPC:** `GetRoutineGroups` and `SetRoutineGroup` on `esroutine`.
 - **On the consoles:** the web console's routine editor offers the manager's names in a dropdown and its
-  routines list can be filtered to one group; the device console orders its list by group.
+  routines list can be filtered to one group. The device console reads the same names (`GetRoutineGroups`,
+  once with the routine list) to offer them beside the routine's group field, and orders its list by group —
+  with free text kept underneath, because filing into a name the manager has not seen is allowed.
 
 ## A group retires when nothing is left in it
 
