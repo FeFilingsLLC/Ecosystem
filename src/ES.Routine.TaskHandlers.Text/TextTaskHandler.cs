@@ -17,6 +17,7 @@ namespace ES.Routine.TaskHandlers.Text
         #region Constants
         const string TASK_COMMAND_ID = "Text";
         const string EXTRACT_CLI_ARG = "Extract";
+        const string COUNT_CLI_ARG = "Count";
 
         const string INPUT_PARAM = "TextInput";
         const string PATTERN_PARAM = "TextPattern";
@@ -44,6 +45,18 @@ namespace ES.Routine.TaskHandlers.Text
                     TaskParameter.Out(OUTPUT_PARAM, "The extracted text, empty when nothing matched."),
                     TaskParameter.Out("TextMatched", "true when the pattern matched.")
                 }
+            },
+            {
+                COUNT_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(INPUT_PARAM, "The run value holding the text to count in.", "AssetNames", TaskParameterKind.Keys),
+                    TaskParameter.In(PATTERN_PARAM, "The regular expression whose matches are counted.", @"(?m)\.deb$"),
+                    TaskParameter.Optional(OUTPUT_PARAM, "The run value the count lands on.", "TextCount"),
+                    TaskParameter.Optional(OPTIONS_PARAM, "Regex options: none, ignorecase, multiline, singleline, or comma-separated.", "none", TaskParameterKind.Text),
+
+                    TaskParameter.Out(OUTPUT_PARAM, "The number of matches."),
+                    TaskParameter.Out("TextMatched", "true when at least one match was found.")
+                }
             }
         };
         #endregion
@@ -51,7 +64,7 @@ namespace ES.Routine.TaskHandlers.Text
         #region Properties
         public string TaskCommandId => TASK_COMMAND_ID;
 
-        public IList<string> AvailableCliArgs => new List<string>() { EXTRACT_CLI_ARG };
+        public IList<string> AvailableCliArgs => new List<string>() { EXTRACT_CLI_ARG, COUNT_CLI_ARG };
 
         public IDictionary<string, IList<TaskParameter>> ParametersForCliArg => _parametersForCliArgs;
         #endregion
@@ -68,8 +81,10 @@ namespace ES.Routine.TaskHandlers.Text
                 }
 
                 string method = Method(taskCommandString);
+                if (string.Equals(method, COUNT_CLI_ARG, StringComparison.OrdinalIgnoreCase))
+                    return DoCount(config);
                 if (!string.Equals(method, EXTRACT_CLI_ARG, StringComparison.OrdinalIgnoreCase))
-                    return Fail(config, $"[{method}] is not a Text verb. Use {EXTRACT_CLI_ARG}.");
+                    return Fail(config, $"[{method}] is not a Text verb. Use {EXTRACT_CLI_ARG} or {COUNT_CLI_ARG}.");
 
                 string inputKey = ReadValue(config, INPUT_PARAM);
                 if (string.IsNullOrWhiteSpace(inputKey))
@@ -117,6 +132,39 @@ namespace ES.Routine.TaskHandlers.Text
                 Logging.Error($"Failed to execute {TASK_COMMAND_ID} task command {taskCommandString}", exc);
                 return Fail(config, exc.Message);
             }
+        }
+
+        bool DoCount(Configuration config)
+        {
+            string inputKey = ReadValue(config, INPUT_PARAM);
+            if (string.IsNullOrWhiteSpace(inputKey))
+                return Fail(config, $"{INPUT_PARAM} is required and was empty.");
+
+            string input = ReadValue(config, inputKey.Trim()) ?? string.Empty;
+            string pattern = ReadValue(config, PATTERN_PARAM);
+            if (string.IsNullOrEmpty(pattern))
+                return Fail(config, $"{PATTERN_PARAM} is required and was empty.");
+
+            string output = ReadValue(config, OUTPUT_PARAM);
+            if (string.IsNullOrWhiteSpace(output))
+                output = "TextCount";
+            output = output.Trim();
+
+            RegexOptions options = ParseOptions(ReadValue(config, OPTIONS_PARAM));
+            int count;
+            try
+            {
+                count = Regex.Matches(input, pattern, options).Count;
+            }
+            catch (ArgumentException exc)
+            {
+                return Fail(config, $"{PATTERN_PARAM} is not a valid regular expression: {exc.Message}");
+            }
+
+            SetTapeValue(config, output, count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SetTapeValue(config, "TextMatched", count > 0 ? "true" : "false");
+            Logging.Info($"{TASK_COMMAND_ID} {COUNT_CLI_ARG}: [{inputKey}] -> [{output}] count={count}");
+            return true;
         }
 
         static RegexOptions ParseOptions(string text)

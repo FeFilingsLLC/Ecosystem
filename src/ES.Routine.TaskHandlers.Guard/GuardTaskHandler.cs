@@ -457,7 +457,7 @@ namespace ES.Routine.TaskHandlers.GuardTask
             if (test.IndexOf(':') >= 0)
                 return test;
 
-            string argument = (ReadValue(config, VALUE_PARAM) ?? string.Empty).Trim();
+            string argument = RoutineTape.Substitute((ReadValue(config, VALUE_PARAM) ?? string.Empty).Trim(), config, TASK_COMMAND_ID);
 
             if (argument.Length == 0)
             {
