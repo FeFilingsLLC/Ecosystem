@@ -117,13 +117,34 @@ namespace ES.Routine.UnitTests
         }
 
         [Fact]
-        public void AnUnknownGroupNameIsNotARefusal()
+        public void AnEmptyNameIsNeverAGroupName()
         {
-            // ⚠️ The rule that lets a group be born: the first routine into a new group is what creates it.
-            // `IsKnown` answers what the consoles offer (what do you list?), never what the writer must not
-            // ask (may I file this?).
-            Assert.False(RoutineGroups.IsKnown("a-group-nobody-has-written"));
+            // ⚠️ The half of the rule that can be pinned WITHOUT a machine. "Is this name known?" is the
+            // manager's file on this box, so asking it here would make the suite depend on whether an owner
+            // happens to have filed something under this name already — a green test on one box and a red one
+            // on the next, for a reason nobody wrote down. What IS true everywhere is that a blank name is
+            // never a group: `Split` and `Read` drop it, and `IsKnown` refuses it before it ever looks.
             Assert.False(RoutineGroups.IsKnown(string.Empty));
+            Assert.False(RoutineGroups.IsKnown("   "));
+
+            Assert.Empty(RoutineGroups.Split(string.Empty));
+            Assert.Empty(RoutineGroups.Split(" ; ;; "));
+        }
+
+        [Fact]
+        public void AnUnseenNameIsSplitIntoTheNameItWasGiven()
+        {
+            // ⚠️ The mechanism behind "a group is born from its first routine", pinned without the file.
+            // Splitting is the whole of what a new name needs from the manager: it is read as exactly one
+            // group, so a spec naming a group nobody has written yet does not become "no group".
+            Assert.Equal(new[] { "a-group-nobody-has-written" },
+                         RoutineGroups.Split("a-group-nobody-has-written"));
+
+            // ...and the file's reader is what turns those into the names every console offers.
+            Configuration config = new Configuration();
+            config.Pairs.Add(new ConfigPair() { Key = RoutineGroups.SET_NAME, Value = "a-group-nobody-has-written" });
+
+            Assert.Equal(new[] { "a-group-nobody-has-written" }, RoutineGroups.Read(config));
         }
 
         #endregion
