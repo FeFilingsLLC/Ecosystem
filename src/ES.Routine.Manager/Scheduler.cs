@@ -825,15 +825,12 @@ namespace ES.Routine.Manager
             if (_runs == null)
                 return false;
 
-            int running = _runs.RunningCount(routine.Routineid);
+            int active = _runs.ActiveCount(routine.Routineid);
 
-            if (running >= Math.Max(1, routine.Maxconcurrent))
+            if (!RoutineRunPolicy.AllowsAnotherRun(active, routine.Maxconcurrent, routine.Allowconcurrent))
                 return false;
 
-            if (!routine.Allowconcurrent && running > 0)
-                return false;
-
-            return _runs.GlobalRunningCount() < MaxInFlight();
+            return _runs.GlobalActiveCount() < MaxInFlight();
         }
 
         /// <summary>

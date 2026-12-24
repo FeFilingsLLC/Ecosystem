@@ -24,13 +24,16 @@ GitHub issue
        -> EC2 release reconciler (deploy, .release/TAG, agent/deployed)
 ```
 
-The scheduler processes at most one child per stage per tick so repository
-writes stay serialized. Labels are the durable queue:
+The scheduler processes at most one **active** run per routine per tick: a run
+parked in `waiting` for a fan-out child still occupies the slot, so the next cron
+tick cannot dispatch a second copy of the same stage. Labels are the durable queue
+and the claim:
 
 | Stage | Label on the issue |
 |---|---|
 | Triaged | `agent/triaged` + `agent/confirmed` / `agent/needs-info` / `agent/declined` |
 | Maintainer gate | `agent/ready` (applied by a human) |
+| In progress | `agent/implementing` (applied before the implementer starts) |
 | PR open | `agent/pr-open` |
 | Review | `agent/approved` or `agent/changes-requested` |
 | Merge | `agent/merged` |
@@ -47,12 +50,16 @@ writes stay serialized. Labels are the durable queue:
 - **`ecosystem-issue-triage-one`**: fetches issue fields, runs the read-only
   `coordinator` agent, validates the outcome label, posts the triage comment and
   applies `agent/triaged` plus the outcome label. It never applies `agent/ready`.
-- **`ecosystem-issue-implement-one`**: checks out `agent/issue-<n>` from
-  `origin/main` (or the existing remote branch on a revision via
-  `StartPoint=auto`), runs `software-1`, requires `STATUS: READY-FOR-PR`,
-  enforces the `src/`/`tests/`/`docs/` allowlist, commits and pushes with the
-  GitHub App installation token, opens/updates the PR through the `githubapp`
-  Http target, comments the PR link and applies `agent/pr-open`.
+- **`ecosystem-issue-implement-one`**: applies the `agent/implementing` claim
+  first, checks out `agent/issue-<n>` from `origin/main` (or the existing remote
+  branch on a revision via `StartPoint=auto`), runs `software-1`, requires
+  `STATUS: READY-FOR-PR`, enforces the `src/`/`tests/`/`docs/` allowlist, commits
+  and pushes with the GitHub App installation token, opens or adopts the PR
+  through the `githubapp` Http target (an existing PR's `422` is accepted and
+  looked up by head branch), comments the PR link, applies `agent/pr-open` and
+  clears the claim. A failed run leaves `agent/implementing` in place; a human
+  clears it (or applies `agent/needs-human`) before a retry, so a systematic
+  failure cannot loop every tick.
 - **`ecosystem-pr-review-one`**: finds the PR from the issue comment, verifies
   the PR is open and authored by `ecosystemlander[bot]`, skips while the
   `build` check is incomplete, enforces the allowlist, checks out the PR head
@@ -86,8 +93,9 @@ The workflow is deliberately routine-owned after a maintainer authorizes work:
 4. The **EC2 release reconciler** deploys the published release and applies
    `agent/deployed` to matching released issues.
 5. A human can intervene at any time by removing `agent/ready`, applying
-   `agent/needs-human`, or merging/blocking manually. Protected paths and failed
-   gates stop the routine and leave a visible failed run.
+   `agent/needs-human`, clearing `agent/implementing` after a failed attempt, or
+   merging/blocking manually. Protected paths and failed gates stop the routine
+   and leave a visible failed run.
 
 ## EC2 deployment and `agent/deployed`
 

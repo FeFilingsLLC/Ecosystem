@@ -346,6 +346,37 @@ namespace ES.Routine.Manager
             }
         }
 
+        /// <summary>
+        /// Runs of one routine that occupy its slot: running or parked waiting on a child.
+        ///
+        /// ⚠️ WAITING is in-flight. A fan-out parent that has started a child is still doing the
+        /// routine's work; counting only STATE_RUNNING made the next cron tick see an idle routine
+        /// and launch a second parent, which then launched its own child. That is how issue #71 got
+        /// two implementers working in one checkout.
+        /// </summary>
+        public int ActiveCount(string routineId)
+        {
+            lock (_sync)
+            {
+                return _runs.Values.Count(r => IsActive(r)
+                                               && string.Equals(r.Routineid, routineId, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        /// <summary>Runs occupying a slot across every routine: running or waiting on a child.</summary>
+        public int GlobalActiveCount()
+        {
+            lock (_sync)
+                return _runs.Values.Count(IsActive);
+        }
+
+        public static bool IsActive(EPR.RoutineRun run)
+        {
+            return run != null
+                   && (string.Equals(run.State, STATE_RUNNING, StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(run.State, STATE_WAITING, StringComparison.OrdinalIgnoreCase));
+        }
+
         /// <summary>Runs running right now, across every routine.</summary>
         public int GlobalRunningCount()
         {
