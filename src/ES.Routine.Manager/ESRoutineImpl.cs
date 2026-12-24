@@ -410,15 +410,22 @@ namespace ES.Routine.Manager
                     };
                 }
 
+                // The file is the source of truth: add to memory before saving so SaveRoutines() actually writes
+                // the new routine, and undo the add if the write fails.
+                _routines.Add(routineId, request.Routine);
+
                 if (!SaveRoutines())
                 {
+                    _routines.Remove(routineId);
+
                     // The group file is already written; take the routine back out of the groups it was filed
                     // under so the two files do not disagree, and leave the routine itself uncreated.
                     if (filed)
                     {
                         RoutineGroups.Restore(_groups, groupsBefore);
 
-                        SaveGroups();
+                        if (!SaveGroups())
+                            Logging.Error($"Create routine failed to roll back the group names for [{routineId}]");
                     }
 
                     Logging.Error($"Create routine failed, failed to save routines");
@@ -428,8 +435,6 @@ namespace ES.Routine.Manager
                         Routineid = ""
                     };
                 }
-
-                _routines.Add(routineId, request.Routine);
 
                 return new CreateRoutineReply()
                 {
@@ -525,13 +530,29 @@ namespace ES.Routine.Manager
                     };
                 }
 
+                EPR.Routine removed = _routines[routineId];
                 _routines.Remove(routineId);
 
-                if (_lastRunTimes.ContainsKey(routineId))
+                bool hadLastRun = _lastRunTimes.ContainsKey(routineId);
+                DateTime lastRun = hadLastRun ? _lastRunTimes[routineId] : default;
+
+                if (hadLastRun)
                     _lastRunTimes.Remove(routineId);
 
                 if (!SaveRoutines())
                 {
+                    // Put the definition and its group membership back together so a failed delete leaves one
+                    // coherent record instead of a live routine whose groups vanished.
+                    _routines[routineId] = removed;
+
+                    if (hadLastRun)
+                        _lastRunTimes[routineId] = lastRun;
+
+                    RoutineGroups.Restore(_groups, groupsBefore);
+
+                    if (!SaveGroups())
+                        Logging.Error($"Delete routine [{routineId}] failed to restore the group names");
+
                     Logging.Error($"Delete routine failed, failed to save routines");
                     return new DeleteRoutineReply()
                     {
@@ -1400,6 +1421,8 @@ namespace ES.Routine.Manager
                 }
 
                 EPR.Routine routine = _routines[routineId];
+                Dictionary<string, EPR.RoutineGroup> groupsBefore = RoutineGroups.Snapshot(_groups.Values);
+                List<string> routineGroupsBefore = routine.Groups.ToList();
 
                 if (remove)
                 {
@@ -1438,7 +1461,13 @@ namespace ES.Routine.Manager
                             routine.Groups.RemoveAt(i);
 
                     if (!SaveGroups())
+                    {
+                        RoutineGroups.Restore(_groups, groupsBefore);
+                        routine.Groups.Clear();
+                        routine.Groups.AddRange(routineGroupsBefore);
+
                         return Task.FromResult(GroupFailed(verb, "the group names could not be saved", routine));
+                    }
 
                     SyncRoutineGroups();
 
@@ -1497,7 +1526,13 @@ namespace ES.Routine.Manager
                 }
 
                 if (!SaveGroups())
+                {
+                    RoutineGroups.Restore(_groups, groupsBefore);
+                    routine.Groups.Clear();
+                    routine.Groups.AddRange(routineGroupsBefore);
+
                     return Task.FromResult(GroupFailed(verb, "the group names could not be saved", routine));
+                }
 
                 SyncRoutineGroups();
 
