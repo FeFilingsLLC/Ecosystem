@@ -88,23 +88,6 @@
       }
     },
     {
-      "command": "Http Get",
-      "params": {
-        "HttpTarget": "github",
-        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/releases/tags/{Tag}",
-        "HttpOutputKey": "ReleaseJson",
-        "HttpAllowStatus": "404"
-      }
-    },
-    {
-      "command": "Json Field",
-      "params": {
-        "JsonInput": "ReleaseJson",
-        "JsonPath": "html_url",
-        "JsonOutput": "ReleaseUrl"
-      }
-    },
-    {
       "command": "Http Send",
       "params": {
         "HttpTarget": "github",
@@ -121,7 +104,7 @@
         "HttpTarget": "github",
         "HttpMethod": "POST",
         "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/comments",
-        "HttpBody": "{\"body\":\"Published GitHub release {Tag}: {ReleaseUrl}; waiting for bundle/packages assets and delivery.\"}",
+        "HttpBody": "{\"body\":\"Published GitHub release {Tag}: https://github.com/FeFilingsLLC/Ecosystem/releases/tag/{Tag}; waiting for bundle/packages assets and delivery.\"}",
         "HttpBodyMode": "json",
         "HttpOutputKey": "PublishedCommentResponse"
       }

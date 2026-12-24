@@ -3,8 +3,9 @@
 The Ecosystem workflow triages issues, implements approved changes on a branch,
 opens a pull request, reviews it independently, and merges approved work. Intake,
 triage, implementation, review, merge and revisions are routine-owned; release
-and EC2 convergence stay host-side. See [automation.md](automation.md) for
-detail.
+tagging, GitHub release publication, asset checks and apt-mirror verification
+are routine-owned as well. EC2 convergence/deployment stays EC2-specific. See
+[automation.md](automation.md) for detail.
 
 1. **Scheduled intake.** `ecosystem-issue-intake` runs on cron every two minutes,
    syncing the checkout to `origin/main` before searching GitHub for work.
@@ -20,5 +21,8 @@ detail.
 5. **Review, merge and revisions.** Routine-owned, gated by the required `build`
    check, an independent review and path policy: approved PRs are merged and
    labelled `agent/merged`; changes-requested issues loop back through the
-   implementer on the same branch. Release and EC2 deployment remain host-side
-   (`agent/released`, `agent/deployed`).
+   implementer on the same branch.
+6. **Release.** Routine-owned: the next patch tag is created (`agent/tagged`),
+   the GitHub release is published once images succeed (`agent/release-published`),
+   and assets plus apt-mirror delivery are verified (`agent/released`). EC2
+   deployment remains the EC2-specific reconciler.
