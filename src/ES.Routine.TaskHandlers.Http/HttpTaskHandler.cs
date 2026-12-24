@@ -101,7 +101,7 @@ namespace ES.Routine.TaskHandlers.HttpTask
 
         /// <summary>How much of a response body goes on the tape. A run's values are carried in memory
         /// and in the session; a 5 MB page dumped into a value is not a result, it is a problem.</summary>
-        const int MAX_BODY_CHARS = 64 * 1024;
+        const int MAX_BODY_CHARS = 512 * 1024;
 
         /// <summary>How much of a body goes in the FAILURE line, which a person reads.</summary>
         const int FAILURE_SNIPPET_CHARS = 300;
