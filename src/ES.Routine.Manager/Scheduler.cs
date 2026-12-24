@@ -64,7 +64,15 @@ namespace ES.Routine.Manager
                         // Get next run time for this routine, if we don't have one already calculate it
                         bool hasNextRunTime = false;
                         lock (_concurrencyLock)
+                        {
+                            // Triggered-only routines may have no schedule object at all; reading
+                            // Nextruntime through a null schedule aborts the scheduler pass before
+                            // any later routine (such as the scheduled intake) is considered.
+                            if (routine.Schedule == null)
+                                routine.Schedule = new EPR.Schedule();
+
                             hasNextRunTime = !string.IsNullOrEmpty(routine.Schedule.Nextruntime);
+                        }
 
                         // Attempt to find next run time
                         DateTime nextRunTime = DateTime.MinValue;

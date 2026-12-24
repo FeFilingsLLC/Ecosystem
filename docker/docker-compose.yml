@@ -151,6 +151,9 @@ services:
       - ./state:/rt/appData
       - ./config:/data/reg:ro
       - ./secrets:/home/agent/.secrets:ro
+      # Git handler and AgentRun share one checkout: routines sync/commit here and the
+      # engine agent reads the same tree at /home/agent/repos.
+      - ${REPOS_PATH:-./repos}:/home/agent/repos:rw
     environment:
       ROUTINEHTTPPORT: "59798"
     healthcheck:

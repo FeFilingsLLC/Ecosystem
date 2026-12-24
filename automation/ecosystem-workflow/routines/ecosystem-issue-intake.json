@@ -1,0 +1,43 @@
+{
+  "id": "ecosystem-issue-intake",
+  "name": "Ecosystem issue intake",
+  "description": "Polls GitHub for open issues that have not been triaged yet and dispatches one triage run per issue",
+  "trigger": "*/2 * * * *",
+  "steps": [
+    {
+      "command": "Git SyncMain",
+      "params": {
+        "Repo": "/home/agent/repos/Ecosystem",
+        "RepoRoot": "/home/agent/repos",
+        "Force": "Yes"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+-label%3Aagent%2Ftriaged+-label%3Aagent%2Ftriage-failed+-label%3Aagent%2Fneeds-human&per_page=10&sort=created&order=desc",
+        "HttpOutputKey": "IssueSearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "IssueSearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "PendingIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "PendingIssues",
+        "EachRoutine": "Ecosystem issue triage one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "TriageResult",
+        "EachMax": "10"
+      }
+    }
+  ]
+}

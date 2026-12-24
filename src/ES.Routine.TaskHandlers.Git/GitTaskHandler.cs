@@ -67,6 +67,7 @@ namespace ES.Routine.TaskHandlers.Git
         const string SYNC_CLI_ARG = "Sync";
         const string RESET_CLI_ARG = "Reset";
         const string HISTORY_CLI_ARG = "History";
+        const string SYNC_MAIN_CLI_ARG = "SyncMain";
 
         const string REPO_ROOT_PARAM = "RepoRoot";
         const string REPOS_PARAM = "Repos";
@@ -85,6 +86,7 @@ namespace ES.Routine.TaskHandlers.Git
         const string REPO_COUNT_PARAM = "RepoCount";
         const string SYNC_NOTE_PARAM = "SyncNote";
         const string HISTORY_OUTPUT_PARAM = "HistoryOutput";
+        const string REPO_HEAD_PARAM = "RepoHead";
 
         /// <summary>Where a handler leaves the reason for its own failure. The runner reads this when a
         /// step returns false, and only from the step that failed.</summary>
@@ -176,7 +178,21 @@ namespace ES.Routine.TaskHandlers.Git
                     TaskParameter.Out(HISTORY_OUTPUT_PARAM, "The commits, newest first, one per line as "
                         + "hash|date|subject — which is what a Change Watch can watch without a GitHub "
                         + "API key in a config file. (The separators carry no spaces on purpose: the "
-                        + "argument string is space-split before git ever sees it.)")
+                        + "argument string is space-split before git ever sees them.)")
+                }
+            },
+            { SYNC_MAIN_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(REPO_PARAM, "The repository to bring to origin/main: a name under "
+                        + "the root, or an absolute path.", "/home/agent/repos/Ecosystem"),
+                    TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in. Leave "
+                        + "empty for the handler's configured default.", "/home/agent/repos"),
+                    TaskParameter.Optional(FORCE_PARAM, "Yes to discard local work and untracked files "
+                        + "before checking out main. Without it a dirty repository is refused.", "No",
+                        TaskParameterKind.Toggle),
+
+                    TaskParameter.Out(REPO_HEAD_PARAM, "The commit main now points at."),
+                    TaskParameter.Out(SYNC_NOTE_PARAM, "What SyncMain did.")
                 }
             }
         };
@@ -190,7 +206,7 @@ namespace ES.Routine.TaskHandlers.Git
 
         public IList<string> AvailableCliArgs
         {
-            get { return new List<string>() { STATUS_CLI_ARG, SYNC_CLI_ARG, RESET_CLI_ARG, HISTORY_CLI_ARG }; }
+            get { return new List<string>() { STATUS_CLI_ARG, SYNC_CLI_ARG, RESET_CLI_ARG, HISTORY_CLI_ARG, SYNC_MAIN_CLI_ARG }; }
         }
 
         public IDictionary<string, IList<TaskParameter>> ParametersForCliArg
@@ -223,6 +239,8 @@ namespace ES.Routine.TaskHandlers.Git
                         return DoReset(config);
                     case "HISTORY":
                         return DoHistory(config);
+                    case "SYNCMAIN":
+                        return DoSyncMain(config);
                     default:
                         return Fail(config, "Unknown task command [" + method + "] for " + TASK_COMMAND_ID
                                             + ". This handler implements: " + string.Join(", ", AvailableCliArgs) + ".");
@@ -551,6 +569,73 @@ namespace ES.Routine.TaskHandlers.Git
 
             if (failed.Count > 0)
                 return Fail(config, "Could not reset: " + string.Join(", ", failed) + ".");
+
+            return true;
+        }
+
+        private bool DoSyncMain(Configuration config)
+        {
+            string named = (ReadValue(config, REPO_PARAM) ?? string.Empty).Trim();
+
+            if (named.Length == 0)
+                return Fail(config, $"{REPO_PARAM} is required and was empty — name the repository to sync to main.");
+
+            if (!TryResolveOne(named, ReadValue(config, REPO_ROOT_PARAM), out GitRepo repo, out string error))
+                return Fail(config, error);
+
+            GitConfig cfg;
+
+            if (!TryLoadConfig(out cfg))
+                cfg = new GitConfig();
+
+            GitRepoState state = ReadState(repo);
+
+            if (!state.Readable)
+                return Fail(config, repo.Name + " could not be read: " + state.Verdict);
+
+            bool force = IsYes(ReadValue(config, FORCE_PARAM));
+
+            if (state.HoldsWork && !force)
+                return Fail(config, "Refused to discard " + repo.Name + " — it holds work (" + state.Verdict
+                                    + "). Pass " + FORCE_PARAM + "=Yes to discard it deliberately.");
+
+            string[][] commands =
+            {
+                new[] { "fetch --prune", "FETCH" },
+                new[] { "checkout --force main", "CHECKOUT" },
+                new[] { "reset --hard origin/main", "RESET" },
+                new[] { "clean -fd", "CLEAN" }
+            };
+
+            foreach (string[] command in commands)
+            {
+                string output, gitError;
+                int exit;
+
+                if (!TryGit(repo.Path, command[0], cfg, out output, out gitError, out exit) || exit != 0)
+                {
+                    string detail = Trim(string.IsNullOrWhiteSpace(gitError) ? output : gitError, 240);
+
+                    return Fail(config, repo.Name + ": " + command[1] + " FAILED — " + detail);
+                }
+            }
+
+            string headOutput, headError;
+            int headExit;
+
+            if (!TryGit(repo.Path, "rev-parse --short HEAD", cfg, out headOutput, out headError, out headExit)
+                || headExit != 0)
+            {
+                return Fail(config, repo.Name + ": could not read HEAD — " + Trim(headError, 200));
+            }
+
+            string head = headOutput.Trim();
+            string note = repo.Name + " synced to origin/main at " + head;
+
+            SetTapeValue(config, REPO_HEAD_PARAM, head);
+            SetTapeValue(config, SYNC_NOTE_PARAM, note);
+
+            Logging.Info(TASK_COMMAND_ID + " " + SYNC_MAIN_CLI_ARG + ": " + note);
 
             return true;
         }

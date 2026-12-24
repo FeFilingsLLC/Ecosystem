@@ -24,6 +24,16 @@ namespace ES.Routine.Interfaces
         /// labels the log line, so a run's transcript says which step used the values.
         /// </summary>
         public static string Substitute(string text, Configuration config, string caller)
+            => SubstituteCore(text, config, caller, null);
+
+        /// <summary>
+        /// Substitute like <see cref="Substitute"/>, but JSON-escape every substituted value so an agent's
+        /// prose can be placed inside a JSON string template without breaking the document.
+        /// </summary>
+        public static string SubstituteJson(string text, Configuration config, string caller)
+            => SubstituteCore(text, config, caller, EscapeJson);
+
+        static string SubstituteCore(string text, Configuration config, string caller, Func<string, string> transform)
         {
             if (string.IsNullOrEmpty(text) || text.IndexOf('{') < 0 || config == null || config.Pairs == null)
                 return text;
@@ -54,13 +64,25 @@ namespace ES.Routine.Interfaces
 
                 string name = text.Substring(open + 1, close - open - 1).Trim();
 
+                // A JSON document starts with an outer `{` whose first matching `}` can belong to a
+                // nested placeholder. A name holding quotes/colons/braces is not a placeholder: keep
+                // the brace as text and keep scanning, so `{TriageVerdict}` inside a JSON body is
+                // still found. Unknown simple names are left exactly as written.
+                if (!IsPlaceholderName(name))
+                {
+                    result.Append(text, index, open - index + 1);
+                    index = open + 1;
+
+                    continue;
+                }
+
                 result.Append(text, index, open - index);
 
                 string value = ReadValue(config, name);
 
-                if (name.Length > 0 && value != null)
+                if (value != null)
                 {
-                    result.Append(value);
+                    result.Append(transform == null ? value : transform(value));
                     replaced++;
                 }
                 else
@@ -76,6 +98,52 @@ namespace ES.Routine.Interfaces
                 Logging.Info($"{caller} used {replaced} value(s) from the run");
 
             return result.ToString();
+        }
+
+        /// <summary>A placeholder name is a simple tape key, not the text of a JSON object.</summary>
+        static bool IsPlaceholderName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+
+            foreach (char ch in name)
+            {
+                if (!(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' || ch == '.'))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>Escape a value for use inside a JSON string (without the surrounding quotes).</summary>
+        static string EscapeJson(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return string.Empty;
+
+            StringBuilder escaped = new StringBuilder(value.Length + 16);
+
+            foreach (char ch in value)
+            {
+                switch (ch)
+                {
+                    case '\\': escaped.Append("\\\\"); break;
+                    case '"': escaped.Append("\\\""); break;
+                    case '\n': escaped.Append("\\n"); break;
+                    case '\r': escaped.Append("\\r"); break;
+                    case '\t': escaped.Append("\\t"); break;
+                    case '\b': escaped.Append("\\b"); break;
+                    case '\f': escaped.Append("\\f"); break;
+                    default:
+                        if (ch < ' ')
+                            escaped.Append("\\u").Append(((int)ch).ToString("x4"));
+                        else
+                            escaped.Append(ch);
+                        break;
+                }
+            }
+
+            return escaped.ToString();
         }
 
         /// <summary>

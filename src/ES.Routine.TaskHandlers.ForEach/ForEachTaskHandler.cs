@@ -37,13 +37,14 @@ namespace ES.Routine.TaskHandlers.ForEachTask
     /// so a <c>Guard Check</c> can fail the run if the author wants that instead. <c>Stop</c> fails the parent as
     /// soon as the results are in, before the following steps run.
     /// </summary>
-    public class ForEachTaskHandler : IRoutineTaskHandler, IRoutineFanOut, IRoutinePause
+    public class ForEachTaskHandler : IRoutineTaskHandler, IRoutineFanOut, IRoutinePause, IRoutineSkip
     {
         #region Constants
         const string TASK_COMMAND_ID = "ForEach";
         const string OVER_CLI_ARG = "Over";
 
         const string ITEMS_PARAM = "EachItems";
+        const string ITEMS_KEY_PARAM = "EachItemsKey";
         const string ROUTINE_PARAM = "EachRoutine";
         const string CARRY_PARAM = FanOutTape.CARRY_PARAM;
         const string RESULT_KEY_PARAM = FanOutTape.RESULT_KEY_PARAM;
@@ -80,9 +81,12 @@ namespace ES.Routine.TaskHandlers.ForEachTask
         {
             { OVER_CLI_ARG, new List<TaskParameter>()
                 {
-                    TaskParameter.In(ITEMS_PARAM, "The items, comma-separated. One child run is started per item, "
-                                     + "so adding a host is one comma — not another task.",
+                    TaskParameter.Optional(ITEMS_PARAM, "The items, comma-separated. One child run is started per item, "
+                                     + "so adding a host is one comma — not another task. Give either this or EachItemsKey.",
                                      "host-a,host-b,host-c,host-d", TaskParameterKind.Text),
+                    TaskParameter.Optional(ITEMS_KEY_PARAM, "Read the items from this run value instead of EachItems. "
+                                           + "An empty value ends the run as skipped (nothing pending).",
+                                           "PendingIssues", TaskParameterKind.Keys),
                     TaskParameter.In(ROUTINE_PARAM, "The routine to run once per item. It has to exist — a name "
                                      + "that matches nothing starts nothing.",
                                      "KB Verify One Host", TaskParameterKind.Reference, "routines"),
@@ -180,7 +184,7 @@ namespace ES.Routine.TaskHandlers.ForEachTask
             if (config == null || !string.Equals(Method(taskCommandString), OVER_CLI_ARG, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            if (!TryReadItems(config, out IList<string> items, out _, out _))
+            if (!TryReadItems(config, out IList<string> items, out _, out _) || items.Count == 0)
                 return false;
 
             string routine = (ReadValue(config, ROUTINE_PARAM) ?? string.Empty).Trim();
@@ -224,7 +228,7 @@ namespace ES.Routine.TaskHandlers.ForEachTask
             if (config == null || !string.Equals(Method(taskCommandString), OVER_CLI_ARG, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            if (!TryReadItems(config, out IList<string> items, out _, out _))
+            if (!TryReadItems(config, out IList<string> items, out _, out _) || items.Count == 0)
                 return false;
 
             resumeAtUtc = nowUtc.AddMinutes(BACKSTOP_MINUTES);
@@ -248,14 +252,29 @@ namespace ES.Routine.TaskHandlers.ForEachTask
             error = null;
             max = ReadMax(config);
 
-            string raw = (ReadValue(config, ITEMS_PARAM) ?? string.Empty).Trim();
+            string raw;
 
-            if (raw.Length == 0)
+            string itemsKey = (ReadValue(config, ITEMS_KEY_PARAM) ?? string.Empty).Trim();
+
+            if (itemsKey.Length > 0)
             {
-                error = $"{ITEMS_PARAM} is required and was empty. Name the items to repeat over "
-                        + "(e.g. EachItems=host-one,host-two,host-four).";
+                raw = (ReadValue(config, itemsKey) ?? string.Empty).Trim();
 
-                return false;
+                if (raw.Length == 0)
+                    return true; // nothing pending; ExecuteTask writes count 0 and IRoutineSkip ends the run
+            }
+            else
+            {
+                raw = (ReadValue(config, ITEMS_PARAM) ?? string.Empty).Trim();
+
+                if (raw.Length == 0)
+                {
+                    error = $"{ITEMS_PARAM} is required and was empty. Name the items to repeat over "
+                            + "(e.g. EachItems=host-one,host-two,host-four) or name a run value with "
+                            + $"{ITEMS_KEY_PARAM}.";
+
+                    return false;
+                }
             }
 
             foreach (string part in raw.Split(new char[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
@@ -268,6 +287,9 @@ namespace ES.Routine.TaskHandlers.ForEachTask
 
             if (items.Count == 0)
             {
+                if (itemsKey.Length > 0)
+                    return true; // empty run value means nothing pending; IRoutineSkip ends the run
+
                 error = $"{ITEMS_PARAM} [{raw}] named no items to repeat over.";
 
                 return false;
@@ -313,6 +335,25 @@ namespace ES.Routine.TaskHandlers.ForEachTask
             string key = (ReadValue(config, RESULT_KEY_PARAM) ?? string.Empty).Trim();
 
             return key.Length == 0 ? DEFAULT_RESULT_KEY : key;
+        }
+
+        /// <summary>An empty list read from a run value means there is nothing pending — skip the run.</summary>
+        public bool TryGetSkip(string taskCommandString, Configuration config, out string note)
+        {
+            note = null;
+
+            if (config == null || !string.Equals(Method(taskCommandString), OVER_CLI_ARG, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string count = (ReadValue(config, COUNT_PARAM) ?? string.Empty).Trim();
+
+            if (count == "0")
+            {
+                note = "No items to repeat over — nothing pending.";
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>The method a command names — "ForEach Over" is the method "Over".</summary>

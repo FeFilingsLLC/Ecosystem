@@ -1,3 +1,4 @@
+using ES.Routine.Interfaces;
 using ES.Routine.TaskHandlers.AgentRun;
 using Fe.Proto.Config;
 using System;
@@ -42,6 +43,17 @@ namespace ES.Routine.UnitTests
 
             Assert.Equal("orin has 5 claims to check",
                          AgentRunHandler.Substitute("{HostName} has {Count} claims to check", tape));
+        }
+
+        [Fact]
+        public void Json_substitute_escapes_values_inside_a_json_template()
+        {
+            Configuration tape = Tape("Verdict", "INVALID", "Assessment", "He said \"no\"\nsecond line");
+
+            string result = RoutineTape.SubstituteJson(
+                "{\"body\":\"**Verdict:** {Verdict}\\n\\n{Assessment}\"}", tape, "test");
+
+            Assert.Equal("{\"body\":\"**Verdict:** INVALID\\n\\nHe said \\\"no\\\"\\nsecond line\"}", result);
         }
 
         [Fact]

@@ -64,6 +64,14 @@ namespace ES.Routine.Manager
                 {
                     "eachonfailure",
                     new List<string>() { "Continue", "Stop" }
+                },
+                {
+                    "httpmethods",
+                    new List<string>() { "GET", "POST", "PUT", "PATCH", "DELETE" }
+                },
+                {
+                    "httpbodymodes",
+                    new List<string>() { "raw", "json" }
                 }
             };
 
