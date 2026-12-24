@@ -176,6 +176,7 @@ namespace ES.Routine.Manager
                 // The tape: this run's values, started from its payload by the
                 // store and added to by each task below.
                 Configuration tape = run.Tape ?? new Configuration();
+                RunTape.Put(tape, "RunId", run.Runid);
 
                 run.State = RunStore.STATE_RUNNING;
                 run.Startedtime = run.Startedtime ?? Proto.Utilities.Now();

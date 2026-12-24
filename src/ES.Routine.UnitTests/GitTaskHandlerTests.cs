@@ -122,6 +122,77 @@ namespace ES.Routine.UnitTests
             return (root, origin, work);
         }
 
+        // ---- per-run worktrees ---------------------------------------------------------
+
+        [Fact]
+        public void A_worktree_checkout_leaves_the_shared_repository_alone()
+        {
+            var (root, origin, work) = MakeOriginAndClone();
+
+            try
+            {
+                Configuration config = Tape(
+                    "Repo", work,
+                    "RepoRoot", root,
+                    "Branch", "agent/issue-999",
+                    "StartPoint", "origin/main",
+                    "Worktree", "Yes",
+                    "RunId", "run-abc-123",
+                    "Force", "Yes");
+
+                Assert.True(Handler.ExecuteTask("Git Checkout", config), Value(config, "RunMessage"));
+
+                string worktreePath = Value(config, "RepoPath");
+                Assert.Contains(Path.Combine(".worktrees", "run-abc-123"), worktreePath);
+                Assert.True(Directory.Exists(worktreePath));
+
+                // The primary checkout stays on main and clean; the worktree holds the branch.
+                Assert.Equal("main", GitOutput(work, "rev-parse", "--abbrev-ref", "HEAD"));
+                Assert.Equal("agent/issue-999", GitOutput(worktreePath, "rev-parse", "--abbrev-ref", "HEAD"));
+                Assert.Equal(string.Empty, GitOutput(work, "status", "--porcelain"));
+
+                File.WriteAllText(Path.Combine(worktreePath, "worktree-only.txt"), "isolated\n");
+
+                Configuration changes = Tape("Repo", worktreePath, "RepoRoot", root);
+                Assert.True(Handler.ExecuteTask("Git ChangedPaths", changes), Value(changes, "RunMessage"));
+                Assert.Contains("worktree-only.txt", Value(changes, "ChangedPaths"));
+                Assert.Equal(string.Empty, GitOutput(work, "status", "--porcelain"));
+
+                Configuration remove = Tape("Repo", work, "RepoRoot", root, "WorktreePath", worktreePath);
+                Assert.True(Handler.ExecuteTask("Git WorktreeRemove", remove), Value(remove, "RunMessage"));
+                Assert.False(Directory.Exists(worktreePath));
+            }
+            finally
+            {
+                Destroy(root);
+            }
+        }
+
+        static string GitOutput(string workingDirectory, params string[] args)
+        {
+            ProcessStartInfo info = new ProcessStartInfo("git");
+            foreach (string arg in args)
+                info.ArgumentList.Add(arg);
+
+            info.WorkingDirectory = workingDirectory;
+            info.UseShellExecute = false;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            info.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+            info.EnvironmentVariables["GIT_CONFIG_GLOBAL"] = "/dev/null";
+            info.EnvironmentVariables["GIT_CONFIG_SYSTEM"] = "/dev/null";
+
+            using (Process process = Process.Start(info)!)
+            {
+                string stdout = process.StandardOutput.ReadToEnd();
+                string stderr = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                    throw new InvalidOperationException($"git {string.Join(" ", args)} failed: {stderr}");
+                return stdout.Trim();
+            }
+        }
+
         static void Destroy(string root)
         {
             try
@@ -272,7 +343,7 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void The_available_methods_are_the_ones_declared()
         {
-            Assert.Equal(new List<string>() { "Status", "Sync", "Reset", "History", "SyncMain", "Checkout", "Commit", "Push", "ChangedPaths" }, Handler.AvailableCliArgs);
+            Assert.Equal(new List<string>() { "Status", "Sync", "Reset", "History", "SyncMain", "Checkout", "Commit", "Push", "ChangedPaths", "WorktreeRemove" }, Handler.AvailableCliArgs);
             Assert.Equal("Git", Handler.TaskCommandId);
 
             foreach (string method in Handler.AvailableCliArgs)
