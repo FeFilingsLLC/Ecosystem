@@ -184,6 +184,117 @@ namespace ES.Routine.UnitTests
 
         #endregion
 
+        #region The write path: create, read, re-file, remove
+
+        // ⚠️ These four exist because the bugs they cover all SHIPPED behind tests that only exercised the
+        // pure helpers and the compiler. Nothing at the time drove a filing through the store and read it
+        // back, so "file it, then read it" was never a question anybody asked.
+
+        [Fact]
+        public void AFileIsReadableAfterItIsFiled()
+        {
+            // The round trip the manager makes on every save: file the routine, then read it back through the
+            // store. Filing that silently dropped the names — which is what clearing routine.Groups before
+            // reading it did — fails here and nowhere else.
+            Dictionary<string, EPR.RoutineGroup> store = Store();
+
+            EPR.Routine routine = Routine("r1");
+            routine.Groups.Add("estate backup");
+            routine.Groups.Add("nightly");
+
+            Assert.Equal(new List<string> { "estate backup", "nightly" },
+                         RoutineGroups.File(routine, store));
+
+            // The store holds both memberships...
+            Assert.Equal(new List<string> { "r1" }, store["estate backup"].Routineids);
+            Assert.Equal(new List<string> { "r1" }, store["nightly"].Routineids);
+
+            // ...and a read restores exactly what was filed, which is the answer the store gives.
+            EPR.Routine reloaded = Routine("r1");
+
+            RoutineGroups.Sync(reloaded, store.Values);
+
+            Assert.Equal(new List<string> { "estate backup", "nightly" }, RoutineGroups.NamesOf(reloaded));
+        }
+
+        [Fact]
+        public void ARefiledRoutineIsNotInBothTheOldAndTheNewGroup()
+        {
+            // An update that names groups files it THERE, not there as well: the previous name's membership
+            // has to go, or the next read puts the routine back in the group the caller moved it out of.
+            Dictionary<string, EPR.RoutineGroup> store = Store();
+
+            EPR.Routine routine = Routine("r1");
+            routine.Groups.Add("old");
+
+            RoutineGroups.File(routine, store);
+
+            routine.Groups.Clear();
+            routine.Groups.Add("new");
+
+            RoutineGroups.File(routine, store);
+            RoutineGroups.UnfileFromGroupsExcept(store, "r1", RoutineGroups.NamesOf(routine));
+
+            Assert.DoesNotContain("old", store.Keys);
+
+            EPR.Routine reloaded = Routine("r1");
+
+            RoutineGroups.Sync(reloaded, store.Values);
+
+            Assert.Equal(new List<string> { "new" }, RoutineGroups.NamesOf(reloaded));
+        }
+
+        [Fact]
+        public void ARemoveFromEveryGroupLeavesNoGroupBehind()
+        {
+            // Removing the last member takes the group with it, so there is no empty group to explain.
+            Dictionary<string, EPR.RoutineGroup> store = Store();
+
+            EPR.Routine routine = Routine("r1");
+            routine.Groups.Add("estate backup");
+            routine.Groups.Add("nightly");
+
+            RoutineGroups.File(routine, store);
+
+            // The bodiless DELETE /routines/{id}/groups case: "take it out of all of them".
+            RoutineGroups.UnfileFromGroupsExcept(store, "r1", new List<string>());
+
+            Assert.Empty(store);
+
+            EPR.Routine reloaded = Routine("r1");
+
+            RoutineGroups.Sync(reloaded, store.Values);
+
+            Assert.Empty(RoutineGroups.NamesOf(reloaded));
+        }
+
+        [Fact]
+        public void AFilingIsNotLeftHalfDoneWhenTheStoreIsPutBack()
+        {
+            // A create or update that could not save must leave the manager as it was, not with a membership
+            // that is on the routine but not in the store — which would reappear on the next read.
+            Dictionary<string, EPR.RoutineGroup> store = Store();
+
+            EPR.Routine filed = Routine("r1");
+            filed.Groups.Add("estate backup");
+
+            RoutineGroups.File(filed, store);
+
+            Dictionary<string, EPR.RoutineGroup> before = RoutineGroups.Snapshot(store.Values);
+
+            EPR.Routine later = Routine("r1");
+            later.Groups.Add("nightly");
+
+            RoutineGroups.File(later, store);
+            RoutineGroups.Restore(store, before);
+
+            // The nightly filing is gone and "nightly" does not exist; the original filing is untouched.
+            Assert.Equal(new List<string> { "estate backup" }, store.Keys.ToList());
+            Assert.Equal(new List<string> { "r1" }, store["estate backup"].Routineids);
+        }
+
+        #endregion
+
         #region Helpers
 
         static RoutineCompiler.Result Compile(string json) =>
@@ -201,6 +312,13 @@ namespace ES.Routine.UnitTests
             + "    " + extra.Trim() + ",\n"
             + "    \"steps\": [ { \"agent\": \"software-3\", \"prompt\": \"Do the thing.\" } ]\n"
             + "}";
+
+        /// <summary>A fresh, empty group store — the shape the manager keeps in <c>_groups</c>.</summary>
+        static Dictionary<string, EPR.RoutineGroup> Store() =>
+            new Dictionary<string, EPR.RoutineGroup>(System.StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>A routine with nothing on it but an id and a step, as a filed routine would arrive.</summary>
+        static EPR.Routine Routine(string id) => new EPR.Routine { Routineid = id };
 
         static EPR.RoutineGroup Group(string name, params string[] members)
         {

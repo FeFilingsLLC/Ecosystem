@@ -25,6 +25,9 @@ both consoles see the same one.
 | A routine written **before grouping existed** reads as ungrouped. | `groups` is an empty repeated field; there is no migration and no failure. |
 | A **deleted routine is dropped from every group**. | A group naming a routine that cannot be opened is a list nobody can trust. |
 | A routine in several groups is **listed once**, under its first. | The same routine twice on one page reads as two routines; its own page shows all of them. |
+| Naming groups on an update files it **there and nowhere else** — the previous memberships are dropped. | Adding without dropping leaves the routine in the old group too, and the next read restores both. |
+| A create or update whose **group file would not save is refused**, and the manager is left as it was. | A filing on disk and not in the store reappears on the next read; a routine in memory and not on disk can never be created again. |
+| A bodiless `DELETE /routines/{id}/groups` means **"take it out of every group"**. | A caller emptying a routine must not have to invent a JSON body to say so. |
 
 ## Where you can do it
 
@@ -37,9 +40,10 @@ both consoles see the same one.
 
 ## Tests
 
-`src/ES.Routine.UnitTests/RoutineGroupTests.cs` pins the rules above — what a routine carries, how
-the store and the routine are kept in step, and that a spec's groups are compiled rather than
-dropped. Run with the rest of the suite:
+`src/ES.Routine.UnitTests/RoutineGroupTests.cs` pins the rules above — what a routine carries, the
+**write path** (file → read → re-file → remove, and a filing that was not saved leaves nothing behind —
+the three bugs that shipped once because nothing drove a filing through the store and read it back), how
+the store and the routine are kept in step, and that a spec's groups are compiled rather than dropped. Run with the rest of the suite:
 
 ```bash
 dotnet test src/ES.Routine.UnitTests

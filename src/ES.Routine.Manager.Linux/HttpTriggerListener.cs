@@ -273,21 +273,6 @@ namespace ES.Routine.Manager
             {
                 string rest = Uri.UnescapeDataString(path.Substring("/routines/".Length));
 
-                // POST /routines/{id}/groups — file a routine under the groups named in the body.
-                if (rest.EndsWith("/groups", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (scope < RoutineKeys.Scope.Authoring)
-                    {
-                        Deny(context, scope, "author");
-
-                        return;
-                    }
-
-                    HandleSetGroups(context, rest.Substring(0, rest.Length - "/groups".Length), false);
-
-                    return;
-                }
-
                 if (rest.EndsWith("/runs", StringComparison.OrdinalIgnoreCase))
                 {
                     string id = rest.Substring(0, rest.Length - "/runs".Length);
@@ -379,6 +364,24 @@ namespace ES.Routine.Manager
             if (path.StartsWith("/routines/", StringComparison.OrdinalIgnoreCase))
             {
                 string rest = Uri.UnescapeDataString(path.Substring("/routines/".Length));
+
+                // ⚠️ POST /routines/{id}/groups — file a routine under the groups named in the body. This
+                // branch belongs HERE: it used to sit in HandleGet, so a POST fell through to the 404 and the
+                // documented filing endpoint never filed, while a GET to the same path with a body DID mutate
+                // membership. A read verb must not write, and a write verb must not 404.
+                if (rest.EndsWith("/groups", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (scope < RoutineKeys.Scope.Authoring)
+                    {
+                        Deny(context, scope, "author");
+
+                        return;
+                    }
+
+                    HandleSetGroups(context, rest.Substring(0, rest.Length - "/groups".Length), false);
+
+                    return;
+                }
 
                 bool enable = rest.EndsWith("/enable", StringComparison.OrdinalIgnoreCase);
                 bool disable = rest.EndsWith("/disable", StringComparison.OrdinalIgnoreCase);

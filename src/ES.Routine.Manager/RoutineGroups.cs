@@ -106,5 +106,129 @@ namespace ES.Routine.Manager
 
             return routine;
         }
+
+        /// <summary>
+        /// File a routine under the groups it names, creating any group that does not exist yet, and return
+        /// the names actually filed (empty when it named nothing usable).
+        ///
+        /// ⚠️ This is deliberately a function of (routine, store) and nothing else, because the bug it has to
+        /// get right is easy to write in a service method: routine.Groups is BOTH the field the caller's
+        /// names arrive in and the field this fills, so a "clear it, then read the names" ordering clears the
+        /// input first. Filing nothing, refusing nothing and returning success is indistinguishable from a
+        /// filing that worked. Snapshot first — see the ordering below and the round-trip test.
+        ///
+        /// A name is REFUSED rather than fixed up: a group the manager silently renamed is a group the console
+        /// then cannot find, and "Estate " and "Estate" becoming two groups is worse than a refusal.
+        /// </summary>
+        public static IList<string> File(EPR.Routine routine, IDictionary<string, EPR.RoutineGroup> store)
+        {
+            // Nothing to file into, so the routine keeps what it carries and nothing is invented.
+            if (routine == null || store == null)
+                return NamesOf(routine);
+
+            // ⚠️ READ BEFORE CLEARING — routine.Groups is the input as well as the output.
+            IList<string> named = NamesOf(routine);
+
+            routine.Groups.Clear();
+
+            List<string> filed = new List<string>();
+
+            foreach (string name in named.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!NameIsUsable(name))
+                    continue; // the caller logs the refusal; this decides, it does not report
+
+                string key = Normalise(name);
+
+                EPR.RoutineGroup group = store.TryGetValue(key, out EPR.RoutineGroup found)
+                    ? found
+                    : new EPR.RoutineGroup { Groupname = key };
+
+                if (!group.Routineids.Contains(routine.Routineid, StringComparer.Ordinal))
+                    group.Routineids.Add(routine.Routineid);
+
+                store[key] = group;
+
+                routine.Groups.Add(key);
+
+                if (!filed.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    filed.Add(key);
+            }
+
+            return filed;
+        }
+
+        /// <summary>
+        /// A copy of the group store, deep enough that restoring it undoes a filing. Taken before a call that
+        /// files a routine AND saves, so a save that failed leaves the manager as it was rather than showing a
+        /// membership that is on disk but not in the store it just failed to write.
+        /// </summary>
+        public static Dictionary<string, EPR.RoutineGroup> Snapshot(IEnumerable<EPR.RoutineGroup> groups)
+        {
+            Dictionary<string, EPR.RoutineGroup> copy =
+                new Dictionary<string, EPR.RoutineGroup>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (EPR.RoutineGroup group in groups ?? Enumerable.Empty<EPR.RoutineGroup>())
+            {
+                if (group == null)
+                    continue;
+
+                EPR.RoutineGroup clone = new EPR.RoutineGroup { Groupname = group.Groupname };
+                clone.Routineids.AddRange(group.Routineids);
+
+                copy[group.Groupname] = clone;
+            }
+
+            return copy;
+        }
+
+        /// <summary>Put the store back to a <see cref="Snapshot"/> taken earlier.</summary>
+        public static void Restore(IDictionary<string, EPR.RoutineGroup> store,
+                                   Dictionary<string, EPR.RoutineGroup> snapshot)
+        {
+            if (store == null)
+                return;
+
+            store.Clear();
+
+            foreach (KeyValuePair<string, EPR.RoutineGroup> kvp in snapshot ?? new Dictionary<string, EPR.RoutineGroup>())
+                store[kvp.Key] = kvp.Value;
+        }
+
+        /// <summary>
+        /// Take a routine out of the groups it no longer names, and drop any group left empty.
+        ///
+        /// ⚠️ Filing a routine under new names is not only an ADD. An update that names groups means the
+        /// routine is filed THERE, so the memberships the previous names gave it have to go as well —
+        /// otherwise the next read (which trusts the store) puts the routine back in both, which is the
+        /// opposite of what the caller asked for.
+        /// </summary>
+        public static void UnfileFromGroupsExcept(IDictionary<string, EPR.RoutineGroup> store,
+                                                  string routineId, IEnumerable<string> keep)
+        {
+            if (store == null || string.IsNullOrEmpty(routineId))
+                return;
+
+            List<string> kept = (keep ?? Enumerable.Empty<string>())
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(Normalise)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (string name in store.Keys.ToList())
+            {
+                if (kept.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    continue;
+
+                EPR.RoutineGroup group = store[name];
+
+                if (!group.Routineids.Remove(routineId))
+                    continue;
+
+                // The last member gone: the group goes with it, so there is no empty group to explain.
+                if (group.Routineids.Count == 0)
+                    store.Remove(name);
+            }
+        }
     }
 }

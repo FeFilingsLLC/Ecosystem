@@ -305,32 +305,16 @@ namespace ES.Routine.Manager
             if (routine == null)
                 return false;
 
-            routine.Groups.Clear();
+            // ⚠️ The filing itself is RoutineGroups.File, which the tests drive directly. It is out here and
+            // not inlined because routine.Groups is both the input and the output: cleared before it is read,
+            // the caller's names vanish and every filing silently drops — which looks exactly like success.
+            foreach (string refused in RoutineGroups.NamesOf(routine)
+                                              .Where(name => !RoutineGroups.NameIsUsable(name)))
+                Logging.Warn($"Routine [{routine.Routineid}] named an unusable group [{refused}] and it was not filed");
 
-            foreach (string name in RoutineGroups.NamesOf(routine).Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (!RoutineGroups.NameIsUsable(name))
-                {
-                    Logging.Warn($"Routine [{routine.Routineid}] named an unusable group and it was not filed");
+            IList<string> filed = RoutineGroups.File(routine, _groups);
 
-                    continue;
-                }
-
-                string key = RoutineGroups.Normalise(name);
-
-                EPR.RoutineGroup group = _groups.TryGetValue(key, out EPR.RoutineGroup found)
-                    ? found
-                    : new EPR.RoutineGroup { Groupname = key };
-
-                if (!group.Routineids.Contains(routine.Routineid, StringComparer.Ordinal))
-                    group.Routineids.Add(routine.Routineid);
-
-                _groups[key] = group;
-
-                routine.Groups.Add(key);
-            }
-
-            return routine.Groups.Count > 0;
+            return filed.Count > 0;
         }
 
         /// <summary>
@@ -339,19 +323,8 @@ namespace ES.Routine.Manager
         /// </summary>
         private void DropRoutineFromGroups(string routineId)
         {
-            List<string> names = _groups.Keys.ToList();
-
-            foreach (string name in names)
-            {
-                EPR.RoutineGroup group = _groups[name];
-
-                if (!group.Routineids.Remove(routineId))
-                    continue;
-
-                // The last member gone: the group goes with it, so there is no empty group to explain.
-                if (group.Routineids.Count == 0)
-                    _groups.Remove(name);
-            }
+            // Nothing is kept, so this takes the routine out of every group it is in.
+            RoutineGroups.UnfileFromGroupsExcept(_groups, routineId, new List<string>());
         }
         #endregion
 
@@ -412,15 +385,19 @@ namespace ES.Routine.Manager
                 }
 
                 // ⚠️ A routine may be created ALREADY FILED (the console's editor and a spec both name their
-                // groups), so the group store has to learn about it here too — a membership written to the
-                // routine alone would be lost on the next SyncRoutineGroups().
-                // ...so the group store has to learn about it here too: memberships written to the routine
-                // alone would be dropped by the next SyncRoutineGroups().
+                // groups), so the group store has to learn about it here too: a membership written to the
+                // routine alone would be dropped by the next SyncRoutineGroups().
+                // ⚠️ EVERYTHING IS SAVED BEFORE THE IN-MEMORY STATE MOVES. A create that reported failure and
+                // left the routine in the manager would show a routine that is not on disk — and would then
+                // refuse to be created a second time, so the caller could never recover it.
+                Dictionary<string, EPR.RoutineGroup> groupsBefore = RoutineGroups.Snapshot(_groups.Values);
+
                 bool filed = FileRoutine(request.Routine);
 
-                _routines.Add(routineId, request.Routine);
-
                 if (filed && !SaveGroups())
+                {
+                    RoutineGroups.Restore(_groups, groupsBefore);
+
                     return new CreateRoutineReply()
                     {
                         Status = new Fe.Proto.Clients.Status()
@@ -431,9 +408,19 @@ namespace ES.Routine.Manager
                         Routineid = "",
                         Warnings = { report.Warnings }
                     };
+                }
 
                 if (!SaveRoutines())
                 {
+                    // The group file is already written; take the routine back out of the groups it was filed
+                    // under so the two files do not disagree, and leave the routine itself uncreated.
+                    if (filed)
+                    {
+                        RoutineGroups.Restore(_groups, groupsBefore);
+
+                        SaveGroups();
+                    }
+
                     Logging.Error($"Create routine failed, failed to save routines");
                     return new CreateRoutineReply()
                     {
@@ -441,6 +428,8 @@ namespace ES.Routine.Manager
                         Routineid = ""
                     };
                 }
+
+                _routines.Add(routineId, request.Routine);
 
                 return new CreateRoutineReply()
                 {
@@ -513,8 +502,28 @@ namespace ES.Routine.Manager
 
                 // ⚠️ A deleted routine must not still be filed under a group: the group would then name a
                 // routine that cannot be opened, and a group of one whose member went would sit there empty.
+                Dictionary<string, EPR.RoutineGroup> groupsBefore = RoutineGroups.Snapshot(_groups.Values);
+
                 DropRoutineFromGroups(routineId);
-                SaveGroups();
+
+                // ⚠️ If the group file will not take the change, the delete is refused rather than carried out
+                // on one half of the record: a routine gone from routines.dat but still filed under a group is
+                // exactly the group naming a routine that cannot be opened.
+                if (!SaveGroups())
+                {
+                    RoutineGroups.Restore(_groups, groupsBefore);
+
+                    Logging.Error($"Delete routine [{routineId}] refused, the group names could not be saved");
+
+                    return new DeleteRoutineReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { $"Delete routine failed, the group names could not be saved" }
+                        }
+                    };
+                }
 
                 _routines.Remove(routineId);
 
@@ -846,10 +855,24 @@ namespace ES.Routine.Manager
                 }
                 else
                 {
-                    // The caller named groups, so it means to file it there: the store follows the routine.
+                    // The caller named groups, so it means to file it THERE: the store follows the routine.
+                    //
+                    // ⚠️ Filing is not only an ADD. The memberships the previous names gave this routine have
+                    // to go as well, or the next read — which trusts the store — puts the routine back in both
+                    // the old and the new group, which is not what anyone asked for.
+                    IList<string> named = RoutineGroups.NamesOf(request.Routine);
+
+                    // A save that fails must not leave a filing that exists in memory and not on disk.
+                    Dictionary<string, EPR.RoutineGroup> before = RoutineGroups.Snapshot(_groups.Values);
+
                     FileRoutine(request.Routine);
 
+                    RoutineGroups.UnfileFromGroupsExcept(_groups, routineId, named);
+
                     if (!SaveGroups())
+                    {
+                        RoutineGroups.Restore(_groups, before);
+
                         return new UpdateRoutineReply()
                         {
                             Status = new Fe.Proto.Clients.Status()
@@ -859,6 +882,9 @@ namespace ES.Routine.Manager
                             },
                             Warnings = { report.Warnings }
                         };
+                    }
+
+                    SyncRoutineGroups();
                 }
 
                 _routines[routineId] = request.Routine;
