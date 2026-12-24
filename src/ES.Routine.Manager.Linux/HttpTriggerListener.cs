@@ -378,7 +378,7 @@ namespace ES.Routine.Manager
                         return;
                     }
 
-                    HandleSetGroups(context, rest.Substring(0, rest.Length - "/groups".Length), false);
+                    HandleSetGroups(context, rest.Substring(0, rest.Length - "/groups".Length), false, scope);
 
                     return;
                 }
@@ -535,10 +535,18 @@ namespace ES.Routine.Manager
             // DELETE /routines/{id}/groups — take the routine out of the groups named in the body.
             if (rest.EndsWith("/groups", StringComparison.OrdinalIgnoreCase))
             {
+                if (scope < RoutineKeys.Scope.Authoring)
+                {
+                    Deny(context, scope, "author");
+
+                    return;
+                }
+
                 routineId = rest.Substring(0, rest.Length - "/groups".Length);
 
                 RoutineWriter.Reply reply = RoutineWriter.SetGroup(_routines, routineId,
-                                                                   GroupNames(context), true);
+                                                                   GroupNames(context), true,
+                                                                   scope >= RoutineKeys.Scope.Owner);
 
                 Write(context, reply.Status, reply.Body);
 
@@ -557,7 +565,7 @@ namespace ES.Routine.Manager
         /// shape either way — { "groups": ["nightly", "estate"] } — because the two verbs differ in what they
         /// DO to a name, not in how a name is written.
         /// </summary>
-        private void HandleSetGroups(HttpListenerContext context, string routineId, bool remove)
+        private void HandleSetGroups(HttpListenerContext context, string routineId, bool remove, RoutineKeys.Scope scope)
         {
             string body;
 
@@ -576,7 +584,8 @@ namespace ES.Routine.Manager
                 return;
             }
 
-            RoutineWriter.Reply reply = RoutineWriter.SetGroup(_routines, routineId, GroupNames(body), remove);
+            RoutineWriter.Reply reply = RoutineWriter.SetGroup(_routines, routineId, GroupNames(body), remove,
+                                                               scope >= RoutineKeys.Scope.Owner);
 
             Write(context, reply.Status, reply.Body);
         }

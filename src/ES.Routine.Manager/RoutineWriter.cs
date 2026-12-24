@@ -243,7 +243,7 @@ namespace ES.Routine.Manager
         /// forward; grouping is a separate act so that an edit cannot unfile a routine by accident, and so a
         /// caller that moves one is logged as moving one.
         /// </summary>
-        public static Reply SetGroup(ESRoutineImpl routines, string id, IEnumerable<string> groups, bool remove)
+        public static Reply SetGroup(ESRoutineImpl routines, string id, IEnumerable<string> groups, bool remove, bool mayTouchLive)
         {
             if (string.IsNullOrWhiteSpace(id))
                 return Fail(400, "There is no routine id to group.");
@@ -252,6 +252,18 @@ namespace ES.Routine.Manager
 
             if (existing == null)
                 return Fail(404, $"There is no routine [{id}].");
+
+            if (!existing.Draft && !mayTouchLive)
+                return Fail(403, $"Routine [{id}] is live. Only the owner key may change a live routine's groups.");
+
+            List<string> requested = (groups ?? Enumerable.Empty<string>())
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(RoutineGroups.Normalise)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (requested.Count == 0)
+                return Fail(400, "No usable group names were given.");
 
             // ⚠️ The grouping is a filing decision about a routine the caller can already see, so either key
             // that can write a routine may do it: an agent filing its own draft under a name is not the
@@ -263,11 +275,8 @@ namespace ES.Routine.Manager
             
             List<string> failed = new List<string>();
 
-            foreach (string name in groups ?? Enumerable.Empty<string>())
+            foreach (string name in requested)
             {
-                if (string.IsNullOrWhiteSpace(name))
-                    continue;
-
                 EPR.GroupMembershipRequest request = new EPR.GroupMembershipRequest
                 {
                     Clientid = Client(),

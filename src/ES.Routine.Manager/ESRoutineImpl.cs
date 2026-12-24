@@ -868,6 +868,9 @@ namespace ES.Routine.Manager
                 // routine from a spec and names no groups would unfile it on every save, so an update that
                 // brings no names keeps the ones the routine already has.
                 EPR.Routine previous = _routines[routineId];
+                List<string> previousGroups = previous.Groups.ToList();
+                Dictionary<string, EPR.RoutineGroup> groupsBefore = null;
+                bool groupsChanged = false;
 
                 if (RoutineGroups.Names(request.Routine).Count == 0)
                 {
@@ -884,7 +887,7 @@ namespace ES.Routine.Manager
                     IList<string> named = RoutineGroups.NamesOf(request.Routine);
 
                     // A save that fails must not leave a filing that exists in memory and not on disk.
-                    Dictionary<string, EPR.RoutineGroup> before = RoutineGroups.Snapshot(_groups.Values);
+                    groupsBefore = RoutineGroups.Snapshot(_groups.Values);
 
                     FileRoutine(request.Routine);
 
@@ -892,7 +895,7 @@ namespace ES.Routine.Manager
 
                     if (!SaveGroups())
                     {
-                        RoutineGroups.Restore(_groups, before);
+                        RoutineGroups.Restore(_groups, groupsBefore);
 
                         return new UpdateRoutineReply()
                         {
@@ -906,12 +909,25 @@ namespace ES.Routine.Manager
                     }
 
                     SyncRoutineGroups();
+                    groupsChanged = true;
                 }
 
                 _routines[routineId] = request.Routine;
 
                 if (!SaveRoutines())
                 {
+                    _routines[routineId] = previous;
+
+                    if (groupsChanged && groupsBefore != null)
+                    {
+                        RoutineGroups.Restore(_groups, groupsBefore);
+                        previous.Groups.Clear();
+                        previous.Groups.AddRange(previousGroups);
+
+                        if (!SaveGroups())
+                            Logging.Error($"Update routine [{routineId}] failed to restore the group names");
+                    }
+
                     Logging.Error($"Update routine failed, failed to save routines");
 
                     return new UpdateRoutineReply()
