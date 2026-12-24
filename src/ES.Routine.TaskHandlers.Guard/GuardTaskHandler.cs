@@ -48,7 +48,7 @@ namespace ES.Routine.TaskHandlers.GuardTask
     /// and a notification that fails is logged and IGNORED: not reaching a person must not
     /// change the verdict.
     /// </summary>
-    public class GuardTaskHandler : IRoutineTaskHandler
+    public class GuardTaskHandler : IRoutineTaskHandler, IRoutineSkip
     {
         #region Constants
         const string TASK_COMMAND_ID = "Guard";
@@ -79,6 +79,7 @@ namespace ES.Routine.TaskHandlers.GuardTask
 
         const string ONFAIL_STOP = "Stop";
         const string ONFAIL_CONTINUE = "Continue";
+        const string ONFAIL_SKIP = "Skip";
 
         const string EQUALS_PREFIX = "equals:";
         const string CONTAINS_PREFIX = "contains:";
@@ -127,6 +128,31 @@ namespace ES.Routine.TaskHandlers.GuardTask
         #endregion
 
         #region Task
+        /// <summary>
+        /// A failed check with GuardOnFail=Skip ends the run as skipped — "not ready yet" is an
+        /// answer, not a failure. Passed and Stop do not skip.
+        /// </summary>
+        public bool TryGetSkip(string taskCommandString, Configuration config, out string note)
+        {
+            note = string.Empty;
+
+            string[] parts = (taskCommandString ?? string.Empty).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            string method = parts.Length >= 2 ? parts[1] : string.Empty;
+            if (!string.Equals(method, CHECK_CLI_ARG, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string result = (ReadValue(config, RESULT_PARAM) ?? string.Empty).Trim();
+            string onFail = (ReadValue(config, ONFAIL_PARAM) ?? string.Empty).Trim();
+            if (!string.Equals(result, FAIL, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(onFail, ONFAIL_SKIP, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            note = (ReadValue(config, VERDICT_PARAM) ?? string.Empty).Trim();
+            if (note.Length == 0)
+                note = "Guard check was not satisfied; skipping the rest of the run.";
+            return true;
+        }
+
         /// <summary>
         /// Judge the value, and decide whether the run goes on.
         ///
@@ -258,9 +284,10 @@ namespace ES.Routine.TaskHandlers.GuardTask
                 return false;
             }
 
-            if (!string.Equals(onFail, ONFAIL_CONTINUE, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(onFail, ONFAIL_CONTINUE, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(onFail, ONFAIL_SKIP, StringComparison.OrdinalIgnoreCase))
             {
-                verdict = $"{ONFAIL_PARAM} [{onFail}] is neither {ONFAIL_STOP} nor {ONFAIL_CONTINUE}.";
+                verdict = $"{ONFAIL_PARAM} [{onFail}] is neither {ONFAIL_STOP}, {ONFAIL_CONTINUE} nor {ONFAIL_SKIP}.";
 
                 return false;
             }

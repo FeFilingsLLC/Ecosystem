@@ -1,7 +1,7 @@
 {
   "id": "ecosystem-issue-intake",
   "name": "Ecosystem issue intake",
-  "description": "Polls GitHub for untriaged issues and then for maintainer-approved ready issues, dispatching triage and implementation runs sequentially",
+  "description": "Polls GitHub for untriaged issues, ready issues, revisions, review-ready issues and approved pull requests, dispatching each stage sequentially",
   "trigger": "*/2 * * * *",
   "steps": [
     {
@@ -44,7 +44,7 @@
       "command": "Http Get",
       "params": {
         "HttpTarget": "github",
-        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+label%3Aagent%2Fready+-label%3Aagent%2Fpr-open+-label%3Aagent%2Fimplementing+-label%3Aagent%2Fneeds-human+-label%3Aagent%2Fmerged&per_page=1&sort=created&order=asc",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+label%3Aagent%2Fready+-label%3Aagent%2Fpr-open+-label%3Aagent%2Fimplementing+-label%3Aagent%2Fneeds-human+-label%3Aagent%2Fmerged+-label%3Aagent%2Fchanges-requested&per_page=1&sort=created&order=asc",
         "HttpOutputKey": "ReadySearchJson"
       }
     },
@@ -65,6 +65,90 @@
         "EachRoutine": "Ecosystem issue implement one",
         "EachCarry": "IssueNumber",
         "EachResultKey": "ImplementationResult",
+        "EachMax": "1"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+label%3Aagent%2Fready+label%3Aagent%2Fchanges-requested+-label%3Aagent%2Fneeds-human+-label%3Aagent%2Fmerged&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "RevisionSearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "RevisionSearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "RevisionIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "RevisionIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem issue implement one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "RevisionResult",
+        "EachMax": "1"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+label%3Aagent%2Fpr-open+-label%3Aagent%2Fapproved+-label%3Aagent%2Fchanges-requested+-label%3Aagent%2Freviewing+-label%3Aagent%2Fneeds-human+-label%3Aagent%2Fmerged&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "ReviewSearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "ReviewSearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "ReviewIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "ReviewIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem pull request review one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "ReviewJobResult",
+        "EachMax": "1"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aopen+label%3Aagent%2Fapproved+-label%3Aagent%2Fmerged+-label%3Aagent%2Fneeds-human&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "MergeSearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "MergeSearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "MergeIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "MergeIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem pull request merge one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "MergeJobResult",
         "EachMax": "1"
       }
     }

@@ -9,6 +9,7 @@ using ES.Routine.TaskHandlers.Git;
 using ES.Routine.TaskHandlers.GuardTask;
 using ES.Routine.TaskHandlers.HttpTask;
 using ES.Routine.TaskHandlers.JsonTask;
+using ES.Routine.TaskHandlers.Text;
 using ES.Routine.TaskHandlers.LLMQuery;
 using ES.Routine.TaskHandlers.NotifyTask;
 using ES.Routine.TaskHandlers.RouteTask;
@@ -113,6 +114,7 @@ namespace ES.Routine.Manager.Linux
             ClassRegistry.RegisterImplementation<IRoutineTaskHandler>(typeof(ForEachTaskHandler));
             ClassRegistry.RegisterImplementation<IRoutineTaskHandler>(typeof(HttpTaskHandler));
             ClassRegistry.RegisterImplementation<IRoutineTaskHandler>(typeof(JsonTaskHandler));
+            ClassRegistry.RegisterImplementation<IRoutineTaskHandler>(typeof(TextTaskHandler));
         }
 
         private static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)

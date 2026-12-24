@@ -1,0 +1,218 @@
+{
+  "id": "ecosystem-pr-merge-one",
+  "name": "Ecosystem pull request merge one",
+  "description": "Merges one approved, build-green agent pull request after rechecking the maintainer gate, path allowlist and PR author",
+  "trigger": "on-demand",
+  "steps": [
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}",
+        "HttpOutputKey": "IssueJson"
+      }
+    },
+    {
+      "command": "Json Fields",
+      "params": {
+        "JsonInput": "IssueJson",
+        "JsonMap": "IssueTitle=title;IssueUrl=html_url"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "IssueJson",
+        "JsonPath": "labels",
+        "JsonField": "name",
+        "JsonOutput": "IssueLabels"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "IssueLabels",
+        "GuardTest": "contains",
+        "GuardValue": "agent/ready",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "issue no longer carries agent/ready"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/comments?per_page=100",
+        "HttpOutputKey": "CommentsJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "CommentsJson",
+        "JsonPath": ".",
+        "JsonField": "body",
+        "JsonOutput": "IssueComments",
+        "JsonSeparator": "\n\n---\n\n"
+      }
+    },
+    {
+      "command": "Text Extract",
+      "params": {
+        "TextInput": "IssueComments",
+        "TextPattern": "Automated implementation.*?PR #(\\d+)",
+        "TextOutput": "PrNumber"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "PrNumber",
+        "GuardTest": "nonempty",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "no PR number was found in the issue comments"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/pulls/{PrNumber}",
+        "HttpOutputKey": "PrJson"
+      }
+    },
+    {
+      "command": "Json Fields",
+      "params": {
+        "JsonInput": "PrJson",
+        "JsonMap": "PRTitle=title;PRAuthor=user.login;PRUrl=html_url;HeadSha=head.sha;HeadRef=head.ref;PRState=state"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "PRState",
+        "GuardTest": "equals",
+        "GuardValue": "open",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "pull request is not open"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "PRAuthor",
+        "GuardTest": "equals",
+        "GuardValue": "app/ecosystemlander",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "pull request was not authored by the implementer GitHub App"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/commits/{HeadSha}/check-runs?check_name=build&per_page=10",
+        "HttpOutputKey": "ChecksJson"
+      }
+    },
+    {
+      "command": "Json Fields",
+      "params": {
+        "JsonInput": "ChecksJson",
+        "JsonMap": "BuildStatus=check_runs[0].status;BuildConclusion=check_runs[0].conclusion"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "BuildStatus",
+        "GuardTest": "equals",
+        "GuardValue": "completed",
+        "GuardOnFail": "Skip",
+        "GuardMessage": "build check is not complete yet"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "BuildConclusion",
+        "GuardTest": "equals",
+        "GuardValue": "success",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "build check did not succeed"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/pulls/{PrNumber}/files?per_page=100",
+        "HttpOutputKey": "FilesJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "FilesJson",
+        "JsonPath": ".",
+        "JsonField": "filename",
+        "JsonOutput": "PrChangedPaths",
+        "JsonSeparator": "\n"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "PrChangedPaths",
+        "GuardTest": "matches",
+        "GuardValue": "\\A(?:(?:src|tests|docs)/[^\\r\\n]+(?:\\r?\\n)?)*\\z",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "pull request changes outside the src/, tests/ and docs/ allowlist were refused"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "PUT",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/pulls/{PrNumber}/merge",
+        "HttpBody": "{\"merge_method\":\"squash\",\"commit_title\":\"{PRTitle} (#{PrNumber})\"}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "MergeResponse"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "DELETE",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/git/refs/heads/{HeadRef}",
+        "HttpAllowStatus": "404,422",
+        "HttpOutputKey": "DeleteBranchResponse"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/comments",
+        "HttpBody": "{\"body\":\"Automated review approved and merged PR #{PrNumber}: {PRUrl}\"}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "MergeCommentResponse"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/labels",
+        "HttpBody": "{\"labels\":[\"agent/merged\"]}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "MergeLabelResponse"
+      }
+    }
+  ]
+}

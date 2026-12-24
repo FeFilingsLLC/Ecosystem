@@ -82,6 +82,7 @@ namespace ES.Routine.TaskHandlers.Git
         const string HISTORY_COUNT_PARAM = "HistoryCount";
         const string BRANCH_PARAM = "Branch";
         const string START_POINT_PARAM = "StartPoint";
+        const string FETCH_REF_PARAM = "FetchRef";
         const string MESSAGE_PARAM = "Message";
         const string GITHUB_REPO_PARAM = "GitHubRepo";
 
@@ -214,7 +215,8 @@ namespace ES.Routine.TaskHandlers.Git
                 {
                     TaskParameter.In(REPO_PARAM, "The repository to check out the branch in.", "/home/agent/repos/Ecosystem"),
                     TaskParameter.In(BRANCH_PARAM, "The branch to create or reset.", "agent/issue-56"),
-                    TaskParameter.Optional(START_POINT_PARAM, "The starting revision.", "origin/main"),
+                    TaskParameter.Optional(START_POINT_PARAM, "The starting revision. auto uses origin/<branch> when it exists, else origin/main.", "origin/main"),
+                    TaskParameter.Optional(FETCH_REF_PARAM, "An extra ref to fetch from origin before checkout, e.g. pull/60/head.", ""),
                     TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos"),
                     TaskParameter.Optional(FORCE_PARAM, "Yes to discard local work before checkout.", "No", TaskParameterKind.Toggle),
 
@@ -737,6 +739,24 @@ namespace ES.Routine.TaskHandlers.Git
             int fetchExit;
             if (!TryGitArgs(repo.Path, cfg, null, new[] { "fetch", "--prune" }, out fetchOut, out fetchErr, out fetchExit) || fetchExit != 0)
                 return Fail(config, repo.Name + ": FETCH FAILED — " + Trim(string.IsNullOrWhiteSpace(fetchErr) ? fetchOut : fetchErr, 240));
+
+            string fetchRef = Substitute(config, ReadValue(config, FETCH_REF_PARAM));
+            if (fetchRef.Length > 0)
+            {
+                if (!TryGitArgs(repo.Path, cfg, null, new[] { "fetch", "origin", fetchRef }, out fetchOut, out fetchErr, out fetchExit) || fetchExit != 0)
+                    return Fail(config, repo.Name + ": FETCH REF FAILED — " + Trim(string.IsNullOrWhiteSpace(fetchErr) ? fetchOut : fetchErr, 240));
+            }
+
+            if (string.Equals(startPoint, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                string probeOut, probeErr;
+                int probeExit;
+                if (TryGitArgs(repo.Path, cfg, null, new[] { "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch }, out probeOut, out probeErr, out probeExit)
+                    && probeExit == 0 && probeOut.Trim().Length > 0)
+                    startPoint = "origin/" + branch;
+                else
+                    startPoint = "origin/main";
+            }
 
             string checkOut, checkErr;
             int checkExit;

@@ -44,6 +44,7 @@
     <ProjectReference Include="..\ES.Routine.TaskHandlers.ForEach\ES.Routine.TaskHandlers.ForEach.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Http\ES.Routine.TaskHandlers.Http.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Json\ES.Routine.TaskHandlers.Json.csproj" />
+    <ProjectReference Include="..\ES.Routine.TaskHandlers.Text\ES.Routine.TaskHandlers.Text.csproj" />
     <ProjectReference Include="..\ES.Routine.GitHubAuth\ES.Routine.GitHubAuth.csproj" />
   </ItemGroup>
 
