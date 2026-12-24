@@ -1,13 +1,21 @@
-# Automated improvement workflow — EC2 controller support code
+# Automated improvement workflow — EC2 deploy reconciler
 
-This tree contains the Python helpers used by the EC2-specific release
-reconciler (`ecosystem-release-deploy.timer`) and the retained legacy
-host-controller modules for reference. The live workflow itself runs inside the
-EC2 Routine Manager (`esroutine` / `routines.dat`); its routine definitions are
-deliberately **not** tracked in this repository. Routine specs and exports must
-stay on the EC2 deployment.
+This directory now contains only the EC2-specific release reconciler used by
+`ecosystem-release-deploy.timer`:
 
-See `docs/automation.md` for the workflow contract and the routine-owned stages.
+- `ecosystem_workflow/config.py`
+- `ecosystem_workflow/deploy.py`
+- `ecosystem_workflow/__main__.py`
+- `tests/test_deploy.py` and `tests/test_config.py`
+- `systemd/ecosystem-release-deploy.{service,timer}`
+
+The live improvement workflow routines (intake, triage, implementation, review,
+merge, release tag/publish/verify) exist only in the EC2 Routine Manager state
+(`/opt/ecosystem/state/routines.dat`); routine definitions are deliberately not
+tracked here. The removed host-controller modules are obsolete.
+
+After a successful deploy the reconciler applies `agent/deployed` to closed
+issues whose release-tag comment matches the deployed version.
 
 Run the tests from the repository root:
 
@@ -16,9 +24,9 @@ PYTHONPATH=automation/ecosystem-workflow python3 -m unittest discover \
   -s automation/ecosystem-workflow/tests -v
 ```
 
-Run the credential preflight on the EC2 host that holds the secrets:
+Run the reconciler on EC2:
 
 ```bash
-PYTHONPATH=automation/ecosystem-workflow python3 -m ecosystem_workflow preflight \
-  --secrets-dir /opt/ecosystem-workflow/secrets
+PYTHONPATH=/opt/ecosystem-workflow python3 -m ecosystem_workflow deploy \
+  --config /opt/ecosystem-workflow/config.json --dry-run
 ```

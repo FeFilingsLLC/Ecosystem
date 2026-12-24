@@ -2,7 +2,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ecosystem_workflow.deploy import DeployError, normalize_version, parse_version, read_release_file
+from ecosystem_workflow.deploy import (
+    DeployError,
+    issue_matches_release,
+    normalize_version,
+    parse_version,
+    read_release_file,
+)
 
 
 class DeployVersionTests(unittest.TestCase):
@@ -23,6 +29,16 @@ class DeployVersionTests(unittest.TestCase):
             self.assertEqual(read_release_file(path), "")
             path.write_text("v0.1.5\n", encoding="utf-8")
             self.assertEqual(read_release_file(path), "0.1.5")
+
+    def test_issue_matches_release_tag_comment(self):
+        comments = [
+            {"body": "Automated review approved and merged PR #65"},
+            {"body": "Automated release created tag v0.1.7 on main at abc123; waiting"},
+        ]
+        self.assertTrue(issue_matches_release(comments, "0.1.7"))
+        self.assertTrue(issue_matches_release(comments, "v0.1.7"))
+        self.assertFalse(issue_matches_release(comments, "0.1.8"))
+        self.assertFalse(issue_matches_release("nope", "0.1.7"))
 
 
 if __name__ == "__main__":

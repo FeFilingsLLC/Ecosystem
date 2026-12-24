@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -82,6 +83,103 @@ def read_release_file(path: Path) -> str:
     except OSError:
         return ""
     return normalize_version(raw) if raw else ""
+
+
+_DEPLOYED_LABEL = "agent/deployed"
+
+
+def issue_matches_release(comments: Any, version: str) -> bool:
+    """True when the issue's comments contain the release-tag marker for this version."""
+    marker = f"Automated release created tag v{normalize_version(version)}"
+    if not isinstance(comments, list):
+        return False
+    for comment in comments:
+        if isinstance(comment, dict) and marker in str(comment.get("body") or ""):
+            return True
+    return False
+
+
+def _reviewer_token(secrets_dir: Path) -> str:
+    path = Path(secrets_dir) / "reviewer.token"
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise DeployError(f"cannot read reviewer token file {path}: {exc}") from exc
+    if not token or any(ch.isspace() for ch in token):
+        raise DeployError(f"reviewer token file is empty or malformed: {path}")
+    return token
+
+
+def _github_api(token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: int = 20) -> tuple[int, Any]:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "ecosystem-workflow-deployer",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(
+        f"https://api.github.com{path}", data=data, method=method, headers=headers
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        raw = response.read().decode("utf-8")
+        return response.status, json.loads(raw) if raw.strip() else {}
+
+
+def apply_deployed_labels(config: WorkflowConfig, version: str, timeout: int = 20) -> list[int]:
+    """Label closed, released issues whose release tag matches the deployed version.
+
+    This runs on the EC2 host after a successful deploy (and on a no-op at the
+    deployed version to backfill), so the routine workflow never needs a host
+    bridge or Docker access.
+    """
+    token = _reviewer_token(config.secrets_dir)
+    normalized = normalize_version(version)
+    query = (
+        f"repo:{config.repo} is:issue is:closed label:agent/released "
+        f"-label:{_DEPLOYED_LABEL}"
+    )
+    status, data = _github_api(
+        token, "GET", "/search/issues?" + urllib.parse.urlencode({"q": query, "per_page": "50"}),
+        timeout=timeout,
+    )
+    if status != 200 or not isinstance(data, dict):
+        raise DeployError(f"searching released issues failed: HTTP {status}")
+
+    labelled: list[int] = []
+    for item in data.get("items") or []:
+        if not isinstance(item, dict) or item.get("number") is None:
+            continue
+        number = int(item["number"])
+        status, comments = _github_api(
+            token, "GET", f"/repos/{config.repo}/issues/{number}/comments?per_page=100", timeout=timeout
+        )
+        if status != 200 or not issue_matches_release(comments, normalized):
+            continue
+        status, _ = _github_api(
+            token, "POST", f"/repos/{config.repo}/issues/{number}/labels",
+            {"labels": [_DEPLOYED_LABEL]}, timeout=timeout,
+        )
+        if status not in (200, 201):
+            raise DeployError(f"labelling issue #{number} deployed failed: HTTP {status}")
+        _github_api(
+            token, "POST", f"/repos/{config.repo}/issues/{number}/comments",
+            {"body": f"Release v{normalized} is deployed on EC2."}, timeout=timeout,
+        )
+        labelled.append(number)
+    return labelled
+
+
+def _mark_deployed(config: WorkflowConfig, version: str) -> str:
+    try:
+        labelled = apply_deployed_labels(config, version)
+    except Exception as exc:  # noqa: BLE001 - deployment succeeded; labelling is best-effort evidence
+        return f"deployed-label failed: {str(exc)[:300]}"
+    if labelled:
+        return "labelled agent/deployed on issue(s) " + ", ".join(f"#{n}" for n in labelled)
+    return "no released issues matched this version for agent/deployed"
 
 
 def _env_tag(env_path: Path) -> str:
@@ -178,7 +276,10 @@ def deploy_release(config: WorkflowConfig, tag: str | None = None, dry_run: bool
     version = normalize_version(target)
     current = read_release_file(config.release_file)
     if current and parse_version(current) >= parse_version(version):
-        return DeployResult(action="noop", version=version, previous=current, detail="already at or ahead of this release")
+        detail = "already at or ahead of this release"
+        if not dry_run and parse_version(current) == parse_version(version):
+            detail += "; " + _mark_deployed(config, version)
+        return DeployResult(action="noop", version=version, previous=current, detail=detail)
     if dry_run:
         return DeployResult(action="would_deploy", version=version, previous=current)
 
@@ -213,4 +314,5 @@ def deploy_release(config: WorkflowConfig, tag: str | None = None, dry_run: bool
     _write_env_tag(env_path, version)
     config.release_file.parent.mkdir(parents=True, exist_ok=True)
     config.release_file.write_text(f"{version}\n", encoding="utf-8")
-    return DeployResult(action="deployed", version=version, previous=current, detail=detail)
+    note = _mark_deployed(config, version)
+    return DeployResult(action="deployed", version=version, previous=current, detail=f"{detail}; {note}")

@@ -22,7 +22,8 @@ are routine-owned as well. EC2 convergence/deployment stays EC2-specific. See
    check, an independent review and path policy: approved PRs are merged and
    labelled `agent/merged`; changes-requested issues loop back through the
    implementer on the same branch.
-6. **Release.** Routine-owned: the next patch tag is created (`agent/tagged`),
-   the GitHub release is published once images succeed (`agent/release-published`),
-   and assets plus apt-mirror delivery are verified (`agent/released`). EC2
-   deployment remains the EC2-specific reconciler.
+6. **Release and deploy.** Routine-owned: the next patch tag is created
+   (`agent/tagged`), the GitHub release is published once images succeed
+   (`agent/release-published`), and assets plus apt-mirror delivery are verified
+   (`agent/released`). The EC2-specific reconciler deploys the release and
+   applies `agent/deployed`.
