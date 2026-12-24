@@ -213,6 +213,18 @@ namespace ES.Web.Central.Harness
             Connections = settings.Connections,
             FromFile = settings.FromFile,
             Reachable = settings.Reachable,
+            Name = settings.Name,
+            Version = settings.Version,
+            // The tiers name each connection id, so a ladder that is re-read on a fresh page mount still shows
+            // the model a connection resolves to instead of "unrecognised connection". Dropping it here made
+            // the panel's fallback (KbAskPanel.KnownFor) unable ever to resolve an id.
+            Tiers = settings.Tiers.Select(t => new KbAskTier
+            {
+                Rank = t.Rank,
+                Id = t.Id,
+                Name = t.Name,
+                Model = t.Model
+            }).ToList(),
             Candidates = settings.Candidates.Select(ToRcl).ToList()
         };
 
