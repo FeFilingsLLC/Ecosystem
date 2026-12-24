@@ -201,7 +201,10 @@ html { scrollbar-gutter: stable; }
 
 .brand-text { min-width: 0; }
 
-h1 { font-size: 26px; margin: 0 0 6px; }
+/* --accent-glow is declared by the themes whose accent is a light source (alien, space, dos) and was
+   read by nothing, so the glow those blocks promise never rendered. The page title is where the accent
+   is largest in all three; `none` is the fallback for every theme that does not declare it. */
+h1 { font-size: 26px; margin: 0 0 6px; text-shadow: var(--accent-glow, none); }
 
 /* Blazor's router focuses the page's h1 after navigation (it carries tabindex="-1"), and the UA paints
    its focus ring — against this dark theme that is a white box around the title. The focus itself is
@@ -1271,8 +1274,10 @@ html[data-theme="kawaii"] {
     --border: #ffc9dd;
     --text: #4a2338;
     --muted: #8f6579;
-    --accent: #e0559a;
-    --accent-2: #c2437f;
+    /* #e0559a measured 3.09:1 on --panel-2 (the active nav link and every accent link) — below the
+       4.5:1 the rest of the pale themes clear. #c2185b keeps the hue and measures 5.12:1. */
+    --accent: #c2185b;
+    --accent-2: #a01049;
     --ok: #2f9e7a;
     --bad: #d3486b;
     --warn: #b8862b;
@@ -1296,7 +1301,7 @@ html[data-theme="kawaii"] {
         linear-gradient(180deg, #fff6fa, #ffeaf2);
     --body-bg-size: 56px 56px, 56px 56px, auto;
     --heading-font: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
-    --btn-bg: linear-gradient(180deg, #ff8fc0, #e0559a);
+    --btn-bg: linear-gradient(180deg, #ff8fc0, #c2185b);
     --btn-text: #ffffff;
     --sidebar-bg: rgba(255, 246, 250, .94);
     --brand-bg: linear-gradient(180deg, #ffa8cd, #e0559a);
@@ -1489,13 +1494,24 @@ html[data-theme="xp"] {
     --btn-text: #16233a;
     --btn-edge: inset 0 1px 0 #ffffff, 0 0 0 1px #8ab0dd;
     --sidebar-bg: #dce9f8;
-    --sidebar-bg-image: linear-gradient(180deg, #6ea3e2, #4a80c8);
-    --brand-bg: linear-gradient(180deg, #7fb0e8, #2f6cc0);
+    /* A pale blue wash, NOT the dark Luna gradient this theme first shipped with: every string in the
+       sidebar (.brand-sub, nav links, the active link) is --muted / --text / --accent ink, which is
+       dark. Painted over #6ea3e2→#4a80c8 the muted ink measured 2.3:1–1.5:1. The wash keeps the
+       gradient's shape while staying light enough for that dark ink. */
+    --sidebar-bg-image: linear-gradient(180deg, #c3d8f2, #dce9f8);
+    /* The brand chip is white-on-colour, so its light stop has to be dark enough for white text:
+       #7fb0e8 gave 2.26:1, #2f6cc0 gives 5.21:1 at the top and 8.72:1 at the bottom. */
+    --brand-bg: linear-gradient(180deg, #2f6cc0, #1c4a8c);
     --brand-text: #ffffff;
 }
 
-/* The XP chrome is a pale surface, so the sidebar gradient has to carry its own light type. */
-html[data-theme="xp"] .brand, html[data-theme="xp"] .sidebar a { color: #0d2a4d; }
+/* The XP sidebar is a pale surface, so its chrome carries its own dark type: the brand and the nav
+   links, plus the two tokens those rules read (--muted for .brand-sub / the theme picker caption,
+   and --accent for the active link) overridden inside the sidebar only. The sidebar's own ink is dark
+   on the wash above, so nothing else has to move. */
+html[data-theme="xp"] .brand,
+html[data-theme="xp"] .sidebar a { color: #0d2a4d; }
+html[data-theme="xp"] .sidebar { --muted: #33507a; --accent: #1c57b0; }
 html[data-theme="xp"] table.grid th { background: #dfeaf9; }
 
 /* ---- DOS: black screen, phosphor type, 80x25 blocky chrome -------------------------------------- */
@@ -1529,9 +1545,11 @@ html[data-theme="dos"] {
     --body-bg-image:
         /* scanlines: the CRT the terminal is drawn on */
         repeating-linear-gradient(180deg, rgba(51, 255, 102, .05) 0 1px, transparent 1px 3px),
-        radial-gradient(ellipse at 50% 40%, rgba(51, 255, 102, .07), transparent 65%),
-        #000000;
-    --panel-bg-image: #040804;
+        radial-gradient(ellipse at 50% 40%, rgba(51, 255, 102, .07), transparent 65%);
+    /* Both of these are consumed by `background-image` (site.css:55 and :341), which accepts only an
+       <image>: a bare colour makes the declaration invalid at computed-value time and the whole layer
+       stack — scanlines included — falls back to `none`. `none` / a gradient only. */
+    --panel-bg-image: linear-gradient(180deg, #040804, #030603);
     --heading-font: "Consolas", "DejaVu Sans Mono", ui-monospace, monospace;
     --heading-transform: uppercase;
     --heading-spacing: .12em;
