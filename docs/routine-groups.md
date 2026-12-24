@@ -1,0 +1,42 @@
+# Routine groups
+
+A routine group is a named set of related routines. With a few routines the list reads fine as one flat
+list; with many, the point is to be able to see "the estate ones" and "the billing ones" apart, and to file
+a new routine with the ones it belongs to.
+
+## The model
+
+- **One group per routine.** `Routine.group` is a single string (`src/ES.Proto/routine.proto`), not a list.
+  Empty means the routine is filed nowhere, which is what every routine written before the field existed is:
+  grouping is opt-in and the flat list keeps working.
+- **The manager owns the names.** They live in `<LocalAppData>/RoutineGroups.cfg`, beside `RoutineValues.cfg`,
+  and are read by `src/ES.Routine.Manager/RoutineGroups.cs`. Every surface asks the manager
+  (`GetRoutineGroups`) rather than keeping its own copy, because two lists of the same names is the drift
+  this design exists to avoid.
+- **A group is a label, not a capability.** Filing a routine changes nothing about whether it runs. It is
+  never an authorisation input, the same as `author` and `notifyonfail` are not.
+- **Removing a name does not re-file the routines under it.** A routine keeps the group string it was given;
+  the file is what the consoles OFFER. Moving them is an explicit act.
+
+## Filing a routine in or out
+
+- **From a spec:** put `"group": "estate"` at the top level. A name the manager has not seen is filed and
+  offered from now on — the first routine into a group is how the group is born — and the save says so in its
+  warnings. A group name longer than 64 characters is refused.
+- **Over HTTP:** `GET /groups` lists the names the manager knows; `POST /routines/{id}/group` with a body of
+  `{"group":"estate"}` files one routine under it, and an empty string takes it out. An authoring key is
+  enough: filing changes what a routine is related to, never whether it runs.
+- **Over gRPC:** `GetRoutineGroups` and `SetRoutineGroup` on `esroutine`.
+- **On the consoles:** the web console's routine editor offers the manager's names in a dropdown and its
+  routines list can be filtered to one group; the device console orders its list by group.
+
+## Why a save does not un-file a routine
+
+Every writer in this stack rebuilds a routine from the caller's payload — that is how `notifyOnFail`,
+`maxConcurrent` and `draft` were nearly lost, and the same rule keeps costing. So `RoutineWriter.CarryForward`
+carries the group forward whenever the incoming routine has none, the way it carries `enabled`, `draft` and
+`author`. An edit of a routine's DEFINITION must not also change where it is filed.
+
+The consequence is deliberate: an absent `"group"` in a spec means "keep what it had", so removing a routine
+from a group is `SetRoutineGroup`, not a spec. `src/ES.Routine.UnitTests/RoutineGroupTests.cs` pins both
+halves of that.

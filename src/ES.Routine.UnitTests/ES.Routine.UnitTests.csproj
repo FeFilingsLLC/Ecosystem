@@ -51,6 +51,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The writer's carry-forward rule is internal (the manager's own rule, not part of its surface), and
+         the tests that pin it live in this assembly rather than in a second copy of the rule. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>ES.Routine.UnitTests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="..\GlobalAssemblyInfo.cs" />
   </ItemGroup>
 </Project>

@@ -22,8 +22,34 @@
     <NavLink href="/routines/new" class="btn" style="text-decoration:none" title="Write a new routine">New routine</NavLink>
     <NavLink href="/routines/from-spec" class="btn ghost" style="text-decoration:none"
              title="Write one from a spec — the same language the routine-authoring skill uses">From a spec</NavLink>
-    <span class="muted small">@_rows.Count routine(s)@(Failed > 0 ? $", {Failed} failed run(s) in the last {_runs.Count}" : "")</span>
+    <span class="muted small">@Shown routine(s) shown of @_rows.Count@(Failed > 0 ? $", {Failed} failed run(s) in the last {_runs.Count}" : "")</span>
 </div>
+
+@*
+    ⚠️ THE FILTER, not merely a label on each row. With many routines the point is to read one SET at a time,
+    so the page offers the manager's group names and the list narrows to them. "no group" is a real choice and
+    NOT the same as "all": a routine that belongs nowhere is most of an estate, and hiding it is not showing
+    it last.
+*@
+@if (_rows.Any(r => !string.IsNullOrWhiteSpace(r.Group)))
+{
+    <div class="row">
+        <span class="lbl">Group</span>
+        <select @bind="_group">
+            <option value="">all of them</option>
+            <option value="@UNFILED">no group</option>
+            @foreach (string name in _groups)
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+
+        @if (!string.IsNullOrEmpty(_group))
+        {
+            <button class="btn small ghost" @onclick="@(() => _group = string.Empty)">clear</button>
+        }
+    </div>
+}
 
 @*
     ⚠️ DRAFTS COME FIRST, AND IN THEIR OWN BLOCK. An agent can write a routine; it cannot enable one. So a draft
@@ -54,6 +80,7 @@
 
                 <div class="muted small">
                     @row.TaskCount step(s)
+                    @if (!string.IsNullOrWhiteSpace(row.Group)) { <text> · @row.Group</text> }
                     @if (!string.IsNullOrWhiteSpace(row.Cron)) { <text> · @row.Cron</text> }
                     @if (!string.IsNullOrWhiteSpace(row.Author)) { <text> · written by @row.Author</text> }
                 </div>
@@ -76,6 +103,13 @@
 @if (_busy && _rows.Count == 0)
 {
     <p class="muted">Reading…</p>
+}
+else if (Shown == 0 && _rows.Count > 0)
+{
+    @* ⚠️ "Nothing matches" is NOT "nothing exists". A filtered list that said the estate has no routines
+       would send the owner to create one that is already there. *@
+    <p class="muted">No routine is filed under [@(_group == UNFILED ? "no group" : _group)].
+       @_rows.Count routine(s) exist in all — clear the filter to see them.</p>
 }
 else if (_rows.Count == 0)
 {
@@ -126,6 +160,7 @@ else
 
                 <div class="muted small">
                     @row.TaskCount step(s)
+                    @if (!string.IsNullOrWhiteSpace(row.Group)) { <text> · @row.Group</text> }
                     @if (!string.IsNullOrWhiteSpace(row.Cron)) { <text> · @row.Cron</text> }
                     @if (!string.IsNullOrWhiteSpace(row.NextRun)) { <text> · next @When(row.NextRun)</text> }
                 </div>
@@ -146,11 +181,30 @@ else
 @code {
     private List<RoutineRow> _rows = new();
     private List<RoutineRunRow> _runs = new();
+
+    /// <summary>The group names the manager knows, read with the list. Empty when it cannot answer.</summary>
+    private List<string> _groups = new();
+
+    /// <summary>
+    /// What the list is narrowed to: <see cref="string.Empty"/> shows everything, <see cref="UNFILED"/> shows
+    /// the routines filed nowhere, and anything else shows that one group's routines.
+    /// </summary>
+    private string _group = string.Empty;
+
+    /// <summary>
+    /// ⚠️ THE SENTINEL FOR "NO GROUP", and NOT the empty string — which already means "all of them".
+    /// Collapsing the two would hide every unfiled routine behind a filter that says it shows everything.
+    /// </summary>
+    private const string UNFILED = "\u0000none";
+
     private bool _busy;
     private string _error;
     private string _message;
 
     private int Failed => _runs.Count(r => string.Equals(r.State, "failed", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What the filter shows. The toolbar count is the count on the screen, not the estate's.</summary>
+    private int Shown => Drafts.Count + Live.Count;
 
     /// <summary>
     /// Set when a routine's own page sends the user here after deleting it.
@@ -171,11 +225,27 @@ else
                ?? row.LastRunMessages.Last();
     }
 
+    /// <summary>
+    /// The filter, applied to a set. A group is a label, so it narrows BOTH blocks at once: a draft filed
+    /// into a group belongs with the group's other routines, drafts included.
+    /// </summary>
+    private List<RoutineRow> Filtered(IEnumerable<RoutineRow> rows)
+    {
+        if (_group.Length == 0)
+            return rows.ToList();
+
+        // "no group" asks for an empty name; any other choice asks for that name.
+        string wanted = _group == UNFILED ? string.Empty : _group;
+
+        return rows.Where(r => string.Equals(r.Group ?? string.Empty, wanted,
+                                             StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
     /// <summary>Routines waiting for a decision — written by someone, not scheduled.</summary>
-    private List<RoutineRow> Drafts => _rows.Where(r => r.Draft).ToList();
+    private List<RoutineRow> Drafts => Filtered(_rows.Where(r => r.Draft));
 
     /// <summary>Everything that has been enabled at some point; off is a state, not a decision.</summary>
-    private List<RoutineRow> Live => _rows.Where(r => !r.Draft).ToList();
+    private List<RoutineRow> Live => Filtered(_rows.Where(r => !r.Draft));
 
     protected override async Task OnInitializedAsync()
     {
@@ -194,6 +264,18 @@ else
         {
             _rows = await Manager.ListAsync();
             _runs = await Manager.RunsAsync();
+
+            // ⚠️ A manager that cannot answer the group list leaves the filter out (the block above is drawn
+            // only when something is filed) rather than failing the whole list: the routines are still
+            // readable, and a page that showed nothing because a dropdown could not be drawn is worse.
+            try
+            {
+                _groups = await Manager.GroupsAsync();
+            }
+            catch (Exception)
+            {
+                _groups = new List<string>();
+            }
         }
         catch (Exception exc)
         {

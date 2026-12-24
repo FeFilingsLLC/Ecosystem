@@ -43,6 +43,12 @@ namespace ES.Routine.Manager
         const string HTTP_HANDLER = "Http";
 
         const string ID_PATTERN = @"^[a-z0-9][a-z0-9\-]{1,62}$";
+
+        /// <summary>
+        /// How long a group label may be. Long enough for any set name an owner would write, short enough to
+        /// read in a list beside the routine's own name.
+        /// </summary>
+        public const int MAX_GROUP_LENGTH = 64;
         static readonly Regex Placeholder = new Regex(@"\{([A-Za-z][A-Za-z0-9_]*)\}", RegexOptions.Compiled);
         static readonly Regex Clockish = new Regex(@"(\d{1,2}:\d{2})|(\bruns? at\b)|(\bevery (day|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         static readonly Regex Boardish = new Regex(@"\b(card|board)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -142,6 +148,17 @@ namespace ES.Routine.Manager
 
                 routine.Allowconcurrent = Flag(root, "allowConcurrent");
                 routine.Maxconcurrent = Number(root, "maxConcurrent") ?? 0;
+
+                // Which group this routine is filed under. ⚠️ Read but NOT checked against the manager's list
+                // of names: the first routine into a new group is how that group comes into being, and the
+                // writer files an unseen name and warns about it. A spec with no "group" leaves it empty and
+                // the writer's carry-forward then keeps whichever group the stored routine already had — which
+                // is why "no group" is a verb (SetRoutineGroup), not a spelling of this field.
+                routine.Group = Text(root, "group")?.Trim() ?? string.Empty;
+
+                if (routine.Group.Length > MAX_GROUP_LENGTH)
+                    result.Errors.Add("The \"group\" is too long — at most " + MAX_GROUP_LENGTH
+                                      + " characters. A group is a short label for a set of related routines.");
 
                 List<Step> steps = ReadSteps(root, handlers, result);
 

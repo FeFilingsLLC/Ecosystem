@@ -144,6 +144,77 @@ namespace ES.Routine.Clients
             return true;
         }
 
+        /// <summary>
+        /// The group names the manager knows, from its own RoutineGroups.cfg.
+        ///
+        /// ⚠️ READ FROM THE SERVICE, never cached here: the console's list and the manager's save have to
+        /// offer the same names, and a client that kept its own copy would be the thing that drifts.
+        /// </summary>
+        public bool GetRoutineGroups(out IList<string> groups)
+        {
+            groups = new List<string>();
+
+            try
+            {
+                var request = new ES.Proto.Routine.GetRoutineGroupsRequest() { Clientid = _clientId, Timestamp = GetCurrentTimeStamp() };
+
+                var reply = Client.GetRoutineGroups(request);
+
+                if (!reply.Status.Success)
+                {
+                    Logging.Warn($"Failed to get routine groups, service returned failure status with message: {BuildMessageString(reply.Status.Messages)}");
+
+                    return false;
+                }
+
+                foreach (var group in reply.Groups)
+                    groups.Add(group);
+            }
+            catch (Exception exc)
+            {
+                Logging.Error("Failed to get routine groups", exc);
+
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// File one routine under a group. An empty <paramref name="group"/> takes it out of its group — the
+        /// only way to do that, since an update that rebuilds the definition keeps whatever group it had.
+        /// </summary>
+        public bool SetRoutineGroup(string routineId, string group)
+        {
+            try
+            {
+                var request = new ES.Proto.Routine.SetRoutineGroupRequest()
+                {
+                    Routineid = routineId,
+                    Group = group ?? string.Empty,
+                    Clientid = _clientId,
+                    Timestamp = GetCurrentTimeStamp()
+                };
+
+                var reply = Client.SetRoutineGroup(request);
+
+                if (!reply.Status.Success)
+                {
+                    Logging.Warn($"Failed to set the group for routine with id {routineId}, service returned failure status with message: {BuildMessageString(reply.Status.Messages)}");
+
+                    return false;
+                }
+            }
+            catch (Exception exc)
+            {
+                Logging.Error($"Failed to set the group for routine with id {routineId}", exc);
+
+                return false;
+            }
+
+            return true;
+        }
+
         public bool EnableRoutine(string routineId)
         {
             try

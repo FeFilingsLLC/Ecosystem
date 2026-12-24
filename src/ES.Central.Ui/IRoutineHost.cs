@@ -12,10 +12,13 @@ namespace ES.Central.Ui
     /// two apart because they need different verbs — a draft is waiting for a decision, a disabled routine is not.
     /// <paramref name="Author"/> is audit only (who typed it), never a permission.
     /// </summary>
+    // ⚠️ `Group` is the group this routine is filed under, empty when it is filed nowhere. The manager owns
+    // the names (RoutineGroups.cfg) and a routine has at most one, so this is a LABEL a page can group or
+    // filter its list on — never a permission, and never a reason to show or hide a routine's controls.
     public sealed record RoutineRow(string Id, string Name, string Description, bool Enabled,
                                     string TriggerMode, bool LastRunSuccess, List<string> LastRunMessages,
                                     int TaskCount, string Cron, string NextRun, bool Draft = false,
-                                    string Author = "");
+                                    string Author = "", string Group = "");
 
     /// <summary>One step of a routine. The parameters are shown as the engine stores them.</summary>
     public sealed record RoutineTaskRow(string TaskId, string Command);
@@ -79,6 +82,15 @@ namespace ES.Central.Ui
         /// notifications off. Same for MaxConcurrent.
         /// </summary>
         public string NotifyOnFail { get; set; } = "";
+
+        /// <summary>
+        /// Which group this routine is filed under; empty means it is filed nowhere.
+        ///
+        /// ⚠️ CARRIED BY THE DRAFT, NOT DROPPED — the same rule as NotifyOnFail. The manager replaces the whole
+        /// definition on update, so a save from a form that did not know about this would un-file every
+        /// routine it saved.
+        /// </summary>
+        public string Group { get; set; } = "";
 
         /// <summary>
         /// The schedule's own bookkeeping and the last run's verdict.
@@ -195,6 +207,14 @@ namespace ES.Central.Ui
         Task CancelAsync(string runId);
 
         Task SetEnabledAsync(string id, bool enabled);
+
+        /// <summary>
+        /// The group names the manager knows, offered by the editor and by the list's filter.
+        ///
+        /// ⚠️ ASKED OF THE MANAGER, never kept on this side. Two hosts holding two lists of the same names is
+        /// the drift this whole design exists to avoid — the same reason GetTaskParameterOptions is a verb.
+        /// </summary>
+        Task<List<string>> GroupsAsync();
 
         /// <summary>The routine as an editable draft; null when there is no such routine.</summary>
         Task<RoutineDraft> DraftAsync(string id);

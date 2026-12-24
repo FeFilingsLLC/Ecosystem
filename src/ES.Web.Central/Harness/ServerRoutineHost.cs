@@ -193,6 +193,17 @@ namespace ES.Web.Central.Harness
             }
         }
 
+        public async Task<List<string>> GroupsAsync()
+        {
+            // ⚠️ A manager that cannot answer gives an EMPTY list rather than an exception: the routines page
+            // still has everything else it needs, and a filter it cannot draw is a better answer than a page
+            // that fails to load at all.
+            GetRoutineGroupsReply reply = await Task.Run(() => _clients.Routines.GetRoutineGroups(
+                new GetRoutineGroupsRequest { Clientid = NewClient(), Timestamp = Now() }));
+
+            return reply?.Groups?.ToList() ?? new List<string>();
+        }
+
         public async Task<RoutineDraft> DraftAsync(string id)
         {
             GetRoutineReply reply = await Task.Run(() => _clients.Routines.GetRoutine(
@@ -268,6 +279,7 @@ namespace ES.Web.Central.Harness
             AllowConcurrent = routine.Allowconcurrent,
             MaxConcurrent = routine.Maxconcurrent,
             NotifyOnFail = routine.Notifyonfail,
+            Group = routine.Group ?? string.Empty,
             Cron = routine.Schedule?.Cron ?? string.Empty,
             Repeats = routine.Schedule?.Repeats ?? true,
             LastRunTime = routine.Schedule?.Lastruntime ?? string.Empty,
@@ -298,6 +310,10 @@ namespace ES.Web.Central.Harness
                 Maxconcurrent = draft.MaxConcurrent,
                 Notifyonfail = draft.NotifyOnFail ?? string.Empty,
 
+                // ⚠️ Carried, or a save from this page un-files a routine the owner filed on purpose. The
+                // manager replaces the whole definition on update, so a field the form does not know about is
+                // a field it deletes.
+                Group = draft.Group ?? string.Empty,
                 // ⚠️ Carried, or a console save silently PROMOTES an agent's draft and forgets who wrote it.
                 // EnableRoutine is what clears Draft, and nothing else should.
                 Draft = draft.Draft,
@@ -380,7 +396,8 @@ namespace ES.Web.Central.Harness
             routine.Schedule?.Cron,
             routine.Schedule?.Nextruntime,
             routine.Draft,
-            routine.Author ?? string.Empty);
+            routine.Author ?? string.Empty,
+            routine.Group ?? string.Empty);
 
         private static RoutineRunRow ToRun(RoutineRun run) => new(
             run.Runid,

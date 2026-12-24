@@ -1000,5 +1000,176 @@ namespace ES.Routine.Manager
             }
         }
         #endregion
+
+        #region Routine groups
+
+        /// <summary>
+        /// The group names this manager knows, from its own RoutineGroups.cfg.
+        ///
+        /// ⚠️ THE MANAGER ANSWERS THIS, not each console. A console that kept its own list would offer a name
+        /// the manager has never seen, and the two drift the first time a routine is filed from the other
+        /// side — the same rule GetTaskParameterOptions already follows for parameter choices.
+        /// </summary>
+        public override Task<GetRoutineGroupsReply> GetRoutineGroups(GetRoutineGroupsRequest request,
+                                                                     ServerCallContext context)
+        {
+            try
+            {
+                GetRoutineGroupsReply reply = new GetRoutineGroupsReply();
+
+                reply.Status = new Fe.Proto.Clients.Status()
+                {
+                    Success = true,
+                    Messages = { $"Get routine groups succeeded" }
+                };
+
+                foreach (string name in RoutineGroups.All())
+                    reply.Groups.Add(name);
+
+                return Task.FromResult(reply);
+            }
+            catch (Exception exc)
+            {
+                Logging.Error("Get routine groups failed", exc);
+
+                return Task.FromResult(new GetRoutineGroupsReply()
+                {
+                    Status = new Fe.Proto.Clients.Status()
+                    {
+                        Success = false,
+                        Messages = { $"Get routine groups failed: {exc.Message}" }
+                    }
+                });
+            }
+        }
+
+        /// <summary>
+        /// File one routine under a group, or take it out of its group when <paramref name="group"/> is empty.
+        ///
+        /// ⚠️ THIS IS THE ONLY WAY TO REMOVE ONE. The spec language has no "no group" spelling — an absent
+        /// "group" key means "keep what it had" — so taking a routine out of a group has to be a verb rather
+        /// than a value a caller can leave out by accident.
+        ///
+        /// ⚠️ It writes the routine's FILING and nothing else. The tasks, the schedule and the run history are
+        /// left exactly as they were: this is a decision about how routines are filed, not an edit of what a
+        /// routine does, and making a caller re-send a definition to move it would be a second set of rules.
+        ///
+        /// ⚠️ A name the manager has not seen is filed and then offered from now on, the same as a save does
+        /// it. Refusing it would mean a group could only be created by hand, on the manager's own box.
+        /// </summary>
+        public override Task<SetRoutineGroupReply> SetRoutineGroup(SetRoutineGroupRequest request,
+                                                                  ServerCallContext context)
+        {
+            try
+            {
+                if (request == null || string.IsNullOrEmpty(request.Routineid))
+                {
+                    Logging.Error($"Set routine group failed, invalid request");
+
+                    return Task.FromResult(new SetRoutineGroupReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { $"Set routine group failed, invalid request" }
+                        }
+                    });
+                }
+
+                string routineId = request.Routineid;
+
+                if (!_routines.ContainsKey(routineId))
+                {
+                    Logging.Error($"Set routine group failed, routine with id {routineId} does not exist");
+
+                    return Task.FromResult(new SetRoutineGroupReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { $"Set routine group failed, routine with id {routineId} does not exist" }
+                        }
+                    });
+                }
+
+                if (request.Group != null && request.Group.Trim().Length > RoutineCompiler.MAX_GROUP_LENGTH)
+                {
+                    Logging.Warn($"Set routine group refused for {routineId}: the group name is too long");
+
+                    return Task.FromResult(new SetRoutineGroupReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { $"Set routine group failed, a group name is at most "
+                                        + $"{RoutineCompiler.MAX_GROUP_LENGTH} characters long" }
+                        }
+                    });
+                }
+
+                string group = (request.Group ?? string.Empty).Trim();
+
+                if (group.Length > 0 && !RoutineGroups.IsKnown(group))
+                {
+                    if (!RoutineGroups.Add(group))
+                    {
+                        // ⚠️ THE FILING STILL GOES AHEAD. The routine's own `group` is what every list reads,
+                        // so refusing the move because a config file would not take the name would leave the
+                        // caller with nothing to act on. The warning says what did not stick.
+                        Logging.Warn($"Routine group [{group}] could not be added to {RoutineGroups.FILE_NAME}; "
+                                     + $"routine [{routineId}] is filed under it anyway");
+                    }
+                }
+
+                EPR.Routine routine = _routines[routineId];
+
+                routine.Group = group;
+
+                if (!SaveRoutines())
+                {
+                    Logging.Error($"Set routine group succeeded in memory but failed to save for routine {routineId}");
+
+                    return Task.FromResult(new SetRoutineGroupReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { $"Set routine group failed, failed to save routines" }
+                        },
+                        Routine = routine
+                    });
+                }
+
+                Logging.Info($"Routine [{routineId}] " + (group.Length > 0
+                    ? $"filed under group [{group}]"
+                    : "taken out of its group"));
+
+                SetRoutineGroupReply reply = new SetRoutineGroupReply();
+
+                reply.Status = new Fe.Proto.Clients.Status()
+                {
+                    Success = true,
+                    Messages = { $"Set routine group succeeded" }
+                };
+
+                reply.Routine = routine;
+
+                return Task.FromResult(reply);
+            }
+            catch (Exception exc)
+            {
+                Logging.Error("Set routine group failed", exc);
+
+                return Task.FromResult(new SetRoutineGroupReply()
+                {
+                    Status = new Fe.Proto.Clients.Status()
+                    {
+                        Success = false,
+                        Messages = { $"Set routine group failed: {exc.Message}" }
+                    }
+                });
+            }
+        }
+        #endregion
     }
 }

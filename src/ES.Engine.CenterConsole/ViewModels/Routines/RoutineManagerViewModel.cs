@@ -27,6 +27,14 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
         public ICommand RemoveTaskCommand => new Command(() => RemoveTask());
         #endregion
 
+        /// <summary>
+        /// The routines, GROUPED: the ones filed under the same name together, and the ones filed nowhere
+        /// last, so a long list is still a list someone can read.
+        ///
+        /// ⚠️ ORDERED ONCE HERE, FROM THE ROUTINE'S OWN `group` — never re-sorted by hand and never ordered
+        /// differently per console. The group is the only thing that says two routines are related, so the
+        /// order it implies has to come from the same field everywhere.
+        /// </summary>
         public ObservableCollection<RoutineViewModel> Routines { get; set; } = new ObservableCollection<RoutineViewModel>();
         public RoutineViewModel SelectedRoutine
         {
@@ -49,6 +57,29 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
             foreach (var routineId in routineIds)
                 if (RoutineManagerClient.GetRoutine(routineId, out var routine))
                     Routines.Add(new RoutineViewModel(this, routine));
+
+            Sort();
+        }
+
+        /// <summary>
+        /// Filed-together first, the ones filed nowhere last, alphabetical within each. ⚠️ An empty group
+        /// sorts to the END on purpose: "no group" is the absence of a decision, not a group called "".
+        /// </summary>
+        private void Sort()
+        {
+            var ordered = Routines
+                .OrderBy(r => string.IsNullOrEmpty(r.Group) ? 1 : 0)
+                .ThenBy(r => r.Group, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            for (int index = 0; index < ordered.Count; index++)
+            {
+                int current = Routines.IndexOf(ordered[index]);
+
+                if (current != index)
+                    Routines.Move(current, index);
+            }
         }
         #endregion
 
@@ -78,7 +109,13 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
             };
 
             if (RoutineManagerClient.AddRoutine(routine))
+            {
                 Routines.Add(new RoutineViewModel(this, routine));
+
+                // Re-sorted rather than appended: a new routine that belongs to an existing group belongs
+                // WITH it, and a list that only ever grows at the bottom stops being a grouping.
+                Sort();
+            }
         }
 
         private void RemoveRoutine()

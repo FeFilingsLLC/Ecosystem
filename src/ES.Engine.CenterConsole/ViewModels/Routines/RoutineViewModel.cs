@@ -16,6 +16,7 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
     {
         #region Members
         string _name = string.Empty;
+        string _group = string.Empty;
         bool _enabled = false;
         RoutineTaskViewModel _selectedTask = null;
         ScheduleViewModel _scheduleVM = null;
@@ -56,6 +57,25 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
             get => _enabled;
             set => SetProperty(ref _enabled, value);
         }
+
+        /// <summary>
+        /// Which group this routine is filed under; empty means it is filed nowhere.
+        ///
+        /// ⚠️ SAVED BY THE ROUTINE ITSELF. This console's save sends the WHOLE routine back and the manager
+        /// replaces the definition, so a view model that dropped the group would un-file the routine every
+        /// time someone edited its name.
+        /// </summary>
+        public string Group
+        {
+            get => _group;
+            set => SetProperty(ref _group, value);
+        }
+
+        /// <summary>
+        /// Whether there is a group to show. ⚠️ NOT a bare binding on Group: an empty label in a row is a gap
+        /// the eye reads as a field that failed to load.
+        /// </summary>
+        public bool HasGroup => !string.IsNullOrEmpty(Group);
         #endregion
 
         #region Constructor
@@ -65,6 +85,7 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
 
             _name = routine.Routinename;
             _enabled = routine.Enabled;
+            _group = routine.Group ?? string.Empty;
 
             foreach (RoutineTask task in routine.Tasks)
                 Tasks.Add(new RoutineTaskViewModel(this, task));
@@ -104,6 +125,9 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
                 _routine.Routinename = Name;
                 _routine.Enabled = Enabled;
 
+                // ⚠️ Carried on the way back, or an edit here un-files a routine the owner filed elsewhere.
+                _routine.Group = Group ?? string.Empty;
+
                 foreach (var taskVM in Tasks)
                     if (!taskVM.SaveChanges())
                     {
@@ -131,6 +155,7 @@ namespace ES.Engine.CenterConsole.ViewModels.Routines
             {
                 Name = _routine.Routinename;
                 Enabled = _routine.Enabled;
+                Group = _routine.Group ?? string.Empty;
 
                 foreach (var taskVM in Tasks)
                     if (!taskVM.UndoChanges())

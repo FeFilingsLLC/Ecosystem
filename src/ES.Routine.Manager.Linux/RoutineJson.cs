@@ -88,6 +88,51 @@ namespace ES.Routine.Manager
 
         #region Routines
 
+        /// <summary>
+        /// The group names the manager knows, so a caller can group or filter its own list before it fetches
+        /// anything. Projected from the manager's own verb rather than read off the config file: the list a
+        /// console offers and the list the manager accepts have to be the same list.
+        /// </summary>
+        public static IDictionary<string, object> Groups(ESRoutineImpl routines)
+        {
+            List<object> groups = new List<object>();
+
+            EPR.GetRoutineGroupsReply reply = routines.GetRoutineGroups(
+                new EPR.GetRoutineGroupsRequest { Clientid = Client(), Timestamp = Stamp() }, null)
+                .GetAwaiter().GetResult();
+
+            // ⚠️ An unreadable answer is REPORTED, not shown as an empty list: "no groups" and "the manager
+            // would not answer" are different things, and a caller has to be able to tell them apart.
+            string error = null;
+
+            if (reply?.Status == null || !reply.Status.Success)
+            {
+                error = reply?.Status == null
+                    ? "The manager returned nothing"
+                    : string.Join("; ", reply.Status.Messages);
+            }
+            else
+            {
+                foreach (string name in reply.Groups)
+                    groups.Add(name);
+            }
+
+            Dictionary<string, object> body = new Dictionary<string, object>
+            {
+                { "groups", groups },
+                { "count", groups.Count },
+                { "howto", "Every routine has at most one group, named by Routine.group. File one with "
+                           + "POST /routines/{id}/group and a body of [group = name]; an empty group takes "
+                           + "the routine out of its group. A group named in a spec the manager has not seen "
+                           + "is filed and offered from then on." }
+            };
+
+            if (error != null)
+                body["error"] = error;
+
+            return body;
+        }
+
         public static IDictionary<string, object> RoutineList(ESRoutineImpl routines)
         {
             List<object> list = new List<object>();
@@ -158,7 +203,11 @@ namespace ES.Routine.Manager
             { "notifyOnFail", routine.Notifyonfail },
             { "steps", routine.Tasks.Count },
             { "author", routine.Author },
-            { "draft", routine.Draft }
+            { "draft", routine.Draft },
+
+            // Which group it is filed under, empty when it is filed nowhere. So a caller with many routines
+            // can group or filter its own list WITHOUT fetching each routine to find out.
+            { "group", routine.Group ?? string.Empty }
         };
 
         static EPR.Routine Fetch(ESRoutineImpl routines, string id)

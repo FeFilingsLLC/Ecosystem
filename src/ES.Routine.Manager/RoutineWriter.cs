@@ -87,6 +87,22 @@ namespace ES.Routine.Manager
             routine.Draft = true;
             routine.Enabled = false;
 
+            // ⚠️ A group the manager has not seen is a WARNING, not a refusal: the first routine filed into a
+            // new group is how that group comes into being, so the name is filed here and the consoles offer
+            // it from now on. A name the manager already knows needs no note at all.
+            if (!string.IsNullOrWhiteSpace(routine.Group) && !RoutineGroups.IsKnown(routine.Group))
+            {
+                routine.Group = routine.Group.Trim();
+
+                if (RoutineGroups.Add(routine.Group))
+                    warnings.Add($"Group [{routine.Group}] was not one of the manager's — this routine is its "
+                                 + "first member, so it is filed and will be offered from now on.");
+                else
+                    warnings.Add($"Group [{routine.Group}] is filed on the routine but could NOT be added to "
+                                 + $"{RoutineGroups.FILE_NAME}, so the consoles will not offer it until the "
+                                 + "owner adds it by hand.");
+            }
+
             if (dryRun)
             {
                 return new Reply
@@ -200,8 +216,12 @@ namespace ES.Routine.Manager
         /// ⚠️ This is the mutable-DTO rule the estate keeps paying for: an update that rebuilds the object from
         /// the spec would silently blank `lastruntime`, `nextruntime`, `lastrunsuccess` and `lastrunmessages` —
         /// the record of the routine's own history — and the next save would show a routine that had never run.
+        /// `group` joins that list: see the note inside.
+        ///
+        /// Internal so the tests can pin it: a rule only one side of the assembly can reach is a rule nobody
+        /// pins, and this one is the reason a spec save cannot un-file a routine.
         /// </summary>
-        static void CarryForward(EPR.Routine existing, EPR.Routine incoming)
+        internal static void CarryForward(EPR.Routine existing, EPR.Routine incoming)
         {
             // ⚠️ THE STATE IS THE OWNER'S, NOT THE CALLER'S. An update is an edit of the DEFINITION; it must not
             // also unschedule a live routine or re-open a draft. Only /enable and /disable move that flag — so a
@@ -209,6 +229,15 @@ namespace ES.Routine.Manager
             // first version forced draft=true, which meant editing a running routine silently stopped it.)
             incoming.Enabled = existing.Enabled;
             incoming.Draft = existing.Draft;
+
+            // ⚠️ THE GROUP SURVIVES A SAVE THAT DID NOT MENTION IT. The compiler reads "group" when the spec
+            // has one and leaves it empty when it does not, so carrying the stored one forward on the empty
+            // case is what stops a re-save from quietly un-filing a routine that is still filed. Taking a
+            // routine OUT of its group is SetRoutineGroup's job: the spec language has no "no group" spelling,
+            // and an unconditional overwrite here would be the one way a routine could lose its filing without
+            // anyone deciding to.
+            if (string.IsNullOrWhiteSpace(incoming.Group))
+                incoming.Group = existing.Group ?? string.Empty;
 
             // The AUTHOR is who wrote it first. An edit by someone else is a log line, not a rewrite of the
             // record of origin — and a caller with no header would otherwise be recorded as "authoring-key".
@@ -364,6 +393,10 @@ namespace ES.Routine.Manager
                 { "cron", routine.Schedule?.Cron ?? string.Empty },
                 { "notifyOnFail", routine.Notifyonfail },
                 { "author", routine.Author },
+
+                // A dry run shows the group too: it is part of what would be stored, and a caller filing
+                // several routines into one group wants to see it before anything is written.
+                { "group", routine.Group ?? string.Empty },
                 { "tasks", tasks }
             };
         }

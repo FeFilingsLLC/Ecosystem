@@ -220,9 +220,10 @@ namespace ES.Routine.Manager
         }
 
         static string Describe() =>
-            "GET /health | GET /catalogue | GET /routines | GET /routines/{id} | GET /routines/{id}/runs | "
-            + "POST /trigger/{id} (trigger key) | POST /routines?dryRun=1 (authoring key) | "
-            + "POST /routines/{id}/enable|disable (owner key) | DELETE /routines/{id} (draft: authoring, live: owner)";
+            "GET /health | GET /catalogue | GET /groups | GET /routines | GET /routines/{id} | "
+            + "GET /routines/{id}/runs | POST /trigger/{id} (trigger key) | POST /routines?dryRun=1 "
+            + "(authoring key) | POST /routines/{id}/enable|disable (owner key) | "
+            + "POST /routines/{id}/group (authoring key) | DELETE /routines/{id} (draft: authoring, live: owner)";
 
         #endregion
 
@@ -240,6 +241,13 @@ namespace ES.Routine.Manager
             if (string.Equals(path, "/catalogue", StringComparison.OrdinalIgnoreCase))
             {
                 Write(context, 200, RoutineJson.Catalogue(_routines));
+
+                return;
+            }
+
+            if (string.Equals(path, "/groups", StringComparison.OrdinalIgnoreCase))
+            {
+                Write(context, 200, RoutineJson.Groups(_routines));
 
                 return;
             }
@@ -350,6 +358,24 @@ namespace ES.Routine.Manager
                 bool enable = rest.EndsWith("/enable", StringComparison.OrdinalIgnoreCase);
                 bool disable = rest.EndsWith("/disable", StringComparison.OrdinalIgnoreCase);
 
+                if (rest.EndsWith("/group", StringComparison.OrdinalIgnoreCase))
+                {
+                    // ⚠️ AUTHORING, not the owner's key. Filing a routine into a group changes what it is
+                    // RELATED TO, never whether it runs — the same standing that lets a caller save a draft
+                    // with a `group` in its spec. Requiring the owner's key here would be the one filing
+                    // decision that needed a credential which cannot change a schedule.
+                    if (scope < RoutineKeys.Scope.Authoring)
+                    {
+                        Deny(context, scope, "author");
+
+                        return;
+                    }
+
+                    HandleSetGroup(context, rest.Substring(0, rest.Length - "/group".Length));
+
+                    return;
+                }
+
                 if (enable || disable)
                 {
                     // The owner's three verbs. An authoring key cannot schedule work, ever.
@@ -373,6 +399,79 @@ namespace ES.Routine.Manager
             Write(context, 404, new Dictionary<string, object>
             {
                 { "error", $"There is nothing at [{path}]." }, { "expected", Describe() }
+            });
+        }
+
+        /// <summary>
+        /// File one routine under a group, or out of its group when the body says an empty one.
+        ///
+        /// The body is the same flat object the trigger takes — `{"group":"estate"}` — so a caller has one
+        /// shape to remember for this whole surface. ⚠️ An ABSENT "group" key is refused rather than read as
+        /// "no group": the difference between "not said" and "said none" is exactly what this endpoint exists
+        /// for, and guessing would un-file a routine someone meant to move.
+        /// </summary>
+        private void HandleSetGroup(HttpListenerContext context, string routineId)
+        {
+            // The trigger's payload reader is reused deliberately: the body shape, the size limit and the
+            // tolerance for a nested "payload" are the same, and a second reader would be a second set of rules.
+            string dedupe = null;
+            string bodyError;
+
+            if (!TryReadPayload(context, out Configuration body, ref dedupe, out bodyError))
+            {
+                Write(context, 400, new Dictionary<string, object> { { "error", bodyError } });
+
+                return;
+            }
+
+            ConfigPair group = body.Pairs.FirstOrDefault(
+                p => string.Equals(p.Key, "group", StringComparison.OrdinalIgnoreCase));
+
+            if (group == null)
+            {
+                Write(context, 400, new Dictionary<string, object>
+                {
+                    { "error", "The body must say \"group\" — a name to file the routine under, or an empty "
+                              + "string to take it out of its group." },
+                    { "fix", "POST /routines/{id}/group with a body of [group = name]." }
+                });
+
+                return;
+            }
+
+            EPR.SetRoutineGroupReply reply = _routines.SetRoutineGroup(
+                new EPR.SetRoutineGroupRequest
+                {
+                    Clientid = new Fe.Proto.Clients.ClientId() { Id = "http" },
+                    Timestamp = Proto.Utilities.Now(),
+                    Routineid = routineId,
+                    Group = group.Value ?? string.Empty
+                }, null).GetAwaiter().GetResult();
+
+            if (reply?.Status == null || !reply.Status.Success)
+            {
+                string message = reply?.Status == null
+                    ? "The manager returned nothing"
+                    : string.Join("; ", reply.Status.Messages);
+
+                // A routine that does not exist is a 404 and nothing else; anything else the manager refused
+                // is a 400 carrying its own sentence, which is the part a caller can act on.
+                Write(context, message.Contains($"routine with id {routineId} does not exist") ? 404 : 400,
+                      new Dictionary<string, object> { { "error", message } });
+
+                return;
+            }
+
+            string filed = reply.Routine?.Group ?? string.Empty;
+
+            Write(context, 200, new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "id", routineId },
+                { "group", filed },
+                { "message", string.IsNullOrWhiteSpace(filed)
+                    ? $"Routine [{routineId}] is no longer in a group."
+                    : $"Routine [{routineId}] is filed under group [{filed}]." }
             });
         }
 

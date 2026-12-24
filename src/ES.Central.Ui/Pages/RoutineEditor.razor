@@ -40,6 +40,31 @@ else
             <input class="grow" @bind="_draft.Description" placeholder="optional" />
         </div>
 
+        @*
+            ⚠️ A DROPDOWN OF THE MANAGER'S NAMES, not a free text box. The names live in the manager's
+            RoutineGroups.cfg, and a page that let the owner type one would be the reason there are three
+            spellings of "estate" in the list. The empty option is "no group", which most routines are.
+        *@
+        <div class="row">
+            <span class="lbl">Group</span>
+            <select @bind="_draft.Group">
+                <option value="">no group</option>
+                @foreach (string name in _groups)
+                {
+                    <option value="@name">@name</option>
+                }
+            </select>
+
+            @if (!string.IsNullOrWhiteSpace(_draft.Group) && !_groups.Contains(_draft.Group))
+            {
+                @* Filing into a group the manager has not seen is allowed — the first routine makes the
+                   group — so the row says so rather than offering a value the dropdown does not list. *@
+                <span class="muted small">
+                    [@_draft.Group] is not one of the manager's groups yet — saving files it.
+                </span>
+            }
+        </div>
+
         <div class="row">
             <span class="lbl">Starts</span>
             <select @bind="_draft.TriggerMode">
@@ -140,6 +165,10 @@ else
     [Parameter] public string Id { get; set; }
 
     private RoutineDraft _draft;
+
+    /// <summary>The group names the manager offers, read once per load. Empty when it cannot answer.</summary>
+    private List<string> _groups = new();
+
     private bool _busy;
     private bool _confirmDelete;
     private string _error;
@@ -158,6 +187,19 @@ else
             _draft = IsNew
                 ? new RoutineDraft { Id = Guid.NewGuid().ToString(), IsNew = true, Enabled = false, Cron = "0 7 * * *" }
                 : await Manager.DraftAsync(Id);
+
+            // ⚠️ The names come from the manager, and a failed read leaves the dropdown offering only "no
+            // group" rather than failing the page: the routine is still readable and still savable, and the
+            // draft carries whatever group it already had (RoutineDraft.Group), so nothing is lost by not
+            // being able to offer the list.
+            try
+            {
+                _groups = await Manager.GroupsAsync();
+            }
+            catch (Exception)
+            {
+                _groups = new List<string>();
+            }
 
             if (_draft == null && !IsNew)
                 _error = $"No routine [{Id}].";

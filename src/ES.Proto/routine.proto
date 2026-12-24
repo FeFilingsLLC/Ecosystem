@@ -85,6 +85,14 @@ service esroutine {
 	// stopped first, because deleting the record of work still happening leaves the
 	// scheduler with a task it cannot report on.
 	rpc DeleteRun(DeleteRunRequest) returns (DeleteRunReply);
+
+	// The group names the manager knows. A routine is filed into one of them by `Routine.group`, and the
+	// manager owns the names (RoutineGroups.cfg), so a console, an agent and this surface offer the same list.
+	rpc GetRoutineGroups(GetRoutineGroupsRequest) returns (GetRoutineGroupsReply);
+
+	// File one routine under a group. An EMPTY group takes it out of whatever group it was in — which is why
+	// this is a verb of its own and not only a spec field: "take this out of the group" has to be sayable.
+	rpc SetRoutineGroup(SetRoutineGroupRequest) returns (SetRoutineGroupReply);
 }
 
 // Task Handler info messages *************//
@@ -192,6 +200,18 @@ message Routine {
 	// Creation through the HTTP surface always sets it; enabling clears it. A routine written before this
 	// field existed has draft=false, which is right: it was authored by hand and is live.
 	bool draft = 16;
+
+	// Which GROUP this routine belongs to — a named set of related routines, e.g. "estate" or "billing".
+	// Empty (the default) means no group, which is what every routine written before this field existed is:
+	// grouping is opt-in and the flat list keeps working.
+	//
+	// ⚠️ ONE GROUP PER ROUTINE, and the MANAGER owns the names. They live in the manager's own
+	// RoutineGroups.cfg — beside RoutineValues.cfg — so a console, an agent and this surface all offer the
+	// same list rather than three that drift. An empty string is always allowed and means "filed nowhere".
+	//
+	// ⚠️ CARRIED FORWARD ON UPDATE, like enabled, draft and author. An update rebuilds the routine from the
+	// caller's payload, so a save that did not know about this field would silently un-file the routine.
+	string group = 17;
 }
 
 // One execution of a routine. A Routine is the recipe; this is a run of it.
@@ -496,3 +516,34 @@ message CompileRoutineReply {
 }
 //*****************************************//
 
+
+// Routine groups ***********************//
+
+// The names the manager knows. The request carries no data: the answer is the whole list, which is a
+// handful of labels and has no page of it to ask for.
+message GetRoutineGroupsRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+}
+
+message GetRoutineGroupsReply {
+	Status status = 1;
+	repeated string groups = 2;
+}
+
+// File one routine under one group.
+message SetRoutineGroupRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+	string routineid = 3;
+
+	// The group to file it under, or empty to take it out of whatever group it was in.
+	string group = 4;
+}
+
+message SetRoutineGroupReply {
+	Status status = 1;
+
+	// The routine as it now stands, so a caller does not have to fetch it again to learn what was written.
+	Routine routine = 2;
+}

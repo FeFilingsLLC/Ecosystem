@@ -171,6 +171,20 @@ namespace ES.Engine.CenterConsole.Services
             }
         }
 
+        public async Task<List<string>> GroupsAsync()
+        {
+            esroutine.esroutineClient client = Client(out string error);
+
+            if (client == null) throw new InvalidOperationException(error);
+
+            GetRoutineGroupsReply reply = await client.GetRoutineGroupsAsync(
+                new GetRoutineGroupsRequest { Clientid = NewClient(), Timestamp = Now() });
+
+            Require(reply?.Status, "read the routine groups");
+
+            return reply.Groups.ToList();
+        }
+
         public async Task<RoutineDraft> DraftAsync(string id)
         {
             esroutine.esroutineClient client = Client(out string error);
@@ -262,6 +276,7 @@ namespace ES.Engine.CenterConsole.Services
             AllowConcurrent = routine.Allowconcurrent,
             MaxConcurrent = routine.Maxconcurrent,
             NotifyOnFail = routine.Notifyonfail,
+            Group = routine.Group ?? string.Empty,
             Draft = routine.Draft,
             Author = routine.Author ?? string.Empty,
             Cron = routine.Schedule?.Cron ?? string.Empty,
@@ -292,6 +307,10 @@ namespace ES.Engine.CenterConsole.Services
                 Maxconcurrent = draft.MaxConcurrent,
                 Notifyonfail = draft.NotifyOnFail ?? string.Empty,
 
+                // ⚠️ Carried, or a save from this page un-files a routine the owner filed on purpose. The
+                // manager replaces the whole definition on update, so a field the form does not know about is
+                // a field it deletes.
+                Group = draft.Group ?? string.Empty,
                 // ⚠️ Carried. The manager replaces the whole definition on update, so a phone save that dropped
                 // these would promote an agent's draft to live and forget who wrote it.
                 Draft = draft.Draft,
@@ -363,7 +382,8 @@ namespace ES.Engine.CenterConsole.Services
             routine.Schedule?.Cron,
             routine.Schedule?.Nextruntime,
             routine.Draft,
-            routine.Author ?? string.Empty);
+            routine.Author ?? string.Empty,
+            routine.Group ?? string.Empty);
 
         private static RoutineRunRow ToRun(RoutineRun run) => new(
             run.Runid,
