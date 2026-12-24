@@ -11,7 +11,9 @@ controller payload for the retained host-side specs).
   `EachItemsKey=PendingIssues` and `EachEmpty=Continue`. After that child batch
   finishes, the same tick searches for one ready, unimplemented issue and fans
   out `ecosystem-issue-implement-one` (`EachEmpty=Continue`, `EachMax=1`) so
-  repository writes stay serialized.
+  repository writes stay serialized. It then runs the same pattern for
+  revision issues (`agent/changes-requested`), review-ready issues
+  (`agent/pr-open`) and approved issues (`agent/approved`).
 - `ecosystem-issue-triage-one.json` — per-issue child. Fetches the issue JSON,
   extracts fields/labels, runs the `coordinator` agent, validates the outcome
   label, posts the triage comment and applies `agent/triaged` + the outcome
@@ -23,8 +25,17 @@ controller payload for the retained host-side specs).
   `software-1` implementer agent, enforces the `STATUS: READY-FOR-PR` gate and
   the `src/`, `tests/`, `docs/` path allowlist, commits and pushes the branch
   with the GitHub App identity (`githubapp` Http target and Git App auth), opens
-  the pull request, and posts the PR link + `agent/pr-open` label. Review and
-  merge remain host-side for now.
+  the pull request, and posts the PR link + `agent/pr-open` label. On a
+  revision it checks out the existing remote branch (`StartPoint=auto`), reads
+  the review feedback from comments, updates the same PR and removes
+  `agent/changes-requested`.
+- `ecosystem-pr-review-one.json` — per-issue review child. Locates the PR from
+  the implementation comment, skips until the `build` check is complete, enforces
+  the path allowlist, checks out the PR head, runs the `architect` reviewer, posts
+  the formal review and applies `agent/approved` or `agent/changes-requested`.
+- `ecosystem-pr-merge-one.json` — per-issue merge child. Rechecks
+  `agent/ready`, PR author/state and the green `build` check, re-enforces the
+  path allowlist, squash-merges, deletes the branch and applies `agent/merged`.
 - `ecosystem-issue-triage.json` — the original controller-triggered routine
   retained for the host poller until the routine-owned path is verified.
 - `ecosystem-issue-implement.json` — Phase 2. Triggered only for an issue

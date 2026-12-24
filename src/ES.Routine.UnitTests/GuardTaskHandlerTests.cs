@@ -47,6 +47,21 @@ namespace ES.Routine.UnitTests
 
         static bool Run(Configuration config) => new GuardTaskHandler().ExecuteTask(Command, config);
 
+        [Fact]
+        public void Skip_policy_ends_the_run_as_skipped_not_failed()
+        {
+            Configuration config = Tape(
+                "GuardKey", "BuildStatus", "GuardTest", "equals", "GuardValue", "completed",
+                "GuardOnFail", "Skip", "BuildStatus", "in_progress");
+
+            GuardTaskHandler handler = new GuardTaskHandler();
+
+            Assert.True(handler.ExecuteTask(Command, config));
+            Assert.True(handler.TryGetSkip(Command, config, out string note));
+            Assert.Contains("in_progress", note);
+            Assert.False(handler.TryGetSkip("Guard Something", config, out _));
+        }
+
         // ---- a guard that cannot be evaluated must FAIL -----------------------
 
         [Fact]

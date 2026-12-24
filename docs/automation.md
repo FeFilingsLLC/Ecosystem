@@ -1,15 +1,16 @@
 # Automated improvement workflow
 
-**Status: routine-owned issue intake, triage and implementation + host-side
-review/release.** A scheduled Routine Manager routine (`ecosystem-issue-intake`)
-polls GitHub, fans out one `ecosystem-issue-triage-one` child per untriaged
-issue, then dispatches one `ecosystem-issue-implement-one` child for an issue
-carrying the maintainer's `agent/ready` label. The GitHub credentials are held
-by the Http/Git task handlers (token files and the GitHub App installation key
-in the engine secrets mount), never by an agent. Independent review/merge and
-release still run through the host controller documented below. Protected paths
-still stop at `needs-human`; release/deploy run only when `allow_deploy` is
-enabled.
+**Status: routine-owned issue intake, triage, implementation, review and merge,
+plus host-side release.** A scheduled Routine Manager routine
+(`ecosystem-issue-intake`) polls GitHub, fans out one
+`ecosystem-issue-triage-one` child per untriaged issue, dispatches one
+`ecosystem-issue-implement-one` child for an issue carrying the maintainer's
+`agent/ready` label, and then runs the review, merge and revision stages as
+routine children. The GitHub credentials are held by the Http/Git task handlers
+(token files and the GitHub App installation key in the engine secrets mount),
+never by an agent. Release remains host-side; EC2 redeploy is EC2-specific.
+Protected paths still stop the run; release/deploy run only when `allow_deploy`
+is enabled.
 
 ## Intended flow
 
@@ -136,9 +137,33 @@ dispatches one implementation child per tick:
   the `Git Push` verb does the same for the push. Agents see the branch and
   issue text only. The reviewer token remains distinct, so the PR author cannot
   approve it.
-- **Boundary:** this stage stops once the PR is open. Independent review, merge,
-  release and EC2 convergence are the remaining stages; EC2 redeploy stays an
-  EC2-specific host responsibility.
+- **Boundary:** the implementation child stops once the PR is open. Review,
+  merge and revisions run in the next routine stages below; release and EC2
+  convergence remain later stages.
+
+## Routine-owned review, merge and revisions
+
+The same scheduled routine advances each issue through review and merge:
+
+- **`ecosystem-pr-review-one`** — per-issue review child. It locates the PR
+  from the implementation comment, verifies the PR is open and authored by the
+  implementer App, waits (skips) until the required `build` check is complete
+  and green, enforces the `src/`, `tests/`, `docs/` allowlist, checks out the PR
+  head (`FetchRef=pull/<n>/head`), and runs the independent `architect`
+  reviewer. The reviewer returns `EVENT`/`OUTCOME_LABEL`/`REVIEW`; the routine
+  posts the formal GitHub review with the reviewer PAT (`github` target), labels
+  the issue `agent/approved` or `agent/changes-requested`, and comments the
+  review text on the issue.
+- **`ecosystem-pr-merge-one`** — per-issue merge child. It rechecks
+  `agent/ready`, PR state/author and the green `build` check, enforces the path
+  allowlist again, squash-merges via the reviewer PAT, deletes the branch,
+  comments the merge link and applies `agent/merged`.
+- **Revision loop:** when review applies `agent/changes-requested`, the intake
+  routine dispatches `ecosystem-issue-implement-one` with the issue's review
+  comments; the implementer checks out the existing remote branch
+  (`StartPoint=auto`), pushes a follow-up commit to the same PR, removes
+  `agent/changes-requested`, and review runs again. The loop is bounded by the
+  review/merge gates, not a retry counter yet.
 
 ## Trust boundary and credentials
 

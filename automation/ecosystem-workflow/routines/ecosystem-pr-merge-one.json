@@ -69,6 +69,7 @@
       "params": {
         "GuardKey": "PrNumber",
         "GuardTest": "nonempty",
+        "GuardValue": "",
         "GuardOnFail": "Stop",
         "GuardMessage": "no PR number was found in the issue comments"
       }
@@ -102,8 +103,8 @@
       "command": "Guard Check",
       "params": {
         "GuardKey": "PRAuthor",
-        "GuardTest": "equals",
-        "GuardValue": "app/ecosystemlander",
+        "GuardTest": "matches",
+        "GuardValue": "^(app/ecosystemlander|ecosystemlander\\[bot\\])$",
         "GuardOnFail": "Stop",
         "GuardMessage": "pull request was not authored by the implementer GitHub App"
       }
