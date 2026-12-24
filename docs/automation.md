@@ -277,21 +277,18 @@ them.
 | `deploy.py` | EC2 reconciler: pull/up the newest stable release, health check, pin `.env` TAG and `.release`, roll back on failure. |
 | `__main__.py` | `python3 -m ecosystem_workflow preflight [--config PATH] [--json]`, `poll [--config PATH] [--dry-run]`, and `deploy [--config PATH] [--tag TAG] [--dry-run]`. |
 
-## Routines
+## Workflow routines
 
-Routine specs live in `automation/ecosystem-workflow/routines/`; each is an
-`on-demand` routine compiled by the routine-authoring tool and enabled by the
-owner. The triage spec (`ecosystem-issue-triage`) receives a flat payload
-(`IssueNumber`, `IssueTitle`, `IssueAuthor`, `IssueUrl`, `IssueLabels`,
-`IssueBody`), runs the read-only `coordinator` agent, and returns
-`TriageResult` ending with `VERDICT:` and `ASSESSMENT:` blocks. The agent never
-edits files and never calls GitHub; the controller posts the comment and applies
-labels. The implement (`ecosystem-issue-implement`) and review
-(`ecosystem-pr-review`) specs follow the same shape with their own payloads.
+Live routine definitions belong to the EC2 Routine Manager's own state
+(`/opt/ecosystem/state/routines.dat`); routine specs and exports are deliberately
+not tracked in this repository (`automation/ecosystem-workflow/routines/` is
+ignored). The EC2 deployment owns the enabled intake, triage, implementation,
+review, merge, revision and release routines. `docs/automation.md` describes the
+contract; the handler code and tests remain in the repository because the
+handlers ship inside the service images.
 
-Before enabling any routine, validate its spec with the routine-authoring CLI
-(`routine.py check <spec>`) and make sure the controller safety checks and
-flags exist for the phase. A saved spec is only a draft.
+Routine specs are authored/edited on the EC2 deployment through the Ecosystem
+console or Routine Manager API, not committed here.
 
 ## Running the preflight and tests
 

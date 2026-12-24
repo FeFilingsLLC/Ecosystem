@@ -45,6 +45,11 @@ config/*.cfg
 .DS_Store
 Thumbs.db
 
+# --- workflow routines -------------------------------------------------------
+# Live routine definitions belong only to the EC2 Routine Manager (routines.dat);
+# specs and exports are intentionally not tracked in this repository.
+automation/ecosystem-workflow/routines/
+
 # --- python ------------------------------------------------------------------
 __pycache__/
 *.pyc
