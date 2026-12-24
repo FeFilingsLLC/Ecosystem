@@ -201,7 +201,10 @@ html { scrollbar-gutter: stable; }
 
 .brand-text { min-width: 0; }
 
-h1 { font-size: 26px; margin: 0 0 6px; }
+/* --accent-glow is declared by the themes whose accent is a light source (alien, space, dos) and was
+   read by nothing, so the glow those blocks promise never rendered. The page title is where the accent
+   is largest in all three; `none` is the fallback for every theme that does not declare it. */
+h1 { font-size: 26px; margin: 0 0 6px; text-shadow: var(--accent-glow, none); }
 
 /* Blazor's router focuses the page's h1 after navigation (it carries tabindex="-1"), and the UA paints
    its focus ring — against this dark theme that is a white box around the title. The focus itself is
@@ -1165,12 +1168,421 @@ html[data-theme="cyberpunk"] input,
 html[data-theme="cyberpunk"] select,
 html[data-theme="cyberpunk"] textarea { border-color: #3a2160; box-shadow: inset 0 0 12px rgba(34, 211, 238, .07); }
 
-/* The role pills (/engine's transcript) were authored against the dark palette; on the two pale themes
-   their pastel text vanishes into the tint. */
-html[data-theme="light"] .pill.role-user, html[data-theme="marble"] .pill.role-user { color: #1b4fa8; }
-html[data-theme="light"] .pill.role-agent, html[data-theme="marble"] .pill.role-agent { color: #14603a; }
-html[data-theme="light"] .pill.role-tool, html[data-theme="marble"] .pill.role-tool { color: #6f4c0c; }
-html[data-theme="light"] .pill.role-plan, html[data-theme="marble"] .pill.role-plan { color: #5b3a8a; }
+/* ---- FOREST: moss, bark and canopy light -------------------------------------------------------- */
+html[data-theme="forest"] {
+    --accent-soft: #22331f;
+    --bg: #0d1410;
+    --panel: #14201a;
+    --panel-2: #1a2a21;
+    --border: #2c4232;
+    --text: #e3efdf;
+    --muted: #93a892;
+    --accent: #6fbf5e;
+    --accent-2: #a4e08c;
+    --ok: #7fc45a;
+    --bad: #d96a5c;
+    --warn: #d9b04a;
+
+    --ok-soft: rgba(127, 196, 90, .14);
+    --ok-line: rgba(127, 196, 90, .42);
+    --bad-soft: rgba(217, 106, 92, .14);
+    --bad-line: rgba(217, 106, 92, .42);
+    --warn-soft: rgba(217, 176, 74, .14);
+    --warn-line: rgba(217, 176, 74, .42);
+    --ok-text: #d5f0c2;
+    --bad-text: #ffd6d0;
+    --warn-text: #ffeab8;
+
+    --radius: 10px;
+    --radius-sm: 7px;
+    --panel-shadow: inset 0 1px 0 rgba(180, 240, 170, .06), 0 6px 18px rgba(0, 0, 0, .4);
+    --body-bg-image:
+        repeating-linear-gradient(102deg, rgba(255, 255, 255, .02) 0 1px, transparent 1px 34px),
+        radial-gradient(circle at 78% 10%, rgba(220, 255, 190, .16), transparent 44%),
+        linear-gradient(180deg, #101a13, #0a100c);
+    --panel-bg-image: linear-gradient(180deg, #172420, #121d17);
+    --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    --heading-spacing: .01em;
+    --btn-bg: linear-gradient(180deg, #4f9440, #35682a);
+    --btn-text: #f2fff0;
+    --btn-edge: inset 0 1px 0 rgba(200, 255, 190, .28), 0 1px 0 rgba(0, 0, 0, .5);
+    --sidebar-bg: #0f1811;
+    --sidebar-bg-image: linear-gradient(180deg, rgba(120, 200, 120, .08), transparent 45%);
+    --brand-bg: linear-gradient(180deg, #6aa84f, #3d6b30);
+    --brand-text: #0d1a0c;
+}
+
+html[data-theme="forest"] h1::after { content: " 🌲"; font-size: .8em; opacity: .5; }
+
+/* ---- STEAMPUNK: brass, rivets and gauges --------------------------------------------------------- */
+html[data-theme="steampunk"] {
+    --accent-soft: #3a2a14;
+    --bg: #17110b;
+    --panel: #241a12;
+    --panel-2: #2e2117;
+    --border: #5a4326;
+    --text: #f0e2c6;
+    --muted: #b89f74;
+    --accent: #d9a441;
+    --accent-2: #f2cd82;
+    --ok: #b6c46a;
+    --bad: #cf6a4e;
+    --warn: #d9a441;
+
+    --ok-soft: rgba(182, 196, 106, .14);
+    --ok-line: rgba(182, 196, 106, .42);
+    --bad-soft: rgba(207, 106, 78, .14);
+    --bad-line: rgba(207, 106, 78, .42);
+    --warn-soft: rgba(217, 164, 65, .14);
+    --warn-line: rgba(217, 164, 65, .42);
+    --ok-text: #e8f0c6;
+    --bad-text: #ffd9cd;
+    --warn-text: #ffe9bd;
+
+    --radius: 14px;
+    --radius-sm: 6px;
+    /* Riveted plate: a studded border drawn as dots around each panel. */
+    --panel-shadow: inset 0 0 0 1px rgba(255, 220, 150, .10), 0 6px 16px rgba(0, 0, 0, .5);
+    --body-bg-image:
+        radial-gradient(circle at 6px 6px, rgba(255, 224, 170, .14) 0 1.5px, transparent 2px),
+        radial-gradient(ellipse at 50% -10%, rgba(120, 80, 30, .35), transparent 60%),
+        linear-gradient(180deg, #1c150e, #120d08);
+    --body-bg-size: 26px 26px, auto, auto;
+    --panel-bg-image:
+        repeating-linear-gradient(45deg, rgba(255, 210, 140, .03) 0 3px, transparent 3px 9px),
+        linear-gradient(180deg, #2a1f15, #1f1710);
+    --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    --heading-transform: uppercase;
+    --heading-spacing: .08em;
+    --btn-bg: linear-gradient(180deg, #b8862f, #855d1c);
+    --btn-text: #fff4dd;
+    --btn-edge: inset 0 1px 0 rgba(255, 232, 180, .4), 0 2px 0 rgba(0, 0, 0, .55);
+    --sidebar-bg: #1d150e;
+    --sidebar-bg-image: linear-gradient(180deg, rgba(217, 164, 65, .10), transparent 40%);
+    --brand-bg: linear-gradient(180deg, #c9942f, #8a6220);
+    --brand-text: #241705;
+}
+
+html[data-theme="steampunk"] table.grid th { background: #2a1f15; color: #dcc79a; }
+
+/* ---- KAWAII: pastel pink, bows and kittens ------------------------------------------------------ */
+html[data-theme="kawaii"] {
+    --accent-soft: #ffe4ef;
+    --bg: #fff2f7;
+    --panel: #ffffff;
+    --panel-2: #ffeaf3;
+    --border: #ffc9dd;
+    --text: #4a2338;
+    --muted: #8f6579;
+    /* #e0559a measured 3.09:1 on --panel-2 (the active nav link and every accent link) — below the
+       4.5:1 the rest of the pale themes clear. #c2185b keeps the hue and measures 5.12:1. */
+    --accent: #c2185b;
+    --accent-2: #a01049;
+    --ok: #2f9e7a;
+    --bad: #d3486b;
+    --warn: #b8862b;
+
+    --ok-soft: #e6f7f0;
+    --ok-line: #b9e6d6;
+    --bad-soft: #fde8ee;
+    --bad-line: #f7c3d2;
+    --warn-soft: #fdf3e2;
+    --warn-line: #eed7ad;
+    --ok-text: #1d6b52;
+    --bad-text: #9c2a4a;
+    --warn-text: #7c5a12;
+
+    --radius: 20px;
+    --radius-sm: 12px;
+    --panel-shadow: 0 2px 0 #ffd9e7, 0 8px 20px rgba(224, 85, 154, .10);
+    --body-bg-image:
+        radial-gradient(circle at 14px 14px, rgba(255, 255, 255, .9) 0 3px, transparent 4px),
+        radial-gradient(circle at 40px 44px, rgba(255, 214, 232, .8) 0 3px, transparent 4px),
+        linear-gradient(180deg, #fff6fa, #ffeaf2);
+    --body-bg-size: 56px 56px, 56px 56px, auto;
+    --heading-font: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+    --btn-bg: linear-gradient(180deg, #ff8fc0, #c2185b);
+    --btn-text: #ffffff;
+    --sidebar-bg: rgba(255, 246, 250, .94);
+    --brand-bg: linear-gradient(180deg, #ffa8cd, #e0559a);
+    --brand-text: #4a2338;
+}
+
+/* The joke of the theme: a pair of ears on the page title and a dotted "whisker" edge on panels. */
+html[data-theme="kawaii"] h1::after { content: " 🎀"; font-size: .8em; opacity: .7; }
+html[data-theme="kawaii"] .panel { border-style: dashed; }
+
+/* ---- ALIEN: tractor-beam green on a night field ------------------------------------------------- */
+html[data-theme="alien"] {
+    --accent-soft: #10281a;
+    --bg: #04090a;
+    --panel: #0a1614;
+    --panel-2: #0e1f1b;
+    --border: #1c3d31;
+    --text: #d8f5e6;
+    --muted: #7fa896;
+    --accent: #56e39f;
+    --accent-2: #b9ffd8;
+    --ok: #56e39f;
+    --bad: #e0607e;
+    --warn: #d9c14a;
+
+    --ok-soft: rgba(86, 227, 159, .12);
+    --ok-line: rgba(86, 227, 159, .45);
+    --bad-soft: rgba(224, 96, 126, .12);
+    --bad-line: rgba(224, 96, 126, .45);
+    --warn-soft: rgba(217, 193, 74, .12);
+    --warn-line: rgba(217, 193, 74, .45);
+    --ok-text: #c8ffe2;
+    --bad-text: #ffd0dc;
+    --warn-text: #fff3c2;
+
+    --radius: 24px;
+    --radius-sm: 10px;
+    --accent-glow: 0 0 14px rgba(86, 227, 159, .35);
+    --panel-shadow: inset 0 1px 0 rgba(185, 255, 216, .07), 0 0 26px rgba(86, 227, 159, .07);
+    --body-bg-image:
+        /* the beam: a widening cone of light from the top of the page */
+        linear-gradient(180deg, rgba(86, 227, 159, .16), transparent 55%),
+        radial-gradient(circle at 20% 18%, rgba(255, 255, 255, .55) 0 1px, transparent 1.5px),
+        radial-gradient(circle at 66% 62%, rgba(255, 255, 255, .40) 0 1px, transparent 1.5px),
+        radial-gradient(circle at 88% 24%, rgba(255, 255, 255, .35) 0 1px, transparent 1.5px),
+        linear-gradient(180deg, #061110, #030708);
+    --panel-bg-image: linear-gradient(180deg, #0b1a17, #081412);
+    --heading-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    --heading-spacing: .1em;
+    --btn-bg: linear-gradient(180deg, #2f9e72, #1c6c4c);
+    --btn-text: #041410;
+    --btn-edge: 0 0 12px rgba(86, 227, 159, .3);
+    --sidebar-bg: #071211;
+    --sidebar-bg-image: linear-gradient(180deg, rgba(86, 227, 159, .10), transparent 35%);
+    --brand-bg: linear-gradient(180deg, #56e39f, #238f66);
+    --brand-text: #041410;
+}
+
+html[data-theme="alien"] h1::after { content: " 🛸"; font-size: .8em; opacity: .6; }
+
+/* ---- SPACE: vacuum, starfield and instrument blue ----------------------------------------------- */
+html[data-theme="space"] {
+    --accent-soft: #101b33;
+    --bg: #05060f;
+    --panel: #0b0e1c;
+    --panel-2: #111527;
+    --border: #232c4d;
+    --text: #e6ecff;
+    --muted: #8b95b8;
+    --accent: #8fa8ff;
+    --accent-2: #cdd8ff;
+    --ok: #64d6a8;
+    --bad: #ef6b8b;
+    --warn: #e6c463;
+
+    --ok-soft: rgba(100, 214, 168, .12);
+    --ok-line: rgba(100, 214, 168, .42);
+    --bad-soft: rgba(239, 107, 139, .12);
+    --bad-line: rgba(239, 107, 139, .42);
+    --warn-soft: rgba(230, 196, 99, .12);
+    --warn-line: rgba(230, 196, 99, .42);
+    --ok-text: #c7f5e4;
+    --bad-text: #ffd3de;
+    --warn-text: #fff0c4;
+
+    --radius: 16px;
+    --radius-sm: 10px;
+    --accent-glow: 0 0 12px rgba(143, 168, 255, .28);
+    --panel-shadow: inset 0 1px 0 rgba(205, 216, 255, .06), 0 8px 26px rgba(0, 0, 0, .55);
+    --body-bg-image:
+        radial-gradient(circle at 12% 22%, rgba(255, 255, 255, .55) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 72% 14%, rgba(255, 255, 255, .45) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 44% 78%, rgba(255, 255, 255, .40) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 86% 62%, rgba(255, 255, 255, .35) 0 1px, transparent 1.6px),
+        radial-gradient(ellipse at 78% 8%, rgba(96, 74, 190, .28), transparent 46%),
+        linear-gradient(180deg, #070a16, #04050b);
+    --panel-bg-image: linear-gradient(180deg, #0d1120, #090c18);
+    --heading-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    --heading-transform: uppercase;
+    --heading-spacing: .14em;
+    --btn-bg: linear-gradient(180deg, #3f5bb5, #2a3d86);
+    --btn-text: #eef2ff;
+    --btn-edge: inset 0 1px 0 rgba(205, 216, 255, .22), 0 1px 0 rgba(0, 0, 0, .6);
+    --sidebar-bg: #080b16;
+    --sidebar-bg-image: linear-gradient(180deg, rgba(143, 168, 255, .10), transparent 40%);
+    --brand-bg: linear-gradient(180deg, #6f8bff, #3b52a8);
+    --brand-text: #060a18;
+}
+
+/* ---- COBALT: deep cobalt lacquer with cold silver type ------------------------------------------ */
+html[data-theme="cobalt"] {
+    --accent-soft: #10294f;
+    --bg: #06162c;
+    --panel: #0b2244;
+    --panel-2: #102b53;
+    --border: #1d4a86;
+    --text: #eaf2ff;
+    --muted: #9ab3d8;
+    --accent: #4f9dff;
+    --accent-2: #a8ceff;
+    --ok: #4fd1a5;
+    --bad: #f2708c;
+    --warn: #e8c04e;
+
+    --ok-soft: rgba(79, 209, 165, .13);
+    --ok-line: rgba(79, 209, 165, .45);
+    --bad-soft: rgba(242, 112, 140, .13);
+    --bad-line: rgba(242, 112, 140, .45);
+    --warn-soft: rgba(232, 192, 78, .13);
+    --warn-line: rgba(232, 192, 78, .45);
+    --ok-text: #c9f6e7;
+    --bad-text: #ffd6e0;
+    --warn-text: #ffefc0;
+
+    --radius: 6px;
+    --radius-sm: 4px;
+    --panel-shadow: inset 0 1px 0 rgba(168, 206, 255, .10), 0 6px 20px rgba(0, 0, 0, .45);
+    --body-bg-image:
+        repeating-linear-gradient(135deg, rgba(255, 255, 255, .022) 0 2px, transparent 2px 12px),
+        radial-gradient(ellipse at 30% 0%, rgba(43, 108, 196, .5), transparent 62%),
+        linear-gradient(180deg, #071a33, #04101f);
+    --panel-bg-image: linear-gradient(180deg, #0d2748, #091d3a);
+    --heading-transform: uppercase;
+    --heading-spacing: .06em;
+    --btn-bg: linear-gradient(180deg, #2f7ad6, #1c4f96);
+    --btn-text: #f2f7ff;
+    --btn-edge: inset 0 1px 0 rgba(200, 226, 255, .3), 0 1px 0 rgba(0, 0, 0, .5);
+    --sidebar-bg: #08203f;
+    --sidebar-bg-image: linear-gradient(180deg, rgba(79, 157, 255, .12), transparent 40%);
+    --brand-bg: linear-gradient(180deg, #2f7ad6, #16407c);
+    --brand-text: #f2f7ff;
+}
+
+/* ---- XP: a pale blue-silver desktop chrome with rounded title bars ------------------------------ */
+html[data-theme="xp"] {
+    --accent-soft: #d6e6fb;
+    --bg: #d8e6f7;
+    --panel: #ffffff;
+    --panel-2: #eaf1fb;
+    --border: #8ab0dd;
+    --text: #16233a;
+    --muted: #4f6382;
+    --accent: #1c57b0;
+    --accent-2: #2f7ad6;
+    --ok: #1f8f52;
+    --bad: #c62b31;
+    --warn: #9a6b12;
+
+    --ok-soft: #e7f6ee;
+    --ok-line: #b7e3c9;
+    --bad-soft: #fdeaea;
+    --bad-line: #f2c2c4;
+    --warn-soft: #fdf3e0;
+    --warn-line: #ecd3a6;
+    --ok-text: #14603a;
+    --bad-text: #8f1d22;
+    --warn-text: #6f4c0c;
+
+    /* Rounded "Luna" corners: generous radius on panels, square-ish on controls. */
+    --radius: 14px;
+    --radius-sm: 4px;
+    --panel-shadow: inset 0 1px 0 #fff, 0 3px 10px rgba(30, 60, 110, .14);
+    --body-bg-image:
+        radial-gradient(ellipse at 74% 6%, rgba(255, 255, 255, .85), transparent 42%),
+        radial-gradient(ellipse at 18% 92%, rgba(120, 200, 130, .55), transparent 52%),
+        linear-gradient(180deg, #5a8ed6 0%, #cfe0f5 45%, #cfe4cd 100%);
+    --heading-font: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+    --heading-spacing: .01em;
+    --btn-bg: linear-gradient(180deg, #ffffff, #dfeaf9);
+    --btn-text: #16233a;
+    --btn-edge: inset 0 1px 0 #ffffff, 0 0 0 1px #8ab0dd;
+    --sidebar-bg: #dce9f8;
+    /* A pale blue wash, NOT the dark Luna gradient this theme first shipped with: every string in the
+       sidebar (.brand-sub, nav links, the active link) is --muted / --text / --accent ink, which is
+       dark. Painted over #6ea3e2→#4a80c8 the muted ink measured 2.3:1–1.5:1. The wash keeps the
+       gradient's shape while staying light enough for that dark ink. */
+    --sidebar-bg-image: linear-gradient(180deg, #c3d8f2, #dce9f8);
+    /* The brand chip is white-on-colour, so its light stop has to be dark enough for white text:
+       #7fb0e8 gave 2.26:1, #2f6cc0 gives 5.21:1 at the top and 8.72:1 at the bottom. */
+    --brand-bg: linear-gradient(180deg, #2f6cc0, #1c4a8c);
+    --brand-text: #ffffff;
+}
+
+/* The XP sidebar is a pale surface, so its chrome carries its own dark type: the brand and the nav
+   links, plus the two tokens those rules read (--muted for .brand-sub / the theme picker caption,
+   and --accent for the active link) overridden inside the sidebar only. The sidebar's own ink is dark
+   on the wash above, so nothing else has to move. */
+html[data-theme="xp"] .brand,
+html[data-theme="xp"] .sidebar a { color: #0d2a4d; }
+html[data-theme="xp"] .sidebar { --muted: #33507a; --accent: #1c57b0; }
+html[data-theme="xp"] table.grid th { background: #dfeaf9; }
+
+/* ---- DOS: black screen, phosphor type, 80x25 blocky chrome -------------------------------------- */
+html[data-theme="dos"] {
+    --accent-soft: #1c3a20;
+    --bg: #000000;
+    --panel: #050a05;
+    --panel-2: #0a120a;
+    --border: #1f5c2a;
+    --text: #b8f7c4;
+    --muted: #6fae7c;
+    --accent: #33ff66;
+    --accent-2: #a8ffc0;
+    --ok: #33ff66;
+    --bad: #ff5c5c;
+    --warn: #ffd84d;
+
+    --ok-soft: rgba(51, 255, 102, .12);
+    --ok-line: rgba(51, 255, 102, .45);
+    --bad-soft: rgba(255, 92, 92, .12);
+    --bad-line: rgba(255, 92, 92, .45);
+    --warn-soft: rgba(255, 216, 77, .12);
+    --warn-line: rgba(255, 216, 77, .45);
+    --ok-text: #ccffd8;
+    --bad-text: #ffd0d0;
+    --warn-text: #fff3c0;
+
+    --radius: 0px;
+    --radius-sm: 0px;
+    --panel-shadow: 0 0 0 1px #0c2a12, 0 0 18px rgba(51, 255, 102, .12);
+    --body-bg-image:
+        /* scanlines: the CRT the terminal is drawn on */
+        repeating-linear-gradient(180deg, rgba(51, 255, 102, .05) 0 1px, transparent 1px 3px),
+        radial-gradient(ellipse at 50% 40%, rgba(51, 255, 102, .07), transparent 65%);
+    /* Both of these are consumed by `background-image` (site.css:55 and :341), which accepts only an
+       <image>: a bare colour makes the declaration invalid at computed-value time and the whole layer
+       stack — scanlines included — falls back to `none`. `none` / a gradient only. */
+    --panel-bg-image: linear-gradient(180deg, #040804, #030603);
+    --heading-font: "Consolas", "DejaVu Sans Mono", ui-monospace, monospace;
+    --heading-transform: uppercase;
+    --heading-spacing: .12em;
+    --accent-glow: 0 0 10px rgba(51, 255, 102, .35);
+    --btn-bg: #061006;
+    --btn-text: #b8f7c4;
+    --btn-edge: 0 0 0 1px #1f5c2a;
+    --sidebar-bg: #030603;
+    --sidebar-bg-image: none;
+    --brand-bg: #061006;
+    --brand-text: #33ff66;
+}
+
+html[data-theme="dos"] .btn { font-family: "Consolas", "DejaVu Sans Mono", ui-monospace, monospace; }
+
+/* The role pills (/engine's transcript) were authored against the dark palette; on the pale themes
+   their pastel text vanishes into the tint. Keep this list in step with the pale themes in ThemeState. */
+html[data-theme="light"] .pill.role-user,
+html[data-theme="marble"] .pill.role-user,
+html[data-theme="kawaii"] .pill.role-user,
+html[data-theme="xp"] .pill.role-user { color: #1b4fa8; }
+html[data-theme="light"] .pill.role-agent,
+html[data-theme="marble"] .pill.role-agent,
+html[data-theme="kawaii"] .pill.role-agent,
+html[data-theme="xp"] .pill.role-agent { color: #14603a; }
+html[data-theme="light"] .pill.role-tool,
+html[data-theme="marble"] .pill.role-tool,
+html[data-theme="kawaii"] .pill.role-tool,
+html[data-theme="xp"] .pill.role-tool { color: #6f4c0c; }
+html[data-theme="light"] .pill.role-plan,
+html[data-theme="marble"] .pill.role-plan,
+html[data-theme="kawaii"] .pill.role-plan,
+html[data-theme="xp"] .pill.role-plan { color: #5b3a8a; }
 
 /* The service pickers at the top of a page had NO styling at all — three <select>s and their labels ran
    together as one grey sentence ("Engine [..] |> Routines [..]"). One row, spaced, each keeping its
