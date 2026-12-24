@@ -88,8 +88,19 @@ else
         <h2>Routines</h2>
     }
 
+    @*
+        ⚠️ THE ORDER IS THE GROUPING, AND THE GROUPS COME FROM THE MANAGER. A routine's groups are filed by the
+        service (AddToGroup / RemoveFromGroup) and stored with it, so both consoles read the same names — which
+        is the point: a list of a hundred routines has to be readable as sets of related ones, and a grouping
+        only one console invented is a grouping the next one cannot see.
+
+        Live is sorted so a routine sits next to the others it belongs with, ungrouped ones last, and the
+        routine's own group is named on its card. Grouping a LIST means the card markup stays in one place;
+        grouping it into separate blocks would mean drawing the same card twice, and a card drawn twice is a
+        card that drifts.
+    *@
     <div class="cards">
-        @foreach (RoutineRow row in Live)
+        @foreach (RoutineRow row in GroupedLive)
         {
             <div class="card">
                 <div class="row" style="margin-top:0">
@@ -114,6 +125,16 @@ else
                                 <span class="why-text" title="@LastWhy(row)">@LastWhy(row)</span>
                             </div>
                         }
+                    }
+
+                    @if (row.Groups != null && row.Groups.Count > 0)
+                    {
+                        @* The manager's group name, on the card: the list is what a person scans, and "which
+                           of these belong together" has to be readable there and not only on the routine's
+                           own page. *@
+                        <span class="pill" title="Filed under this group by the routine manager">
+                            @row.Groups.First()
+                        </span>
                     }
 
                     <span class="muted small" style="margin-left:auto">@row.TriggerMode</span>
@@ -146,6 +167,13 @@ else
 @code {
     private List<RoutineRow> _rows = new();
     private List<RoutineRunRow> _runs = new();
+
+    /// <summary>
+    /// The groups the manager knows about, in the order it lists them — the order <see cref="GroupedLive"/>
+    /// sorts the list by.
+    /// </summary>
+    private List<RoutineGroupRow> _groups = new();
+
     private bool _busy;
     private string _error;
     private string _message;
@@ -177,6 +205,50 @@ else
     /// <summary>Everything that has been enabled at some point; off is a state, not a decision.</summary>
     private List<RoutineRow> Live => _rows.Where(r => !r.Draft).ToList();
 
+    /// <summary>
+    /// <see cref="Live"/> ordered by the groups the MANAGER files them under: grouped routines first, in the
+    /// order the manager lists its groups, and the ungrouped ones after them in the order they already were.
+    ///
+    /// ⚠️ A routine's FIRST group is what places it. A routine in two groups appears once, under the first —
+    /// listing it under both would put the same routine twice on one page, and a person reading a list takes
+    /// that to mean two routines. Its own page shows every group it is in.
+    ///
+    /// ⚠️ An unknown group name still places its routine: the manager's list can be a step behind a routine
+    /// that was just filed, and a routine that vanished from the page because its group was not in the list
+    /// yet would look like data loss.
+    /// </summary>
+    private List<RoutineRow> GroupedLive
+    {
+        get
+        {
+            List<RoutineRow> grouped = new List<RoutineRow>();
+            List<RoutineRow> ungrouped = Live.Where(r => r.Groups == null || r.Groups.Count == 0).ToList();
+
+            // The order the manager lists its groups in, so the list reads the same on both consoles.
+            foreach (RoutineGroupRow group in _groups)
+            {
+                foreach (RoutineRow row in Live.Where(r => r.Groups != null
+                                                           && r.Groups.Count > 0
+                                                           && string.Equals(r.Groups[0], group.Name,
+                                                                            StringComparison.OrdinalIgnoreCase)))
+                    grouped.Add(row);
+            }
+
+            // Anything whose first group is not in the manager's list (filed moments ago, or a name the manager
+            // has not stored yet) still has to appear: a routine that vanished from the page because its group
+            // was not in the list would look like data loss.
+            foreach (RoutineRow row in Live.Where(r => r.Groups != null && r.Groups.Count > 0
+                                                       && !_groups.Any(g => g != null
+                                                                            && string.Equals(g.Name, r.Groups[0],
+                                                                                             StringComparison.OrdinalIgnoreCase))))
+                grouped.Add(row);
+
+            grouped.AddRange(ungrouped);
+
+            return grouped;
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         await LoadAsync();
@@ -194,6 +266,11 @@ else
         {
             _rows = await Manager.ListAsync();
             _runs = await Manager.RunsAsync();
+
+            // ⚠️ The group NAMES come from the service, not worked out of the rows. A page that derived them
+            // would offer a different set to every page and would lose the name of a group whose only member
+            // was deleted; the manager's ListGroups is the one answer both consoles can share.
+            _groups = await Manager.GroupsAsync();
         }
         catch (Exception exc)
         {

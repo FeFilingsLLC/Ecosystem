@@ -136,6 +136,36 @@ namespace ES.Web.Central.Harness
             Require(reply?.Status, null);
         }
 
+        public async Task<List<RoutineGroupRow>> GroupsAsync()
+        {
+            GroupListReply reply = await Task.Run(() => _clients.Routines.ListGroups(
+                new GroupListRequest { Clientid = NewClient(), Timestamp = Now() }));
+
+            Require(reply?.Status, "reading the routine groups");
+
+            return reply.Groups
+                .Select(g => new RoutineGroupRow(g.Groupname, g.Routineids.ToList()))
+                .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        public async Task SetGroupsAsync(string id, List<string> groups, bool remove)
+        {
+            var request = new GroupMembershipRequest { Clientid = NewClient(), Timestamp = Now(), Routineid = id };
+
+            foreach (string name in groups ?? new List<string>())
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    request.Groups.Add(name.Trim());
+            }
+
+            GroupMembershipReply reply = remove
+                ? await Task.Run(() => _clients.Routines.RemoveFromGroup(request))
+                : await Task.Run(() => _clients.Routines.AddToGroup(request));
+
+            Require(reply?.Status, remove ? $"removing {id} from its groups" : $"filing {id} under a group");
+        }
+
         public async Task<List<string>> HandlersAsync()
         {
             TaskHandlerInfoReply reply = await Task.Run(() => _clients.Routines.GetTaskHandlers(
@@ -229,7 +259,46 @@ namespace ES.Web.Central.Harness
         public async Task SaveAsync(RoutineDraft draft)
         {
             Routine routine = ToProto(draft);
+            List<string> before = await CurrentGroupsAsync(draft.Id);
 
+            // ⚠️ AN EMPTY BOX IS A REMOVAL, AND IT HAS TO BE SENT AS ONE. The manager keeps the grouping an
+            // update does not mention, because a spec cannot say "no groups" — so a person who cleared the box
+            // would have it silently restored. Only the explicit verb unfiles.
+            List<string> now = draft.Groups ?? new List<string>();
+
+            if (draft.IsNew || before.Count == 0)
+            {
+                await SaveRoutineAsync(draft, routine);
+
+                return;
+            }
+
+            foreach (string gone in before.Where(b => !now.Any(n => string.Equals(n, b, StringComparison.OrdinalIgnoreCase))))
+                await SetGroupsAsync(draft.Id, new List<string> { gone }, true);
+
+            foreach (string added in now.Where(n => !before.Any(b => string.Equals(b, n, StringComparison.OrdinalIgnoreCase))))
+                await SetGroupsAsync(draft.Id, new List<string> { added }, false);
+
+            await SaveRoutineAsync(draft, routine);
+        }
+
+        /// <summary>The groups this routine is in right now, or an empty list if it cannot be read.</summary>
+        private async Task<List<string>> CurrentGroupsAsync(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return new List<string>();
+
+            RoutineRow row = await GetAsync(id);
+
+            return row?.Groups ?? new List<string>();
+        }
+
+        /// <summary>
+        /// Write the definition itself. Split out from <see cref="SaveAsync"/> because the grouping is written
+        /// FIRST, by the manager's own verbs, and this is the part that carries everything else.
+        /// </summary>
+        private async Task SaveRoutineAsync(RoutineDraft draft, Routine routine)
+        {
             if (draft.IsNew)
             {
                 CreateRoutineReply reply = await Task.Run(() => _clients.Routines.CreateRoutine(
@@ -275,6 +344,7 @@ namespace ES.Web.Central.Harness
             LastRunSuccess = routine.Lastrunsuccess,
             Draft = routine.Draft,
             Author = routine.Author ?? string.Empty,
+            Groups = routine.Groups?.ToList() ?? new List<string>(),
             LastRunMessages = routine.Lastrunmessages?.ToList() ?? new List<string>(),
             Tasks = routine.Tasks?.Select(t => new RoutineTaskDraft
             {
@@ -302,6 +372,11 @@ namespace ES.Web.Central.Harness
                 // EnableRoutine is what clears Draft, and nothing else should.
                 Draft = draft.Draft,
                 Author = draft.Author ?? string.Empty,
+
+                // ⚠️ The grouping travels with the draft for the same reason Draft and Author do: a save
+                // writes the whole routine. The manager only takes a grouping from a caller that NAMES one,
+                // so an editor that knows nothing of groups cannot unfile a routine by omitting this.
+                Groups = { },
                 Schedule = new Schedule
                 {
                     Cron = draft.Cron ?? string.Empty,
@@ -313,6 +388,12 @@ namespace ES.Web.Central.Harness
             };
 
             routine.Lastrunmessages.AddRange(draft.LastRunMessages ?? new List<string>());
+
+            foreach (string name in draft.Groups ?? new List<string>())
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    routine.Groups.Add(name.Trim());
+            }
 
             foreach (RoutineTaskDraft task in draft.Tasks ?? new List<RoutineTaskDraft>())
             {
@@ -380,7 +461,8 @@ namespace ES.Web.Central.Harness
             routine.Schedule?.Cron,
             routine.Schedule?.Nextruntime,
             routine.Draft,
-            routine.Author ?? string.Empty);
+            routine.Author ?? string.Empty,
+            routine.Groups?.ToList() ?? new List<string>());
 
         private static RoutineRunRow ToRun(RoutineRun run) => new(
             run.Runid,

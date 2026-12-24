@@ -39,6 +39,22 @@ else
         <p>@_row.Description</p>
     }
 
+    @*
+        The groups the MANAGER files this routine under. Shown, not editable here: moving a routine is a
+        change to what it IS, and the editor is where that happens — a page that let a grouping be changed
+        from two places would have to say which one won.
+    *@
+    @if (_row.Groups != null && _row.Groups.Count > 0)
+    {
+        <div class="row">
+            <span class="lbl">Groups</span>
+            @foreach (string group in _row.Groups)
+            {
+                <span class="pill" title="Filed under this group by the routine manager">@group</span>
+            }
+        </div>
+    }
+
     <div class="row">
         <button class="btn" @onclick="TriggerAsync" disabled="@_busy" title="Start a run now">Run now</button>
         <button class="btn ghost" @onclick="ToggleAsync" disabled="@_busy">

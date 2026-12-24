@@ -328,7 +328,8 @@ namespace ES.Routine.UnitTests
         // shorthand the compiler writes is "<handler id> <method>", and a test that invented friendlier names
         // would pass while the stored routine named a command nothing answers to.
 
-        class AgentRunStub : IRoutineTaskHandler
+        // internal, not private: RoutineGroupTests compiles the same spec shape and needs the same handler.
+        internal class AgentRunStub : IRoutineTaskHandler
         {
             public string TaskCommandId => "Agent";
 

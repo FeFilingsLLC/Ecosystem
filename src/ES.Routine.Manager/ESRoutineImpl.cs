@@ -25,11 +25,22 @@ namespace ES.Routine.Manager
     {
         #region Constants
         const string ROUTINE_FILE_NAME = "routines.dat";
+
+        // The group names routines are filed under — its own file beside routines.dat, and the MANAGER's: a
+        // group invented by one console would not be the group another console sees.
+        const string GROUP_FILE_NAME = "routine_groups.dat";
+
         public const int MAX_MESSAGE_LENGTH = 100 * 1024 * 1024; // 100 MB
         #endregion
 
         #region Members
         Dictionary<string, EPR.Routine> _routines = new Dictionary<string, EPR.Routine>();
+
+        // Routine groups, by name (case-insensitive: "Estate" and "estate" are one group, not two that both
+        // show in the list). ⚠️ THE ROUTINES CARRY THE SAME NAMES. The store is the answer; the copy on each
+        // routine exists so a console that reads a routine gets its grouping with it instead of a second call
+        // per routine. RoutineGroups.Sync keeps the two in step on every read.
+        Dictionary<string, EPR.RoutineGroup> _groups = new Dictionary<string, EPR.RoutineGroup>(StringComparer.OrdinalIgnoreCase);
         #endregion
 
         #region Properties
@@ -41,6 +52,14 @@ namespace ES.Routine.Manager
         {
             if (!OpenRoutines())
                 throw new Exception("Failed to open routines");
+
+            // Groups sit beside the routines they file: a store that failed to open must not leave the manager
+            // showing every routine ungrouped, which reads as "the grouping was lost".
+            OpenGroups();
+
+            // A routine file written before groups existed carries no group names at all; this puts the ones
+            // that are there back onto it before anything reads it.
+            SyncRoutineGroups();
 
             // Before the scheduler: the scheduler's loop is what picks up queued
             // runs, so the store has to exist first.
@@ -149,6 +168,191 @@ namespace ES.Routine.Manager
             }
             return true;
         }
+        private void OpenGroups()
+        {
+            try
+            {
+                IFileSystem fs = ClassRegistry.GetStaticInstance<IFileSystem>();
+
+                if (fs == null)
+                {
+                    Logging.Warn($"Open routine groups failed, file system is null");
+
+                    return;
+                }
+
+                string groupFilePath = Path.Combine(fs.LocalAppData, GROUP_FILE_NAME);
+
+                if (!Files.TryReadFile(groupFilePath, out string fileContent, false))
+                {
+                    // No file yet. Every routine written before groups existed is ungrouped, which is right —
+                    // nothing here has to invent a group for it.
+                    Logging.Info($"No routine groups file at {groupFilePath}, starting with none");
+
+                    return;
+                }
+
+                if (string.IsNullOrEmpty(fileContent))
+                    return;
+
+                RoutineGroupList groupList = RoutineGroupList.Parser.ParseJson(fileContent);
+
+                foreach (var group in groupList.Groups)
+                {
+                    string name = RoutineGroups.Normalise(group.Groupname);
+
+                    if (name.Length == 0)
+                    {
+                        Logging.Warn($"Open routine groups warning, found group with an empty name, skipping");
+
+                        continue;
+                    }
+
+                    // ⚠️ A member that no longer exists is dropped on load rather than shown forever. The
+                    // manager deletes a routine and its group memberships in one act, so a name here that is
+                    // not in _routines means the routine went some other way — and a list showing a group with
+                    // a routine nothing can open is a list nobody can trust.
+                    List<string> members = group.Routineids
+                        .Where(id => _routines.ContainsKey(id))
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
+
+                    if (members.Count == 0)
+                        continue;
+
+                    EPR.RoutineGroup stored = new EPR.RoutineGroup();
+                    stored.Groupname = name;
+                    stored.Routineids.AddRange(members);
+
+                    _groups[name] = stored;
+                }
+            }
+            catch (Exception exc)
+            {
+                Logging.Error($"Open routine groups failed", exc);
+            }
+        }
+
+        private bool SaveGroups()
+        {
+            try
+            {
+                RoutineGroupList groupList = new RoutineGroupList();
+
+                foreach (var kvp in _groups)
+                    groupList.Groups.Add(kvp.Value);
+
+                IFileSystem fs = ClassRegistry.GetStaticInstance<IFileSystem>();
+
+                if (fs == null)
+                {
+                    Logging.Warn($"Save routine groups failed, file system is null");
+
+                    return false;
+                }
+
+                string localAppData = fs.LocalAppData;
+
+                if (string.IsNullOrEmpty(localAppData))
+                {
+                    Logging.Warn($"Save routine groups failed, local app data path is null or empty");
+
+                    return false;
+                }
+
+                string groupFilePath = Path.Combine(localAppData, GROUP_FILE_NAME);
+
+                if (!Files.TrySaveToFile(groupFilePath, groupList.ToString()))
+                {
+                    Logging.Warn($"Save routine groups failed");
+
+                    return false;
+                }
+            }
+            catch (Exception exc)
+            {
+                Logging.Error($"Save routine groups failed", exc);
+
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Put every stored routine's own group list in step with the group store.
+        ///
+        /// ⚠️ The store is the answer and the routine is a copy of it, kept because a console reads routines and
+        /// would otherwise have to make a second call per routine to learn what a routine is filed under. Both
+        /// are written together, so they cannot drift for long — but a routine loaded from a file written by an
+        /// older build has no group names in it at all, and this is what puts them back on the next read.
+        /// </summary>
+        private void SyncRoutineGroups()
+        {
+            foreach (var kvp in _routines)
+                RoutineGroups.Sync(kvp.Value, _groups.Values);
+        }
+
+        /// <summary>
+        /// File a routine under the groups it names, creating any group that does not exist yet. Returns false
+        /// when the routine named nothing usable, so the caller knows whether the store was touched.
+        ///
+        /// ⚠️ A name is refused rather than fixed up. A group the manager silently renamed is a group the
+        /// console then cannot find, and "Estate " and "Estate" becoming two groups is worse than a refusal.
+        /// </summary>
+        private bool FileRoutine(EPR.Routine routine)
+        {
+            if (routine == null)
+                return false;
+
+            routine.Groups.Clear();
+
+            foreach (string name in RoutineGroups.NamesOf(routine).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!RoutineGroups.NameIsUsable(name))
+                {
+                    Logging.Warn($"Routine [{routine.Routineid}] named an unusable group and it was not filed");
+
+                    continue;
+                }
+
+                string key = RoutineGroups.Normalise(name);
+
+                EPR.RoutineGroup group = _groups.TryGetValue(key, out EPR.RoutineGroup found)
+                    ? found
+                    : new EPR.RoutineGroup { Groupname = key };
+
+                if (!group.Routineids.Contains(routine.Routineid, StringComparer.Ordinal))
+                    group.Routineids.Add(routine.Routineid);
+
+                _groups[key] = group;
+
+                routine.Groups.Add(key);
+            }
+
+            return routine.Groups.Count > 0;
+        }
+
+        /// <summary>
+        /// Forget a routine's memberships, so a deleted routine is not still filed under a group and the group
+        /// is not left with a member that cannot be opened.
+        /// </summary>
+        private void DropRoutineFromGroups(string routineId)
+        {
+            List<string> names = _groups.Keys.ToList();
+
+            foreach (string name in names)
+            {
+                EPR.RoutineGroup group = _groups[name];
+
+                if (!group.Routineids.Remove(routineId))
+                    continue;
+
+                // The last member gone: the group goes with it, so there is no empty group to explain.
+                if (group.Routineids.Count == 0)
+                    _groups.Remove(name);
+            }
+        }
         #endregion
 
         /// <summary>
@@ -207,7 +411,26 @@ namespace ES.Routine.Manager
                     };
                 }
 
+                // ⚠️ A routine may be created ALREADY FILED (the console's editor and a spec both name their
+                // groups), so the group store has to learn about it here too — a membership written to the
+                // routine alone would be lost on the next SyncRoutineGroups().
+                // ...so the group store has to learn about it here too: memberships written to the routine
+                // alone would be dropped by the next SyncRoutineGroups().
+                bool filed = FileRoutine(request.Routine);
+
                 _routines.Add(routineId, request.Routine);
+
+                if (filed && !SaveGroups())
+                    return new CreateRoutineReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { "Create routine failed, the group names could not be saved" }
+                        },
+                        Routineid = "",
+                        Warnings = { report.Warnings }
+                    };
 
                 if (!SaveRoutines())
                 {
@@ -288,8 +511,13 @@ namespace ES.Routine.Manager
                     };
                 }
 
+                // ⚠️ A deleted routine must not still be filed under a group: the group would then name a
+                // routine that cannot be opened, and a group of one whose member went would sit there empty.
+                DropRoutineFromGroups(routineId);
+                SaveGroups();
+
                 _routines.Remove(routineId);
-                
+
                 if (_lastRunTimes.ContainsKey(routineId))
                     _lastRunTimes.Remove(routineId);
 
@@ -343,10 +571,16 @@ namespace ES.Routine.Manager
                     };
                 }
 
+                EPR.Routine routine = _routines[routineId];
+
+                // The store is the answer for the grouping, so say what it says rather than what the stored
+                // message happens to carry (see RoutineGroups.Sync).
+                RoutineGroups.Sync(routine, _groups.Values);
+
                 return new GetRoutineReply()
                 {
                     Status = new Fe.Proto.Clients.Status() { Success = true, Messages = { $"Get routine succeeded" } },
-                    Routine = _routines[routineId]
+                    Routine = routine
                 };
             }
             catch (Exception exc)
@@ -596,6 +830,35 @@ namespace ES.Routine.Manager
                         Status = new Fe.Proto.Clients.Status() { Success = false, Messages = { report.Errors } },
                         Warnings = { report.Warnings }
                     };
+                }
+
+                // ⚠️ THE GROUPING IS THE MANAGER'S, NOT THE CALLER'S. An update edits the DEFINITION; moving a
+                // routine between groups is AddToGroup/RemoveFromGroup. A console that has never heard of
+                // groups sends the routine it read, which is the right thing — but a caller that rebuilds the
+                // routine from a spec and names no groups would unfile it on every save, so an update that
+                // brings no names keeps the ones the routine already has.
+                EPR.Routine previous = _routines[routineId];
+
+                if (RoutineGroups.Names(request.Routine).Count == 0)
+                {
+                    request.Routine.Groups.Clear();
+                    request.Routine.Groups.AddRange(RoutineGroups.NamesOf(previous));
+                }
+                else
+                {
+                    // The caller named groups, so it means to file it there: the store follows the routine.
+                    FileRoutine(request.Routine);
+
+                    if (!SaveGroups())
+                        return new UpdateRoutineReply()
+                        {
+                            Status = new Fe.Proto.Clients.Status()
+                            {
+                                Success = false,
+                                Messages = { "Update routine failed, the group names could not be saved" }
+                            },
+                            Warnings = { report.Warnings }
+                        };
                 }
 
                 _routines[routineId] = request.Routine;
@@ -999,6 +1262,257 @@ namespace ES.Routine.Manager
                 });
             }
         }
+
+        #region Routine groups
+
+        /// <summary>
+        /// The groups that exist, each with the routines filed under it.
+        ///
+        /// ⚠️ A group with no members is never returned. The manager drops a group when its last routine is
+        /// removed from it, so an empty group would mean the store and the routines disagree — and a console
+        /// showing an empty group it cannot put anything in is a console that looks broken.
+        /// </summary>
+        public override Task<GroupListReply> ListGroups(GroupListRequest request, ServerCallContext context)
+        {
+            try
+            {
+                GroupListReply reply = new GroupListReply()
+                {
+                    Status = new Fe.Proto.Clients.Status() { Success = true, Messages = { "List groups succeeded" } }
+                };
+
+                foreach (KeyValuePair<string, EPR.RoutineGroup> pair in _groups.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    // Only members that still exist: a routine deleted by another path must not be listed here.
+                    List<string> members = pair.Value.Routineids.Where(id => _routines.ContainsKey(id)).ToList();
+
+                    if (members.Count == 0)
+                        continue;
+
+                    EPR.RoutineGroup group = new EPR.RoutineGroup { Groupname = pair.Key };
+                    group.Routineids.AddRange(members);
+
+                    reply.Groups.Add(group);
+                }
+
+                return Task.FromResult(reply);
+            }
+            catch (Exception exc)
+            {
+                Logging.Error($"List routine groups failed", exc);
+
+                return Task.FromResult(new GroupListReply()
+                {
+                    Status = new Fe.Proto.Clients.Status()
+                    {
+                        Success = false,
+                        Messages = { $"List routine groups failed: {exc.Message}" }
+                    }
+                });
+            }
+        }
+
+        public override Task<GroupMembershipReply> AddToGroup(GroupMembershipRequest request, ServerCallContext context)
+        {
+            return ChangeGroup(request, context, false);
+        }
+
+        public override Task<GroupMembershipReply> RemoveFromGroup(GroupMembershipRequest request, ServerCallContext context)
+        {
+            return ChangeGroup(request, context, true);
+        }
+
+        /// <summary>
+        /// File a routine under a group, or take it out again. One routine per call: the manager stores one
+        /// membership at a time, so a caller that moved two routines is told about each of them rather than
+        /// getting one answer for a batch it cannot see into.
+        ///
+        /// ⚠️ WHY THE MANAGER DECIDES THE NAME, NOT THE CALLER. A group invented by one console would be a
+        /// group the other console has never heard of, and the same routine would then appear filed two ways.
+        /// So the names live here and the consoles draw them.
+        /// </summary>
+        private Task<GroupMembershipReply> ChangeGroup(GroupMembershipRequest request, ServerCallContext context,
+                                                       bool remove)
+        {
+            string verb = remove ? "Remove routine from group" : "Add routine to group";
+
+            try
+            {
+                if (request == null || string.IsNullOrWhiteSpace(request.Routineid))
+                {
+                    Logging.Error($"{verb} failed, no routine id was given");
+
+                    return Task.FromResult(new GroupMembershipReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages = { $"{verb} failed, no routine id was given" }
+                        }
+                    });
+                }
+
+                string routineId = request.Routineid.Trim();
+
+                // ⚠️ Filing a routine that does not exist is refused, not ignored. A membership pointing at
+                // nothing is a group the console shows with a routine nobody can open.
+                if (!_routines.ContainsKey(routineId))
+                {
+                    Logging.Error($"{verb} failed, routine [{routineId}] does not exist");
+
+                    return Task.FromResult(new GroupMembershipReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages =
+                            {
+                                $"{verb} failed, there is no routine [{routineId}] — GET /routines lists what exists."
+                            }
+                        }
+                    });
+                }
+
+                EPR.Routine routine = _routines[routineId];
+
+                if (remove)
+                {
+                    // Removing is idempotent on the name: a caller that retries must not be told it failed.
+                    List<string> gone = request.Groups
+                        .Where(name => RoutineGroups.NameIsUsable(name))
+                        .Select(RoutineGroups.Normalise)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    if (gone.Count == 0)
+                    {
+                        return Task.FromResult(new GroupMembershipReply()
+                        {
+                            Status = new Fe.Proto.Clients.Status()
+                            {
+                                Success = false,
+                                Messages = { $"{verb} failed, no usable group name was given" }
+                            },
+                            Routine = routine
+                        });
+                    }
+
+                    foreach (string name in gone)
+                    {
+                        if (_groups.TryGetValue(name, out EPR.RoutineGroup group))
+                            group.Routineids.Remove(routineId);
+
+                        // The last member gone: the group goes with it, so there is no empty group to explain.
+                        if (_groups.TryGetValue(name, out EPR.RoutineGroup still) && still.Routineids.Count == 0)
+                            _groups.Remove(name);
+                    }
+
+                    routine.Groups.RemoveAll(name => gone.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+                    if (!SaveGroups())
+                        return Task.FromResult(GroupFailed(verb, "the group names could not be saved", routine));
+
+                    SyncRoutineGroups();
+
+                    Logging.Info($"Routine [{routineId}] removed from group(s): {string.Join(", ", gone)}");
+
+                    return Task.FromResult(new GroupMembershipReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = true,
+                            Messages = { $"Removed from {string.Join(", ", gone)}" }
+                        },
+                        Routine = _routines[routineId]
+                    });
+                }
+
+                // Adding. Every usable name the caller gave, in order; the first one is refused if none is.
+                List<string> names = request.Groups
+                    .Where(name => RoutineGroups.NameIsUsable(name))
+                    .Select(RoutineGroups.Normalise)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (names.Count == 0)
+                {
+                    Logging.Error($"{verb} failed, no usable group name was given");
+
+                    return Task.FromResult(new GroupMembershipReply()
+                    {
+                        Status = new Fe.Proto.Clients.Status()
+                        {
+                            Success = false,
+                            Messages =
+                            {
+                                $"{verb} failed, no usable group name was given: a name needs at least one"
+                                + $" character and at most {RoutineGroups.MAX_NAME_LENGTH}."
+                            }
+                        },
+                        Routine = routine
+                    });
+                }
+
+                foreach (string name in names)
+                {
+                    EPR.RoutineGroup group = _groups.TryGetValue(name, out EPR.RoutineGroup found)
+                        ? found
+                        : new EPR.RoutineGroup { Groupname = name };
+
+                    if (!group.Routineids.Contains(routineId, StringComparer.Ordinal))
+                        group.Routineids.Add(routineId);
+
+                    _groups[name] = group;
+
+                    if (!routine.Groups.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        routine.Groups.Add(name);
+                }
+
+                if (!SaveGroups())
+                    return Task.FromResult(GroupFailed(verb, "the group names could not be saved", routine));
+
+                SyncRoutineGroups();
+
+                Logging.Info($"Routine [{routineId}] filed under group(s): {string.Join(", ", names)}");
+
+                return Task.FromResult(new GroupMembershipReply()
+                {
+                    Status = new Fe.Proto.Clients.Status()
+                    {
+                        Success = true,
+                        Messages = { $"Filed under {string.Join(", ", names)}" }
+                    },
+                    Routine = _routines[routineId]
+                });
+            }
+            catch (Exception exc)
+            {
+                Logging.Error($"{verb} failed", exc);
+
+                return Task.FromResult(new GroupMembershipReply()
+                {
+                    Status = new Fe.Proto.Clients.Status()
+                    {
+                        Success = false,
+                        Messages = { $"{verb} failed: {exc.Message}" }
+                    }
+                });
+            }
+        }
+
+        static GroupMembershipReply GroupFailed(string verb, string reason, EPR.Routine routine)
+        {
+            return new GroupMembershipReply()
+            {
+                Status = new Fe.Proto.Clients.Status()
+                {
+                    Success = false,
+                    Messages = { $"{verb} failed, {reason}" }
+                },
+                Routine = routine
+            };
+        }
+
         #endregion
     }
 }

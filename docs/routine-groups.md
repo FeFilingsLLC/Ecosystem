@@ -1,0 +1,46 @@
+# Routine groups
+
+A routine list with a hundred entries is one flat collection, and "some of these belong together" is
+information the list cannot carry. A **group** is a name the list can be read by.
+
+## Who owns it
+
+The **routine manager** (`esroutine`) owns the group names. It is the only writer of `routines.dat`
+and the one service every caller talks to, so it is the only place a grouping can be kept where
+both consoles see the same one.
+
+- Store: `<LocalAppData>/routine_groups.dat`, beside `routines.dat`, written by the manager alone.
+- Each stored routine also carries its own `groups` list, because a console that already reads a
+  routine should not need a second call per routine to learn what it is filed under. The manager
+  keeps the two in step on every read (`RoutineGroups.Sync`).
+
+## The rules
+
+| Rule | Why |
+|---|---|
+| A group is a **name**, not an entity. It comes into being with its first member and goes when the last one leaves. | There is then no empty group to explain and nothing to clean up by hand. |
+| A routine may be in **several** groups. | A routine that backs up the estate *and* watches a board is both; forcing one group would put it in neither. |
+| A **save never changes the grouping** unless the caller names groups. | An edit of the definition must not unfile a routine. A spec or a console that says nothing keeps what the routine already has. |
+| A name is **trimmed and refused if blank or over 64 characters** — never silently rewritten. | A group the manager renamed is a group the console then cannot find. |
+| A routine written **before grouping existed** reads as ungrouped. | `groups` is an empty repeated field; there is no migration and no failure. |
+| A **deleted routine is dropped from every group**. | A group naming a routine that cannot be opened is a list nobody can trust. |
+| A routine in several groups is **listed once**, under its first. | The same routine twice on one page reads as two routines; its own page shows all of them. |
+
+## Where you can do it
+
+| Surface | What it does |
+|---|---|
+| gRPC | `ListGroups`, `AddToGroup`, `RemoveFromGroup` on `esroutine` (`src/ES.Proto/routine.proto`). |
+| Spec | `"groups": ["nightly"]` or `"groups": ["nightly", "estate"]` on a routine spec; the compiler files it and refuses a name it cannot use. |
+| HTTP | `GET /groups` to read them; `POST /routines/{id}/groups` and `DELETE /routines/{id}/groups` with `{"groups":["name"]}` to file or unfile. `GET /routines` now carries each routine's `groups` and the whole list of groups. |
+| Console | `/routines` lists the routines in group order and names each routine's group on its card; the editor's *Groups* box is one name per line (emptying it unfiles the routine); a routine's own page shows every group it is in. |
+
+## Tests
+
+`src/ES.Routine.UnitTests/RoutineGroupTests.cs` pins the rules above — what a routine carries, how
+the store and the routine are kept in step, and that a spec's groups are compiled rather than
+dropped. Run with the rest of the suite:
+
+```bash
+dotnet test src/ES.Routine.UnitTests
+```
