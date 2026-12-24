@@ -101,6 +101,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ES.Routine.TaskHandlers.Jso
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ES.Routine.GitHubAuth", "src\ES.Routine.GitHubAuth\ES.Routine.GitHubAuth.csproj", "{C0763CF2-2098-4082-9344-4043638D57D3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ES.Routine.TaskHandlers.Text", "src\ES.Routine.TaskHandlers.Text\ES.Routine.TaskHandlers.Text.csproj", "{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -687,6 +689,18 @@ Global
 		{C0763CF2-2098-4082-9344-4043638D57D3}.Release|x64.Build.0 = Release|Any CPU
 		{C0763CF2-2098-4082-9344-4043638D57D3}.Release|x86.ActiveCfg = Release|Any CPU
 		{C0763CF2-2098-4082-9344-4043638D57D3}.Release|x86.Build.0 = Release|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Debug|x64.Build.0 = Debug|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Debug|x86.Build.0 = Debug|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Release|x64.ActiveCfg = Release|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Release|x64.Build.0 = Release|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Release|x86.ActiveCfg = Release|Any CPU
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -694,5 +708,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{7320A446-7526-43D8-935C-973E3425F3D0} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{C0763CF2-2098-4082-9344-4043638D57D3} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{88D2F68C-0C83-41B7-B68B-AFAE0AE13B7E} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

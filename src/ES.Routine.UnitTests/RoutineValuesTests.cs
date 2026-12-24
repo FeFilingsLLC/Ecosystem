@@ -46,7 +46,7 @@ namespace ES.Routine.UnitTests
                 new[] { "equals", "contains", "matches", "nonempty", "empty", "atLeast", "atMost" },
                 sets[GuardTaskHandler.FORMS_SOURCE]);
 
-            Assert.Equal(new[] { "Stop", "Continue" }, sets[GuardTaskHandler.ONFAIL_SOURCE]);
+            Assert.Equal(new[] { "Stop", "Continue", "Skip" }, sets[GuardTaskHandler.ONFAIL_SOURCE]);
         }
 
         [Fact]
@@ -118,7 +118,7 @@ namespace ES.Routine.UnitTests
             Assert.Equal(new[] { "equals", "contains", "matches" }, sets["guardforms"]);
 
             // …and a set the file does not mention is untouched.
-            Assert.Equal(new[] { "Stop", "Continue" }, sets["guardonfail"]);
+            Assert.Equal(new[] { "Stop", "Continue", "Skip" }, sets["guardonfail"]);
         }
 
         [Fact]
@@ -128,7 +128,7 @@ namespace ES.Routine.UnitTests
             var sets = RoutineValues.Merge(RoutineValues.Defaults(), File("guardforms", "", "guardonfail", " ; "));
 
             Assert.Equal(7, sets["guardforms"].Count);
-            Assert.Equal(2, sets["guardonfail"].Count);
+            Assert.Equal(3, sets["guardonfail"].Count);
         }
 
         [Fact]

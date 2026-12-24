@@ -47,7 +47,7 @@ namespace ES.Routine.Manager
                 },
                 {
                     "guardonfail",
-                    new List<string>() { "Stop", "Continue" }
+                    new List<string>() { "Stop", "Continue", "Skip" }
                 },
                 {
                     "changecompare",
