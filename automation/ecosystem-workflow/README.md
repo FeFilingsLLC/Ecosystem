@@ -1,12 +1,13 @@
-# Automated improvement workflow — controller scaffold
+# Automated improvement workflow — EC2 controller support code
 
-Host-side controller for turning a GitHub issue on this repository into an
-agent-assisted, reviewed pull request and release. **Phase 0 scaffold only:**
-configuration, path policy, state storage, GitHub App/reviewer credential
-loading, a live credential preflight and the issue-triage routine spec exist.
-The poller, routine triggering, PR/review/merge steps and release/deploy
-reconciler are not implemented yet. See `docs/automation.md` for the design and
-what is deliberately still unbuilt.
+This tree contains the Python helpers used by the EC2-specific release
+reconciler (`ecosystem-release-deploy.timer`) and the retained legacy
+host-controller modules for reference. The live workflow itself runs inside the
+EC2 Routine Manager (`esroutine` / `routines.dat`); its routine definitions are
+deliberately **not** tracked in this repository. Routine specs and exports must
+stay on the EC2 deployment.
+
+See `docs/automation.md` for the workflow contract and the routine-owned stages.
 
 Run the tests from the repository root:
 
@@ -15,7 +16,7 @@ PYTHONPATH=automation/ecosystem-workflow python3 -m unittest discover \
   -s automation/ecosystem-workflow/tests -v
 ```
 
-Run the credential preflight on the host that holds the secrets:
+Run the credential preflight on the EC2 host that holds the secrets:
 
 ```bash
 PYTHONPATH=automation/ecosystem-workflow python3 -m ecosystem_workflow preflight \
