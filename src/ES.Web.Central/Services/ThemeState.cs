@@ -29,6 +29,14 @@ namespace ES.Web.Central.Services
             new ThemeChoice("marble", "Marble", "Pale stone, thin veins, teal ink; serif headings."),
             new ThemeChoice("minecraft", "Minecraft", "Stone blocks, chunky inventory bevels, grass green."),
             new ThemeChoice("cyberpunk", "CyberPunk", "Neon on glass: magenta and cyan over a grid."),
+            new ThemeChoice("forest", "Forest", "Moss, bark and canopy light; serif headings."),
+            new ThemeChoice("steampunk", "Steampunk", "Brass plates, rivets and gauge-dial headings."),
+            new ThemeChoice("kawaii", "Kawaii", "Pastel pink panels, bows and rounded ribbon edges."),
+            new ThemeChoice("alien", "Alien Abduction", "Tractor-beam green on a night field, star-dotted."),
+            new ThemeChoice("space", "Space", "Vacuum black, starfield, instrument blue."),
+            new ThemeChoice("cobalt", "Cobalt", "Deep cobalt lacquer with cold silver type."),
+            new ThemeChoice("xp", "XP", "Pale blue-silver desktop chrome with rounded title bars."),
+            new ThemeChoice("dos", "DOS", "Black screen, phosphor green type, scanlines."),
         };
 
         private readonly object _sync = new object();
