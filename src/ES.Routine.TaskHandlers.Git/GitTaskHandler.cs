@@ -74,6 +74,7 @@ namespace ES.Routine.TaskHandlers.Git
         const string COMMIT_CLI_ARG = "Commit";
         const string PUSH_CLI_ARG = "Push";
         const string CHANGED_CLI_ARG = "ChangedPaths";
+        const string WORKTREE_REMOVE_CLI_ARG = "WorktreeRemove";
 
         const string REPO_ROOT_PARAM = "RepoRoot";
         const string REPOS_PARAM = "Repos";
@@ -83,6 +84,10 @@ namespace ES.Routine.TaskHandlers.Git
         const string BRANCH_PARAM = "Branch";
         const string START_POINT_PARAM = "StartPoint";
         const string FETCH_REF_PARAM = "FetchRef";
+        const string WORKTREE_PARAM = "Worktree";
+        const string WORKTREE_ROOT_PARAM = "WorktreeRoot";
+        const string WORKTREE_PATH_PARAM = "WorktreePath";
+        const string REPO_PATH_PARAM = "RepoPath";
         const string MESSAGE_PARAM = "Message";
         const string GITHUB_REPO_PARAM = "GitHubRepo";
 
@@ -218,10 +223,20 @@ namespace ES.Routine.TaskHandlers.Git
                     TaskParameter.Optional(START_POINT_PARAM, "The starting revision. auto uses origin/<branch> when it exists, else origin/main.", "origin/main"),
                     TaskParameter.Optional(FETCH_REF_PARAM, "An extra ref to fetch from origin before checkout, e.g. pull/60/head.", ""),
                     TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos"),
+                    TaskParameter.Optional(WORKTREE_PARAM, "Yes to create an isolated git worktree for this run instead of checking out in the shared repository.", "No", TaskParameterKind.Toggle),
+                    TaskParameter.Optional(WORKTREE_ROOT_PARAM, "Directory for per-run worktrees. Leave empty for <parent of repo>/.worktrees.", ""),
                     TaskParameter.Optional(FORCE_PARAM, "Yes to discard local work before checkout.", "No", TaskParameterKind.Toggle),
 
                     TaskParameter.Out(BRANCH_NAME_PARAM, "The branch checked out."),
-                    TaskParameter.Out(REPO_HEAD_PARAM, "The commit the branch starts at.")
+                    TaskParameter.Out(REPO_HEAD_PARAM, "The commit the branch starts at."),
+                    TaskParameter.Out(REPO_PATH_PARAM, "The working tree path: the worktree when Worktree=Yes, else the repository path.")
+                }
+            },
+            { WORKTREE_REMOVE_CLI_ARG, new List<TaskParameter>()
+                {
+                    TaskParameter.In(REPO_PARAM, "The primary repository that owns the worktree.", "/home/agent/repos/Ecosystem"),
+                    TaskParameter.In(WORKTREE_PATH_PARAM, "The per-run worktree path to remove.", "/home/agent/repos/.worktrees/run-id/Ecosystem"),
+                    TaskParameter.Optional(REPO_ROOT_PARAM, "The directory the repositories live in.", "/home/agent/repos")
                 }
             },
             { COMMIT_CLI_ARG, new List<TaskParameter>()
@@ -263,7 +278,7 @@ namespace ES.Routine.TaskHandlers.Git
 
         public IList<string> AvailableCliArgs
         {
-            get { return new List<string>() { STATUS_CLI_ARG, SYNC_CLI_ARG, RESET_CLI_ARG, HISTORY_CLI_ARG, SYNC_MAIN_CLI_ARG, CHECKOUT_CLI_ARG, COMMIT_CLI_ARG, PUSH_CLI_ARG, CHANGED_CLI_ARG }; }
+            get { return new List<string>() { STATUS_CLI_ARG, SYNC_CLI_ARG, RESET_CLI_ARG, HISTORY_CLI_ARG, SYNC_MAIN_CLI_ARG, CHECKOUT_CLI_ARG, COMMIT_CLI_ARG, PUSH_CLI_ARG, CHANGED_CLI_ARG, WORKTREE_REMOVE_CLI_ARG }; }
         }
 
         public IDictionary<string, IList<TaskParameter>> ParametersForCliArg
@@ -306,6 +321,8 @@ namespace ES.Routine.TaskHandlers.Git
                         return DoPush(config);
                     case "CHANGEDPATHS":
                         return DoChangedPaths(config);
+                    case "WORKTREEREMOVE":
+                        return DoWorktreeRemove(config);
                     default:
                         return Fail(config, "Unknown task command [" + method + "] for " + TASK_COMMAND_ID
                                             + ". This handler implements: " + string.Join(", ", AvailableCliArgs) + ".");
@@ -758,19 +775,110 @@ namespace ES.Routine.TaskHandlers.Git
                     startPoint = "origin/main";
             }
 
-            string checkOut, checkErr;
-            int checkExit;
-            if (!TryGitArgs(repo.Path, cfg, null, new[] { "checkout", "-B", branch, startPoint }, out checkOut, out checkErr, out checkExit) || checkExit != 0)
+            string checkOut = string.Empty, checkErr = string.Empty;
+            int checkExit = 0;
+            string repoPath = repo.Path;
+
+            if (IsYes(ReadValue(config, WORKTREE_PARAM)))
+            {
+                string worktreeRoot = Substitute(config, ReadValue(config, WORKTREE_ROOT_PARAM)).Trim();
+                if (worktreeRoot.Length == 0)
+                {
+                    string parent = Path.GetDirectoryName(repo.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    worktreeRoot = Path.Combine(string.IsNullOrEmpty(parent) ? repo.Path : parent, ".worktrees");
+                }
+
+                string runId = (ReadValue(config, "RunId") ?? string.Empty).Trim();
+                if (runId.Length == 0)
+                    runId = Guid.NewGuid().ToString("N");
+
+                System.Text.StringBuilder safeRun = new System.Text.StringBuilder();
+                foreach (char ch in runId)
+                    safeRun.Append(char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' ? ch : '_');
+
+                string worktreePath = Path.Combine(worktreeRoot, safeRun.ToString(), repo.Name);
+
+                try
+                {
+                    Directory.CreateDirectory(worktreeRoot);
+                }
+                catch (Exception exc)
+                {
+                    return Fail(config, repo.Name + ": could not create worktree root " + worktreeRoot + " — " + exc.Message);
+                }
+
+                // Best-effort prune of worktrees whose directory was removed outside git.
+                TryGitArgs(repo.Path, cfg, null, new[] { "worktree", "prune" }, out _, out _, out _);
+
+                if (!TryGitArgs(repo.Path, cfg, null,
+                        new[] { "worktree", "add", "--force", "-B", branch, worktreePath, startPoint },
+                        out checkOut, out checkErr, out checkExit) || checkExit != 0)
+                {
+                    return Fail(config, repo.Name + ": WORKTREE CHECKOUT FAILED — "
+                                        + Trim(string.IsNullOrWhiteSpace(checkErr) ? checkOut : checkErr, 240));
+                }
+
+                repoPath = worktreePath;
+            }
+            else if (!TryGitArgs(repo.Path, cfg, null, new[] { "checkout", "-B", branch, startPoint }, out checkOut, out checkErr, out checkExit) || checkExit != 0)
                 return Fail(config, repo.Name + ": CHECKOUT FAILED — " + Trim(string.IsNullOrWhiteSpace(checkErr) ? checkOut : checkErr, 240));
 
             string headOut, headErr;
             int headExit;
-            if (!TryGitArgs(repo.Path, cfg, null, new[] { "rev-parse", "--short", "HEAD" }, out headOut, out headErr, out headExit) || headExit != 0)
+            if (!TryGitArgs(repoPath, cfg, null, new[] { "rev-parse", "--short", "HEAD" }, out headOut, out headErr, out headExit) || headExit != 0)
                 return Fail(config, repo.Name + ": could not read HEAD — " + Trim(headErr, 200));
 
             SetTapeValue(config, BRANCH_NAME_PARAM, branch);
             SetTapeValue(config, REPO_HEAD_PARAM, headOut.Trim());
-            Logging.Info(TASK_COMMAND_ID + " " + CHECKOUT_CLI_ARG + ": " + repo.Name + " on " + branch + " at " + headOut.Trim());
+            SetTapeValue(config, REPO_PATH_PARAM, repoPath);
+            Logging.Info(TASK_COMMAND_ID + " " + CHECKOUT_CLI_ARG + ": " + repo.Name + " on " + branch + " at " + headOut.Trim()
+                         + (string.Equals(repoPath, repo.Path, StringComparison.Ordinal) ? string.Empty : " (worktree " + repoPath + ")"));
+            return true;
+        }
+
+        private bool DoWorktreeRemove(Configuration config)
+        {
+            string named = Substitute(config, ReadValue(config, REPO_PARAM));
+            string worktreePath = Substitute(config, ReadValue(config, WORKTREE_PATH_PARAM)).Trim();
+
+            if (named.Length == 0)
+                return Fail(config, $"{REPO_PARAM} is required and was empty.");
+
+            if (worktreePath.Length == 0)
+                return Fail(config, $"{WORKTREE_PATH_PARAM} is required and was empty.");
+
+            if (!TryResolveOne(named, Substitute(config, ReadValue(config, REPO_ROOT_PARAM)), out GitRepo repo, out string error))
+                return Fail(config, error);
+
+            GitConfig cfg;
+            if (!TryLoadConfig(out cfg))
+                cfg = new GitConfig();
+
+            if (!Directory.Exists(worktreePath))
+            {
+                TryGitArgs(repo.Path, cfg, null, new[] { "worktree", "prune" }, out _, out _, out _);
+                Logging.Info(TASK_COMMAND_ID + " " + WORKTREE_REMOVE_CLI_ARG + ": " + worktreePath + " already gone");
+                return true;
+            }
+
+            if (!TryGitArgs(repo.Path, cfg, null, new[] { "worktree", "remove", "--force", worktreePath },
+                    out string removeOut, out string removeErr, out int removeExit) || removeExit != 0)
+            {
+                return Fail(config, repo.Name + ": WORKTREE REMOVE FAILED — "
+                                    + Trim(string.IsNullOrWhiteSpace(removeErr) ? removeOut : removeErr, 240));
+            }
+
+            try
+            {
+                if (Directory.Exists(worktreePath) && Directory.GetFileSystemEntries(worktreePath).Length == 0)
+                    Directory.Delete(worktreePath);
+            }
+            catch (Exception exc)
+            {
+                Logging.Warn(TASK_COMMAND_ID + " " + WORKTREE_REMOVE_CLI_ARG + ": could not remove empty directory " + worktreePath + " — " + exc.Message);
+            }
+
+            Logging.Info(TASK_COMMAND_ID + " " + WORKTREE_REMOVE_CLI_ARG + ": removed " + worktreePath);
             return true;
         }
 

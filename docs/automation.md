@@ -26,8 +26,12 @@ GitHub issue
 
 The scheduler processes at most one **active** run per routine per tick: a run
 parked in `waiting` for a fan-out child still occupies the slot, so the next cron
-tick cannot dispatch a second copy of the same stage. Labels are the durable queue
-and the claim:
+tick cannot dispatch a second copy of the same stage. The intake also keeps the
+shared clone on `main`; implementation and review check out a **per-run worktree**
+under `/home/agent/repos/.worktrees/<RunId>/Ecosystem` via `Git Checkout
+Worktree=Yes`, which outputs `{RepoPath}` for the agent prompt and the later
+`Git ChangedPaths`/`Commit`/`Push` steps. `Git WorktreeRemove` deletes that
+worktree after the stage. Labels are the durable queue and the claim:
 
 | Stage | Label on the issue |
 |---|---|
@@ -51,20 +55,23 @@ and the claim:
   `coordinator` agent, validates the outcome label, posts the triage comment and
   applies `agent/triaged` plus the outcome label. It never applies `agent/ready`.
 - **`ecosystem-issue-implement-one`**: applies the `agent/implementing` claim
-  first, checks out `agent/issue-<n>` from `origin/main` (or the existing remote
-  branch on a revision via `StartPoint=auto`), runs `software-1`, requires
+  first, checks out `agent/issue-<n>` in a per-run worktree from `origin/main`
+  (or the existing remote branch on a revision via `StartPoint=auto`), runs
+  `software-1` in `{RepoPath}`, requires
   `STATUS: READY-FOR-PR`, enforces the `src/`/`tests/`/`docs/` allowlist, commits
   and pushes with the GitHub App installation token, opens or adopts the PR
   through the `githubapp` Http target (an existing PR's `422` is accepted and
   looked up by head branch), comments the PR link, applies `agent/pr-open` and
-  clears the claim. A failed run leaves `agent/implementing` in place; a human
-  clears it (or applies `agent/needs-human`) before a retry, so a systematic
-  failure cannot loop every tick.
+  clears the claim and removes the worktree. A failed run leaves
+  `agent/implementing` in place; a human clears it (or applies
+  `agent/needs-human`) before a retry, so a systematic failure cannot loop every
+  tick.
 - **`ecosystem-pr-review-one`**: finds the PR from the issue comment, verifies
   the PR is open and authored by `ecosystemlander[bot]`, skips while the
   `build` check is incomplete, enforces the allowlist, checks out the PR head
-  (`FetchRef=pull/<n>/head`), runs the independent `architect` reviewer, posts
-  the formal review and applies `agent/approved` or `agent/changes-requested`.
+  (`FetchRef=pull/<n>/head`) in a per-run worktree, runs the independent
+  `architect` reviewer, posts the formal review, removes the worktree and applies
+  `agent/approved` or `agent/changes-requested`.
 - **`ecosystem-pr-merge-one`**: rechecks `agent/ready`, PR state/author and a
   green `build` check, re-enforces the allowlist, squash-merges with the
   reviewer PAT, deletes the branch, comments the merge link and applies
