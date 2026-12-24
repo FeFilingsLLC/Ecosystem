@@ -42,6 +42,7 @@
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Wait\ES.Routine.TaskHandlers.Wait.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Http\ES.Routine.TaskHandlers.Http.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Json\ES.Routine.TaskHandlers.Json.csproj" />
+    <ProjectReference Include="..\ES.Routine.GitHubAuth\ES.Routine.GitHubAuth.csproj" />
     <!-- RunTape's rules are the runner's, and they must hold for every handler — so they are tested
          here rather than in whichever handler happened to expose the bug. -->
     <ProjectReference Include="..\ES.Routine.Manager\ES.Routine.Manager.csproj" />

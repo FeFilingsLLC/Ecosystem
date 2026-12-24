@@ -272,7 +272,7 @@ namespace ES.Routine.UnitTests
         [Fact]
         public void The_available_methods_are_the_ones_declared()
         {
-            Assert.Equal(new List<string>() { "Status", "Sync", "Reset", "History", "SyncMain" }, Handler.AvailableCliArgs);
+            Assert.Equal(new List<string>() { "Status", "Sync", "Reset", "History", "SyncMain", "Checkout", "Commit", "Push", "ChangedPaths" }, Handler.AvailableCliArgs);
             Assert.Equal("Git", Handler.TaskCommandId);
 
             foreach (string method in Handler.AvailableCliArgs)

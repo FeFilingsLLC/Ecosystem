@@ -79,6 +79,20 @@ namespace ES.Routine.UnitTests
         }
 
         [Fact]
+        public void Last_array_item_works_for_root_comment_arrays()
+        {
+            Configuration config = Tape(
+                ("JsonInput", "CommentsJson"),
+                ("JsonPath", "[-1].body"),
+                ("JsonOutput", "LastComment"),
+                ("CommentsJson", "[{\"body\":\"first\"},{\"body\":\"last\"}]"));
+
+            JsonTaskHandler handler = new JsonTaskHandler();
+            Assert.True(handler.ExecuteTask("Json Field", config));
+            Assert.Equal("last", Value(config, "LastComment"));
+        }
+
+        [Fact]
         public void Invalid_json_fails_with_reason()
         {
             Configuration config = Tape(

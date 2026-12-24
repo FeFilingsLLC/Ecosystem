@@ -45,6 +45,8 @@ namespace ES.Routine.TaskHandlers.ForEachTask
 
         const string ITEMS_PARAM = "EachItems";
         const string ITEMS_KEY_PARAM = "EachItemsKey";
+        const string EMPTY_PARAM = "EachEmpty";
+        const string EMPTY_CONTINUE = "Continue";
         const string ROUTINE_PARAM = "EachRoutine";
         const string CARRY_PARAM = FanOutTape.CARRY_PARAM;
         const string RESULT_KEY_PARAM = FanOutTape.RESULT_KEY_PARAM;
@@ -85,8 +87,9 @@ namespace ES.Routine.TaskHandlers.ForEachTask
                                      + "so adding a host is one comma — not another task. Give either this or EachItemsKey.",
                                      "host-a,host-b,host-c,host-d", TaskParameterKind.Text),
                     TaskParameter.Optional(ITEMS_KEY_PARAM, "Read the items from this run value instead of EachItems. "
-                                           + "An empty value ends the run as skipped (nothing pending).",
+                                           + "An empty value ends the run as skipped (unless EachEmpty=Continue).",
                                            "PendingIssues", TaskParameterKind.Keys),
+                    TaskParameter.Optional(EMPTY_PARAM, "What an empty list does: Skip ends the run as 'nothing pending', Continue moves to the next step.", "Skip", TaskParameterKind.Choice, "eachempty"),
                     TaskParameter.In(ROUTINE_PARAM, "The routine to run once per item. It has to exist — a name "
                                      + "that matches nothing starts nothing.",
                                      "KB Verify One Host", TaskParameterKind.Reference, "routines"),
@@ -349,6 +352,9 @@ namespace ES.Routine.TaskHandlers.ForEachTask
 
             if (count == "0")
             {
+                if (string.Equals((ReadValue(config, EMPTY_PARAM) ?? string.Empty).Trim(), EMPTY_CONTINUE, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
                 note = "No items to repeat over — nothing pending.";
                 return true;
             }

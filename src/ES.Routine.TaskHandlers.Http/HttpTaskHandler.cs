@@ -1,3 +1,4 @@
+using ES.Routine.GitHubAuth;
 using ES.Routine.Interfaces;
 using Fe.Core;
 using Fe.Core.ClassFactory;
@@ -88,6 +89,8 @@ namespace ES.Routine.TaskHandlers.HttpTask
         const string TARGETS_CONFIG_KEY = "Targets";
         const string TARGET_HEADERS_CONFIG_KEY = "TargetHeaders";
         const string TARGET_TOKEN_FILES_CONFIG_KEY = "TargetTokenFiles";
+        const string TARGET_APP_METADATA_CONFIG_KEY = "TargetAppMetadata";
+        const string TARGET_APP_KEYS_CONFIG_KEY = "TargetAppKeys";
 
         /// <summary>Where a handler leaves the reason for its own failure. The runner reads this when a
         /// step returns false, and only from the step that failed.</summary>
@@ -108,6 +111,8 @@ namespace ES.Routine.TaskHandlers.HttpTask
         readonly Dictionary<string, string> _targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, List<string>> _targetHeaders = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> _targetTokenFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> _targetAppMetadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> _targetAppKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         static readonly HttpClient _client = new HttpClient();
 
@@ -255,7 +260,10 @@ namespace ES.Routine.TaskHandlers.HttpTask
                 if (!TryBuildHeaders(config, targetName, out List<string> headers, out string headerError))
                     return Refuse(config, headerError);
 
-                string token = ReadTargetToken(targetName);
+                string token = ResolveTargetToken(targetName, out string tokenError);
+
+                if (!string.IsNullOrEmpty(tokenError))
+                    return Refuse(config, tokenError);
 
                 if (!TryReadTimeout(config, out int timeoutSeconds, out string timeoutError))
                     return Refuse(config, timeoutError);
@@ -419,6 +427,8 @@ namespace ES.Routine.TaskHandlers.HttpTask
             _targets.Clear();
             _targetHeaders.Clear();
             _targetTokenFiles.Clear();
+            _targetAppMetadata.Clear();
+            _targetAppKeys.Clear();
 
             if (parsed == null)
                 return false;
@@ -431,6 +441,10 @@ namespace ES.Routine.TaskHandlers.HttpTask
                     ReadHeaderPairs(pair.Value);
                 else if (string.Equals(pair.Key, TARGET_TOKEN_FILES_CONFIG_KEY, StringComparison.OrdinalIgnoreCase))
                     ReadPairs(pair.Value, _targetTokenFiles);
+                else if (string.Equals(pair.Key, TARGET_APP_METADATA_CONFIG_KEY, StringComparison.OrdinalIgnoreCase))
+                    ReadPairs(pair.Value, _targetAppMetadata);
+                else if (string.Equals(pair.Key, TARGET_APP_KEYS_CONFIG_KEY, StringComparison.OrdinalIgnoreCase))
+                    ReadPairs(pair.Value, _targetAppKeys);
             }
 
             return _targets.Count > 0;
@@ -510,19 +524,38 @@ namespace ES.Routine.TaskHandlers.HttpTask
 
         /// <summary>A target's token, from the file it names — read at call time, so rotating the
         /// service's token needs no change here.</summary>
-        string ReadTargetToken(string targetName)
+        string ResolveTargetToken(string targetName, out string error)
         {
-            if (!_targetTokenFiles.TryGetValue(targetName, out string path) || string.IsNullOrWhiteSpace(path))
-                return null;
+            error = null;
 
-            if (!Files.TryReadFile(path, out string token, false))
+            if (_targetTokenFiles.TryGetValue(targetName, out string path) && !string.IsNullOrWhiteSpace(path))
             {
-                Logging.Error($"{TASK_COMMAND_ID}: the token file for [{targetName}] could not be read ({path})");
+                if (!Files.TryReadFile(path, out string token, false))
+                {
+                    error = $"{TASK_COMMAND_ID}: the token file for [{targetName}] could not be read ({path})";
+                    Logging.Error(error);
+                    return null;
+                }
 
-                return null;
+                return token == null ? null : token.Trim();
             }
 
-            return token == null ? null : token.Trim();
+            if (_targetAppMetadata.TryGetValue(targetName, out string metadataPath)
+                && _targetAppKeys.TryGetValue(targetName, out string keyPath))
+            {
+                try
+                {
+                    return GitHubAppAuth.GetInstallationToken(metadataPath, keyPath);
+                }
+                catch (Exception exc)
+                {
+                    error = $"{TASK_COMMAND_ID}: GitHub App token for [{targetName}] failed: {exc.Message}";
+                    Logging.Error(error);
+                    return null;
+                }
+            }
+
+            return null;
         }
 
         bool TryBuildHeaders(Configuration config, string targetName, out List<string> headers, out string error)

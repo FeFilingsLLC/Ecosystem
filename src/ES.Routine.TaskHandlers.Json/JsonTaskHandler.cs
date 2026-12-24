@@ -272,6 +272,9 @@ namespace ES.Routine.TaskHandlers.JsonTask
         {
             found = element;
 
+            if (string.IsNullOrWhiteSpace(path) || path.Trim() == "." || path.Trim() == "$")
+                return true;
+
             foreach (string rawPart in path.Split('.'))
             {
                 string part = rawPart.Trim();
@@ -296,6 +299,8 @@ namespace ES.Routine.TaskHandlers.JsonTask
                     string inner = part.Substring(bracket + 1, part.Length - bracket - 2);
                     if (!int.TryParse(inner, out int index))
                         return false;
+                    if (index < 0)
+                        index = found.GetArrayLength() + index;
                     if (found.ValueKind != JsonValueKind.Array || index < 0 || index >= found.GetArrayLength())
                         return false;
 
