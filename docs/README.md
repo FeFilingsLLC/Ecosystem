@@ -2,4 +2,5 @@
 
 - [Deploy](deploy.md) — standing up the containerised stack on a host.
 - [Tiered deployment](tiered-deployment.md) — the deployment tiers and what each includes.
-- [Automated improvement workflow](automation.md) — the host-side issue → agent PR → release controller and its Phase 0 scaffold.
+- [Workflow overview](workflow-overview.md) — the end-to-end issue → triage → PR → release path.
+- [Automated improvement workflow](automation.md) — routine-owned issue intake, triage and implementation plus host-side review/release and the `agent/ready` gate.
