@@ -1,0 +1,246 @@
+{
+  "id": "ecosystem-release-verify-one",
+  "name": "Ecosystem release verify one",
+  "description": "Waits for bundle/packages assets and apt delivery for a published release, then marks the issue agent/released",
+  "trigger": "on-demand",
+  "steps": [
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/comments?per_page=100",
+        "HttpOutputKey": "CommentsJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "CommentsJson",
+        "JsonPath": ".",
+        "JsonField": "body",
+        "JsonOutput": "IssueComments",
+        "JsonSeparator": "\n\n---\n\n"
+      }
+    },
+    {
+      "command": "Text Extract",
+      "params": {
+        "TextInput": "IssueComments",
+        "TextPattern": "release created tag (v\\d+\\.\\d+\\.\\d+)",
+        "TextOutput": "Tag"
+      }
+    },
+    {
+      "command": "Text Extract",
+      "params": {
+        "TextInput": "IssueComments",
+        "TextPattern": "release created tag v(\\d+\\.\\d+\\.\\d+)",
+        "TextOutput": "Version"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "Tag",
+        "GuardTest": "nonempty",
+        "GuardValue": "",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "no release tag was found in the issue comments"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/actions/workflows/bundle.yml/runs?branch={Tag}&event=release&per_page=10",
+        "HttpOutputKey": "BundleRunsJson"
+      }
+    },
+    {
+      "command": "Json Fields",
+      "params": {
+        "JsonInput": "BundleRunsJson",
+        "JsonMap": "BundleStatus=workflow_runs[0].status;BundleConclusion=workflow_runs[0].conclusion"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "BundleStatus",
+        "GuardTest": "equals",
+        "GuardValue": "completed",
+        "GuardOnFail": "Skip",
+        "GuardMessage": "bundle workflow is not complete yet"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "BundleConclusion",
+        "GuardTest": "equals",
+        "GuardValue": "success",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "bundle workflow did not succeed"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/actions/workflows/packages.yml/runs?branch={Tag}&event=release&per_page=10",
+        "HttpOutputKey": "PackagesRunsJson"
+      }
+    },
+    {
+      "command": "Json Fields",
+      "params": {
+        "JsonInput": "PackagesRunsJson",
+        "JsonMap": "PackagesStatus=workflow_runs[0].status;PackagesConclusion=workflow_runs[0].conclusion"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "PackagesStatus",
+        "GuardTest": "equals",
+        "GuardValue": "completed",
+        "GuardOnFail": "Skip",
+        "GuardMessage": "packages workflow is not complete yet"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "PackagesConclusion",
+        "GuardTest": "equals",
+        "GuardValue": "success",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "packages workflow did not succeed"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/releases/tags/{Tag}",
+        "HttpOutputKey": "ReleaseJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "ReleaseJson",
+        "JsonPath": "assets",
+        "JsonField": "name",
+        "JsonOutput": "AssetNames",
+        "JsonSeparator": "\n"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "AssetNames",
+        "GuardTest": "contains",
+        "GuardValue": "SHA256SUMS",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "release assets are missing SHA256SUMS"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "AssetNames",
+        "GuardTest": "contains",
+        "GuardValue": "SHA256SUMS.packages",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "release assets are missing SHA256SUMS.packages"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "AssetNames",
+        "GuardTest": "contains",
+        "GuardValue": "ecosystem-{Version}.zip",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "release assets are missing the versioned bundle zip"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "AssetNames",
+        "GuardTest": "contains",
+        "GuardValue": "ecosystem-update-{Version}.tar.gz",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "release assets are missing the versioned update archive"
+      }
+    },
+    {
+      "command": "Text Count",
+      "params": {
+        "TextInput": "AssetNames",
+        "TextPattern": "(?m)\\.deb$",
+        "TextOutput": "DebCount"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "DebCount",
+        "GuardTest": "atLeast",
+        "GuardValue": "12",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "release has fewer than 12 .deb assets"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "fefilings",
+        "HttpPath": "/apt/dists/stable/main/binary-amd64/Packages",
+        "HttpOutputKey": "AptPackages"
+      }
+    },
+    {
+      "command": "Text Extract",
+      "params": {
+        "TextInput": "AptPackages",
+        "TextPattern": "Package: ecosystem-esengine\\s*\\nVersion: ([^\\r\\n]+)",
+        "TextOutput": "AptVersion"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "AptVersion",
+        "GuardTest": "equals",
+        "GuardValue": "{Version}",
+        "GuardOnFail": "Skip",
+        "GuardMessage": "apt mirror is not yet at {Version}"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/labels",
+        "HttpBody": "{\"labels\":[\"agent/released\"]}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "ReleasedLabelResponse"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/comments",
+        "HttpBody": "{\"body\":\"Release {Tag} assets and apt delivery verified; marked agent/released. EC2 deploy remains the EC2-specific reconciler.\"}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "ReleasedCommentResponse"
+      }
+    }
+  ]
+}

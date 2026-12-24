@@ -1,16 +1,16 @@
 # Automated improvement workflow
 
-**Status: routine-owned issue intake, triage, implementation, review and merge,
-plus host-side release.** A scheduled Routine Manager routine
-(`ecosystem-issue-intake`) polls GitHub, fans out one
+**Status: routine-owned issue intake, triage, implementation, review, merge and
+release verification, plus EC2-specific deployment.** A scheduled Routine
+Manager routine (`ecosystem-issue-intake`) polls GitHub, fans out one
 `ecosystem-issue-triage-one` child per untriaged issue, dispatches one
 `ecosystem-issue-implement-one` child for an issue carrying the maintainer's
-`agent/ready` label, and then runs the review, merge and revision stages as
-routine children. The GitHub credentials are held by the Http/Git task handlers
-(token files and the GitHub App installation key in the engine secrets mount),
-never by an agent. Release remains host-side; EC2 redeploy is EC2-specific.
-Protected paths still stop the run; release/deploy run only when `allow_deploy`
-is enabled.
+`agent/ready` label, runs review/merge/revision stages as routine children, and
+then tags, publishes and verifies the release. The GitHub credentials are held
+by the Http/Git task handlers (token files and the GitHub App installation key
+in the engine secrets mount), never by an agent. EC2 redeploy remains
+EC2-specific. Protected paths still stop the run; release/deploy run only when
+`allow_deploy` is enabled.
 
 ## Intended flow
 
@@ -164,6 +164,28 @@ The same scheduled routine advances each issue through review and merge:
   (`StartPoint=auto`), pushes a follow-up commit to the same PR, removes
   `agent/changes-requested`, and review runs again. The loop is bounded by the
   review/merge gates, not a retry counter yet.
+
+## Routine-owned release verification
+
+Closed issues carrying `agent/merged` advance through three release children:
+
+- **`ecosystem-release-tag-one`** — reads `main` and the latest stable release
+  (`/releases/latest`), computes the next patch with `Version NextPatch`, creates
+  the `vX.Y.Z` tag via the GitHub API, applies `agent/tagged`, and comments the
+  tag and main SHA.
+- **`ecosystem-release-publish-one`** — extracts the tag from the issue comment,
+  queries the `images.yml` run for that tag (`?branch=<tag>&event=push`), skips
+  cleanly while it is running, stops on failure, and once images succeed
+  publishes the GitHub release and applies `agent/release-published`.
+- **`ecosystem-release-verify-one`** — waits for `bundle.yml` and `packages.yml`
+  runs on the release event, verifies the required release assets
+  (`SHA256SUMS`, `SHA256SUMS.packages`, versioned bundle zip and update archive,
+  at least 12 `.deb` files), then verifies the public fefilings.com apt mirror
+  advertises `ecosystem-esengine` at the release version. It skips until
+  delivery is current and applies `agent/released` when verified.
+- **EC2 deployment** remains the EC2-specific release reconciler; this slice does
+  not apply `agent/deployed` from a routine (the routine container cannot see
+  the EC2 `.release` marker without a host bridge).
 
 ## Trust boundary and credentials
 

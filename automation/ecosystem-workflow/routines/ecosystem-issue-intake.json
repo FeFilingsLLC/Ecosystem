@@ -151,6 +151,90 @@
         "EachResultKey": "MergeJobResult",
         "EachMax": "1"
       }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aclosed+label%3Aagent%2Fmerged+-label%3Aagent%2Ftagged+-label%3Aagent%2Frelease-published+-label%3Aagent%2Freleased+-label%3Aagent%2Frelease-failed&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "TagSearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "TagSearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "TagIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "TagIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem release tag one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "TagJobResult",
+        "EachMax": "1"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aclosed+label%3Aagent%2Ftagged+-label%3Aagent%2Frelease-published+-label%3Aagent%2Freleased+-label%3Aagent%2Frelease-failed&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "PublishSearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "PublishSearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "PublishIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "PublishIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem release publish one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "PublishJobResult",
+        "EachMax": "1"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/search/issues?q=repo%3AFeFilingsLLC%2FEcosystem+is%3Aissue+is%3Aclosed+label%3Aagent%2Frelease-published+-label%3Aagent%2Freleased+-label%3Aagent%2Frelease-failed&per_page=1&sort=created&order=asc",
+        "HttpOutputKey": "VerifySearchJson"
+      }
+    },
+    {
+      "command": "Json List",
+      "params": {
+        "JsonInput": "VerifySearchJson",
+        "JsonPath": "items",
+        "JsonField": "number",
+        "JsonOutput": "VerifyIssues"
+      }
+    },
+    {
+      "command": "ForEach Over",
+      "params": {
+        "EachItemsKey": "VerifyIssues",
+        "EachEmpty": "Continue",
+        "EachRoutine": "Ecosystem release verify one",
+        "EachCarry": "IssueNumber",
+        "EachResultKey": "VerifyJobResult",
+        "EachMax": "1"
+      }
     }
   ]
 }

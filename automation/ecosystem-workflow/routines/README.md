@@ -13,7 +13,9 @@ controller payload for the retained host-side specs).
   out `ecosystem-issue-implement-one` (`EachEmpty=Continue`, `EachMax=1`) so
   repository writes stay serialized. It then runs the same pattern for
   revision issues (`agent/changes-requested`), review-ready issues
-  (`agent/pr-open`) and approved issues (`agent/approved`).
+  (`agent/pr-open`), approved issues (`agent/approved`), and the closed-issue
+  release stages (`agent/merged` → `agent/tagged` → `agent/release-published`
+  → `agent/released`).
 - `ecosystem-issue-triage-one.json` — per-issue child. Fetches the issue JSON,
   extracts fields/labels, runs the `coordinator` agent, validates the outcome
   label, posts the triage comment and applies `agent/triaged` + the outcome
@@ -36,6 +38,14 @@ controller payload for the retained host-side specs).
 - `ecosystem-pr-merge-one.json` — per-issue merge child. Rechecks
   `agent/ready`, PR author/state and the green `build` check, re-enforces the
   path allowlist, squash-merges, deletes the branch and applies `agent/merged`.
+- `ecosystem-release-tag-one.json` — cuts the next patch tag on `main`, applies
+  `agent/tagged` and comments the tag + main SHA.
+- `ecosystem-release-publish-one.json` — waits for the tag's `images.yml` run,
+  publishes the GitHub release, applies `agent/release-published` and comments
+  the release link.
+- `ecosystem-release-verify-one.json` — waits for `bundle`/`packages` runs,
+  verifies release assets (checksum files, bundle/update archives, at least 12
+  `.deb` files) and fefilings.com apt delivery, then applies `agent/released`.
 - `ecosystem-issue-triage.json` — the original controller-triggered routine
   retained for the host poller until the routine-owned path is verified.
 - `ecosystem-issue-implement.json` — Phase 2. Triggered only for an issue

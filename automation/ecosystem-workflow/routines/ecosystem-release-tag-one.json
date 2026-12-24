@@ -1,0 +1,125 @@
+{
+  "id": "ecosystem-release-tag-one",
+  "name": "Ecosystem release tag one",
+  "description": "Cuts the next patch tag on main for one merged issue and marks it agent/tagged",
+  "trigger": "on-demand",
+  "steps": [
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}",
+        "HttpOutputKey": "IssueJson"
+      }
+    },
+    {
+      "command": "Json Fields",
+      "params": {
+        "JsonInput": "IssueJson",
+        "JsonMap": "IssueTitle=title;IssueUrl=html_url"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/git/ref/heads/main",
+        "HttpOutputKey": "MainRefJson"
+      }
+    },
+    {
+      "command": "Json Field",
+      "params": {
+        "JsonInput": "MainRefJson",
+        "JsonPath": "object.sha",
+        "JsonOutput": "MainSha"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "MainSha",
+        "GuardTest": "nonempty",
+        "GuardValue": "",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "main ref has no sha"
+      }
+    },
+    {
+      "command": "Http Get",
+      "params": {
+        "HttpTarget": "github",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/releases/latest",
+        "HttpOutputKey": "LatestReleaseJson"
+      }
+    },
+    {
+      "command": "Json Field",
+      "params": {
+        "JsonInput": "LatestReleaseJson",
+        "JsonPath": "tag_name",
+        "JsonOutput": "LatestTag"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "LatestTag",
+        "GuardTest": "nonempty",
+        "GuardValue": "",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "latest release has no tag_name"
+      }
+    },
+    {
+      "command": "Version NextPatch",
+      "params": {
+        "VersionInput": "LatestTag"
+      }
+    },
+    {
+      "command": "Guard Check",
+      "params": {
+        "GuardKey": "NextTag",
+        "GuardTest": "nonempty",
+        "GuardValue": "",
+        "GuardOnFail": "Stop",
+        "GuardMessage": "version handler produced no next tag"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/git/refs",
+        "HttpBody": "{\"ref\":\"refs/tags/{NextTag}\",\"sha\":\"{MainSha}\"}",
+        "HttpBodyMode": "json",
+        "HttpAllowStatus": "422",
+        "HttpOutputKey": "TagResponse"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/labels",
+        "HttpBody": "{\"labels\":[\"agent/tagged\"]}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "TaggedLabelResponse"
+      }
+    },
+    {
+      "command": "Http Send",
+      "params": {
+        "HttpTarget": "github",
+        "HttpMethod": "POST",
+        "HttpPath": "/repos/FeFilingsLLC/Ecosystem/issues/{IssueNumber}/comments",
+        "HttpBody": "{\"body\":\"Automated release created tag {NextTag} on main at {MainSha}; waiting for the images workflow.\"}",
+        "HttpBodyMode": "json",
+        "HttpOutputKey": "TagCommentResponse"
+      }
+    }
+  ]
+}
