@@ -1928,6 +1928,33 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
 
 .routine-group-head h3 { margin: 0; font-size: 15px; }
 
+/* The group's own open/close control. It sits in the head, so a collapsed group keeps its name, its count
+   and its drop zone — the head is the section's child, not the grid's (see Routines.razor). */
+.routine-group-toggle {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+}
+
+.routine-group-toggle:hover { background: var(--panel-2); }
+
+/* A span styled as a heading, because a button may only carry phrasing content — same size as the h3 above. */
+.routine-group-name { font-size: 15px; font-weight: 600; }
+
+.routine-group-chevron {
+    flex: none;
+    width: 12px;
+    font-size: 11px;
+    color: var(--muted);
+}
+
 .routine-group.drop-target {
     outline: 2px dashed var(--accent);
     outline-offset: 4px;

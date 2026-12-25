@@ -162,11 +162,23 @@ else
     *@
     @foreach (RoutineGrid grid in Grids)
     {
+        bool collapsed = RoutineGroupCollapse.IsCollapsed(_collapsed, grid.Key);
+
         <section class="routine-group @(grid.IsUngrouped ? "ungrouped" : "")"
                  data-group-drop="@(grid.IsUngrouped ? null : grid.Name)"
                  data-group-ungrouped="@(grid.IsUngrouped ? "true" : null)">
+            @* ⚠️ THE HEAD IS THE SECTION'S OWN CHILD, NOT THE GRID'S, AND ui.js MAKES THAT MATTER: a drop is
+               resolved with closest('[data-group-drop], [data-group-ungrouped]'), so the section is the drop zone
+               and a collapsed group — which keeps only its head — still accepts a routine dragged onto it. *@
             <div class="routine-group-head">
-                <h3>@(grid.IsUngrouped ? "Ungrouped" : grid.Name)</h3>
+                @* A BUTTON, NOT <details open>: the name is a span rather than an h3 because a button may only
+                   carry phrasing content — the CSS gives the span the heading's size. *@
+                <button type="button" class="routine-group-toggle" aria-expanded="@(!collapsed)"
+                        title="@(collapsed ? "Show" : "Hide") the routines in this group"
+                        @onclick="() => RoutineGroupCollapse.Toggle(_collapsed, grid.Key)">
+                    <span class="routine-group-chevron" aria-hidden="true">@(collapsed ? "▸" : "▾")</span>
+                    <span class="routine-group-name">@(grid.IsUngrouped ? "Ungrouped" : grid.Name)</span>
+                </button>
                 <span class="muted small">@grid.Rows.Count routine(s)</span>
                 @if (grid.IsUngrouped)
                 {
@@ -178,80 +190,86 @@ else
                 }
             </div>
 
-            <div class="routine-grid">
-                @foreach (RoutineRow row in grid.Rows)
-                {
-                    <div class="routine-card" draggable="true"
-                         data-routine-id="@row.Id" title="Drag to a group">
-                        <div class="routine-card-head">
-                            <NavLink href="@($"/routines/{Uri.EscapeDataString(row.Id)}")" style="text-decoration:none">
-                                <strong>@row.Name</strong>
-                            </NavLink>
+            @* ⚠️ COLLAPSE STATE LIVES ON THE PAGE, NOT IN <details open>: a bound attribute is re-emitted on every
+               re-render and silently re-opens a group the user just closed (KbTree.razor:4-6). The head above sits
+               outside this branch, so a closed group still says how many routines are inside it. *@
+            @if (!collapsed)
+            {
+                <div class="routine-grid">
+                    @foreach (RoutineRow row in grid.Rows)
+                    {
+                        <div class="routine-card" draggable="true"
+                             data-routine-id="@row.Id" title="Drag to a group">
+                            <div class="routine-card-head">
+                                <NavLink href="@($"/routines/{Uri.EscapeDataString(row.Id)}")" style="text-decoration:none">
+                                    <strong>@row.Name</strong>
+                                </NavLink>
 
-                            <span class="pill @(row.Enabled ? "ok" : "off")" title="@(row.Enabled ? "Enabled" : "Disabled")">
-                                @(row.Enabled ? "on" : "off")
-                            </span>
+                                <span class="pill @(row.Enabled ? "ok" : "off")" title="@(row.Enabled ? "Enabled" : "Disabled")">
+                                    @(row.Enabled ? "on" : "off")
+                                </span>
+
+                                @if (!row.LastRunSuccess)
+                                {
+                                    <span class="pill bad" title="@string.Join(" · ", row.LastRunMessages)">last run failed</span>
+                                }
+
+                                <span class="muted small" style="margin-left:auto">@row.TriggerMode</span>
+                            </div>
 
                             @if (!row.LastRunSuccess)
                             {
-                                <span class="pill bad" title="@string.Join(" · ", row.LastRunMessages)">last run failed</span>
+                                @* ⚠️ The reason belongs on the row, not only in a title attribute: a title is a hover,
+                                   and this console is read on a tablet. Clamped to one line, full text in the title
+                                   and on the routine's own page. *@
+                                @if (!string.IsNullOrWhiteSpace(LastWhy(row)))
+                                {
+                                    <div class="why-cell line-1 small">
+                                        <span class="why-text" title="@LastWhy(row)">@LastWhy(row)</span>
+                                    </div>
+                                }
                             }
 
-                            <span class="muted small" style="margin-left:auto">@row.TriggerMode</span>
-                        </div>
-
-                        @if (!row.LastRunSuccess)
-                        {
-                            @* ⚠️ The reason belongs on the row, not only in a title attribute: a title is a hover,
-                               and this console is read on a tablet. Clamped to one line, full text in the title
-                               and on the routine's own page. *@
-                            @if (!string.IsNullOrWhiteSpace(LastWhy(row)))
+                            @if (!string.IsNullOrWhiteSpace(row.Description))
                             {
-                                <div class="why-cell line-1 small">
-                                    <span class="why-text" title="@LastWhy(row)">@LastWhy(row)</span>
+                                <div class="routine-desc muted small">@row.Description</div>
+                            }
+
+                            <div class="routine-meta muted small">
+                                @row.TaskCount step(s)
+                                @if (!string.IsNullOrWhiteSpace(row.Cron)) { <text> · @row.Cron</text> }
+                                @if (!string.IsNullOrWhiteSpace(row.NextRun)) { <text> · next @When(row.NextRun)</text> }
+                            </div>
+
+                            @if (row.Groups != null && row.Groups.Count > 1)
+                            {
+                                <div class="routine-groups">
+                                    @foreach (string group in row.Groups)
+                                    {
+                                        <span class="pill" title="Filed under this group by the routine manager">@group</span>
+                                    }
                                 </div>
                             }
-                        }
 
-                        @if (!string.IsNullOrWhiteSpace(row.Description))
-                        {
-                            <div class="routine-desc muted small">@row.Description</div>
-                        }
-
-                        <div class="routine-meta muted small">
-                            @row.TaskCount step(s)
-                            @if (!string.IsNullOrWhiteSpace(row.Cron)) { <text> · @row.Cron</text> }
-                            @if (!string.IsNullOrWhiteSpace(row.NextRun)) { <text> · next @When(row.NextRun)</text> }
-                        </div>
-
-                        @if (row.Groups != null && row.Groups.Count > 1)
-                        {
-                            <div class="routine-groups">
-                                @foreach (string group in row.Groups)
+                            <div class="routine-actions row">
+                                <button class="btn small" @onclick="() => TriggerAsync(row)" disabled="@_busy"
+                                        title="Start a run now">Run</button>
+                                <button class="btn small ghost" @onclick="() => ToggleAsync(row)" disabled="@_busy"
+                                        title="@(row.Enabled ? "Stop it running on its schedule" : "Let it run again")">
+                                    @(row.Enabled ? "Disable" : "Enable")
+                                </button>
+                                @if (!grid.IsUngrouped)
                                 {
-                                    <span class="pill" title="Filed under this group by the routine manager">@group</span>
+                                    <button class="btn small ghost" @onclick="() => RemoveFromGroupAsync(row, grid.Name)"
+                                            disabled="@_busy" title="Remove this routine from this group">
+                                        remove
+                                    </button>
                                 }
                             </div>
-                        }
-
-                        <div class="routine-actions row">
-                            <button class="btn small" @onclick="() => TriggerAsync(row)" disabled="@_busy"
-                                    title="Start a run now">Run</button>
-                            <button class="btn small ghost" @onclick="() => ToggleAsync(row)" disabled="@_busy"
-                                    title="@(row.Enabled ? "Stop it running on its schedule" : "Let it run again")">
-                                @(row.Enabled ? "Disable" : "Enable")
-                            </button>
-                            @if (!grid.IsUngrouped)
-                            {
-                                <button class="btn small ghost" @onclick="() => RemoveFromGroupAsync(row, grid.Name)"
-                                        disabled="@_busy" title="Remove this routine from this group">
-                                    remove
-                                </button>
-                            }
                         </div>
-                    </div>
-                }
-            </div>
+                    }
+                </div>
+            }
         </section>
     }
 }
@@ -306,8 +324,18 @@ else
     /// <summary>Everything that has been enabled at some point; off is a state, not a decision.</summary>
     private List<RoutineRow> Live => _rows.Where(r => !r.Draft).ToList();
 
+    /// <summary>
+    /// The keys of the groups the user has closed. Mirrors <c>_expanded</c> in <c>Kb.razor</c>: the state belongs
+    /// to the page, so nothing can reset it between renders. The key rules live in <see cref="RoutineGroupCollapse"/>.
+    /// </summary>
+    private readonly HashSet<string> _collapsed = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>One group grid: its heading and the routines filed under it.</summary>
-    private sealed record RoutineGrid(string Name, bool IsUngrouped, List<RoutineRow> Rows);
+    private sealed record RoutineGrid(string Name, bool IsUngrouped, List<RoutineRow> Rows)
+    {
+        /// <summary>The key the collapse state is kept under — the group's name, or the Ungrouped sentinel.</summary>
+        public string Key => RoutineGroupCollapse.KeyOf(Name, IsUngrouped);
+    }
 
     /// <summary>
     /// The Routine page as grids: the ungrouped routines first (only when any are ungrouped), then one grid per
