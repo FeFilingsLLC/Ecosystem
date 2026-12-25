@@ -24,7 +24,7 @@ both consoles see the same one.
 | A name is **trimmed and refused if blank or over 64 characters** — never silently rewritten. | A group the manager renamed is a group the console then cannot find. |
 | A routine written **before grouping existed** reads as ungrouped. | `groups` is an empty repeated field; there is no migration and no failure. |
 | A **deleted routine is dropped from every group**. | A group naming a routine that cannot be opened is a list nobody can trust. |
-| A routine in several groups is **listed once**, under its first. | The same routine twice on one page reads as two routines; its own page shows all of them. |
+| A routine in several groups appears in **each** group's grid. | Each grid is titled with its group's name and must show every member of that group; flattening to the first group would make the grid lie about who is in it. |
 | Naming groups on an update files it **there and nowhere else** — the previous memberships are dropped. | Adding without dropping leaves the routine in the old group too, and the next read restores both. |
 | A create or update whose **group file would not save is refused**, and the manager is left as it was. | A filing on disk and not in the store reappears on the next read; a routine in memory and not on disk can never be created again. |
 | A bodiless `DELETE /routines/{id}/groups` means **"take it out of every group"**. | A caller emptying a routine must not have to invent a JSON body to say so. |
@@ -36,7 +36,7 @@ both consoles see the same one.
 | gRPC | `ListGroups`, `AddToGroup`, `RemoveFromGroup` on `esroutine` (`src/ES.Proto/routine.proto`). |
 | Spec | `"groups": ["nightly"]` or `"groups": ["nightly", "estate"]` on a routine spec; the compiler files it and refuses a name it cannot use. |
 | HTTP | `GET /groups` to read them; `POST /routines/{id}/groups` and `DELETE /routines/{id}/groups` with `{"groups":["name"]}` to file or unfile. `GET /routines` now carries each routine's `groups` and the whole list of groups. |
-| Console | `/routines` lists the routines in group order and names each routine's group on its card; the editor's *Groups* box is one name per line (emptying it unfiles the routine); a routine's own page shows every group it is in. |
+| Console | `/routines` draws one compact grid per group, with an **Ungrouped** grid first when any routines are ungrouped. Drag a routine card onto a group grid to add it to that group, or onto Ungrouped to remove it from all groups; each card's **remove** button takes it out of that grid's group. **New group** opens a name + routine picker and requires at least one routine, so a group is never created empty. The editor's *Groups* box remains the one-name-per-line way to set all memberships; a routine's own page shows every group it is in. |
 
 ## Tests
 

@@ -1899,3 +1899,100 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
 @media (prefers-reduced-motion: reduce) {
     .spinner { animation: none; border-top-color: var(--accent); opacity: .7; }
 }
+
+/* ---- routine grids (Routines tab) -------------------------------------------------------------
+   Compact tiles grouped by the manager's routine groups. A tile is a scan target, not a form: smaller
+   padding than .card, one-line description/meta, and actions along the bottom. Each group section is also
+   the drop zone for dragging a routine into that group. */
+.routine-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.routine-group {
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    border-radius: 8px;
+    transition: background .12s ease, outline-color .12s ease;
+}
+
+.routine-group-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.routine-group-head h3 { margin: 0; font-size: 15px; }
+
+.routine-group.drop-target {
+    outline: 2px dashed var(--accent);
+    outline-offset: 4px;
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.routine-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    color: var(--text);
+}
+
+.routine-card[draggable="true"] { cursor: grab; }
+.routine-card.dragging { opacity: .45; }
+
+.routine-card-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.routine-card-head strong { font-size: 13.5px; }
+
+.routine-desc {
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+}
+
+.routine-meta {
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.routine-groups { display: flex; gap: 4px; flex-wrap: wrap; }
+
+.routine-actions { margin-top: 2px; gap: 4px; }
+.routine-actions .btn { padding: 2px 7px; font-size: 12px; }
+
+.routine-pick-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 4px 12px;
+    flex: 1;
+}
+
+.routine-pick {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.routine-pick input { min-width: 0; }
+
+.routine-group-create { margin-top: 12px; }
