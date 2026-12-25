@@ -36,7 +36,7 @@ both consoles see the same one.
 | gRPC | `ListGroups`, `AddToGroup`, `RemoveFromGroup` on `esroutine` (`src/ES.Proto/routine.proto`). |
 | Spec | `"groups": ["nightly"]` or `"groups": ["nightly", "estate"]` on a routine spec; the compiler files it and refuses a name it cannot use. |
 | HTTP | `GET /groups` to read them; `POST /routines/{id}/groups` and `DELETE /routines/{id}/groups` with `{"groups":["name"]}` to file or unfile. `GET /routines` now carries each routine's `groups` and the whole list of groups. |
-| Console | `/routines` draws one compact grid per group, with an **Ungrouped** grid first when any routines are ungrouped. Drag a routine card onto a group grid to add it to that group, or onto Ungrouped to remove it from all groups; each card's **remove** button takes it out of that grid's group. **New group** opens a name + routine picker and requires at least one routine, so a group is never created empty. The editor's *Groups* box remains the one-name-per-line way to set all memberships; a routine's own page shows every group it is in. |
+| Console | `/routines` draws one compact grid per group, with an **Ungrouped** grid first when any routines are ungrouped. Each group's head is a **collapse toggle** (state on the page, like the KB tree), so a long list can be read group by group; the head — name, count and drop target — stays visible when the grid is closed. Drag a routine card onto a group grid to add it to that group, or onto Ungrouped to remove it from all groups; each card's **remove** button takes it out of that grid's group. **New group** opens a name + routine picker and requires at least one routine, so a group is never created empty. The editor's *Groups* box remains the one-name-per-line way to set all memberships; a routine's own page shows every group it is in. |
 
 ## Tests
 
@@ -45,6 +45,13 @@ both consoles see the same one.
 the three bugs that shipped once because nothing drove a filing through the store and read it back), how
 the store and the routine are kept in step, and that a spec's groups are compiled rather than dropped. Run with the rest of the suite:
 
+The **console** half lives in `src/ES.Central.Ui.UnitTests`: `RoutineGroupCollapseTests.cs` covers the keys the
+page keeps closed groups under (the Ungrouped grid and a real group each have their own key space, so a group
+named like the sentinel cannot close both), and `RoutineGroupToggleRenderTests.cs` renders the page through
+`HtmlRenderer` and asserts what the toggle actually emits — an open group's `aria-expanded="true"` with its cards,
+and one grid drawn per open key.
+
 ```bash
 dotnet test src/ES.Routine.UnitTests
+dotnet test src/ES.Central.Ui.UnitTests
 ```
