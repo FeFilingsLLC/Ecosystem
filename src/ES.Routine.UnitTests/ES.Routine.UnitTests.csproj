@@ -31,6 +31,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Guard\ES.Routine.TaskHandlers.Guard.csproj" />
+    <ProjectReference Include="..\ES.Routine.TaskHandlers.Route\ES.Routine.TaskHandlers.Route.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.ChangeWatch\ES.Routine.TaskHandlers.ChangeWatch.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.Collect\ES.Routine.TaskHandlers.Collect.csproj" />
     <ProjectReference Include="..\ES.Routine.TaskHandlers.ForEach\ES.Routine.TaskHandlers.ForEach.csproj" />

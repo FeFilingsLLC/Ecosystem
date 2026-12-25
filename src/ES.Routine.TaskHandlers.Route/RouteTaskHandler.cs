@@ -273,6 +273,14 @@ namespace ES.Routine.TaskHandlers.RouteTask
         /// returns "maintenance" with a trailing newline, or wrapped in quotes — trimming
         /// and unwrapping those is not papering over a mistake, it is accepting the answer
         /// that was actually given.
+        ///
+        /// Separator differences are the same answer too: a decision written as
+        /// "request changes", "REQUEST_CHANGES" or "request-changes" is one decision, and a
+        /// route map must not fail because the author used spaces and the model used
+        /// underscores (or the reverse). Runs of whitespace, '_' and '-' collapse to a single
+        /// '_' so both sides of the comparison are read the same way. Word order and wording
+        /// are deliberately left alone: "changes requested" is not silently made equal to
+        /// "request changes" — that is an alias for the route map to state explicitly.
         /// </summary>
         private static string Normalize(string value)
         {
@@ -285,7 +293,27 @@ namespace ES.Routine.TaskHandlers.RouteTask
                 result = result.Substring(1, result.Length - 2).Trim();
             }
 
-            return result;
+            StringBuilder normalized = new StringBuilder(result.Length);
+            bool separator = false;
+
+            foreach (char character in result)
+            {
+                if (char.IsWhiteSpace(character) || character == '_' || character == '-')
+                {
+                    separator = normalized.Length > 0;
+                    continue;
+                }
+
+                if (separator)
+                {
+                    normalized.Append('_');
+                    separator = false;
+                }
+
+                normalized.Append(character);
+            }
+
+            return normalized.ToString();
         }
 
         private static string ReadValue(Configuration config, string key)
