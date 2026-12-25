@@ -172,8 +172,14 @@ else
                and a collapsed group — which keeps only its head — still accepts a routine dragged onto it. *@
             <div class="routine-group-head">
                 @* A BUTTON, NOT <details open>: the name is a span rather than an h3 because a button may only
-                   carry phrasing content — the CSS gives the span the heading's size. *@
-                <button type="button" class="routine-group-toggle" aria-expanded="@(!collapsed)"
+                   carry phrasing content — the CSS gives the span the heading's voice.
+                   ⚠️ aria-expanded TAKES A STRING. Passing the bool would send Razor down its boolean-attribute
+                   overload, which emits the attribute with no value when open and drops it entirely when closed —
+                   so the state would never be announced either way. *@
+                <button type="button" class="routine-group-toggle"
+                        id="@($@"routine-group-{grid.Id}")"
+                        aria-expanded="@(collapsed ? "false" : "true")"
+                        aria-controls="@($@"routine-grid-{grid.Id}")"
                         title="@(collapsed ? "Show" : "Hide") the routines in this group"
                         @onclick="() => RoutineGroupCollapse.Toggle(_collapsed, grid.Key)">
                     <span class="routine-group-chevron" aria-hidden="true">@(collapsed ? "▸" : "▾")</span>
@@ -195,7 +201,7 @@ else
                outside this branch, so a closed group still says how many routines are inside it. *@
             @if (!collapsed)
             {
-                <div class="routine-grid">
+                <div class="routine-grid" id="@($@"routine-grid-{grid.Id}")">
                     @foreach (RoutineRow row in grid.Rows)
                     {
                         <div class="routine-card" draggable="true"
@@ -333,7 +339,14 @@ else
     /// <summary>One group grid: its heading and the routines filed under it.</summary>
     private sealed record RoutineGrid(string Name, bool IsUngrouped, List<RoutineRow> Rows)
     {
-        /// <summary>The key the collapse state is kept under — the group's name, or the Ungrouped sentinel.</summary>
+        /// <summary>
+        /// The DOM identity of this grid's head and body, which lets aria-controls point at the grid. Group names
+        /// are user-supplied text and cannot go into an id verbatim, so this is the grid's position among the
+        /// ones drawn, stamped on once the list is built.
+        /// </summary>
+        public int Id { get; set; }
+
+        /// <summary>The key the collapse state is kept under — the group's name, in its own key space.</summary>
         public string Key => RoutineGroupCollapse.KeyOf(Name, IsUngrouped);
     }
 
@@ -383,6 +396,10 @@ else
                         grids.Add(new RoutineGrid(groupName, false, rows));
                 }
             }
+
+            // Stamp the DOM order onto the grids so the toggle's aria-controls can name its own grid.
+            for (int i = 0; i < grids.Count; i++)
+                grids[i].Id = i;
 
             return grids;
         }

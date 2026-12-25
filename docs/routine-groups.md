@@ -45,6 +45,13 @@ both consoles see the same one.
 the three bugs that shipped once because nothing drove a filing through the store and read it back), how
 the store and the routine are kept in step, and that a spec's groups are compiled rather than dropped. Run with the rest of the suite:
 
+The **console** half lives in `src/ES.Central.Ui.UnitTests`: `RoutineGroupCollapseTests.cs` covers the keys the
+page keeps closed groups under (the Ungrouped grid and a real group each have their own key space, so a group
+named like the sentinel cannot close both), and `RoutineGroupToggleRenderTests.cs` renders the page through
+`HtmlRenderer` and asserts what the toggle actually emits — an open group's `aria-expanded="true"` with its cards,
+and one grid drawn per open key.
+
 ```bash
 dotnet test src/ES.Routine.UnitTests
+dotnet test src/ES.Central.Ui.UnitTests
 ```

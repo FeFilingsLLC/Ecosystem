@@ -19,22 +19,23 @@ public sealed class RoutineGroupCollapseTests
     {
         HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
 
-        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, "nightly"));
+        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, RoutineGroupCollapse.KeyOf("nightly", isUngrouped: false)));
 
-        RoutineGroupCollapse.Toggle(collapsed, "nightly");
+        RoutineGroupCollapse.Toggle(collapsed, RoutineGroupCollapse.KeyOf("nightly", isUngrouped: false));
 
-        Assert.True(RoutineGroupCollapse.IsCollapsed(collapsed, "nightly"));
+        Assert.True(RoutineGroupCollapse.IsCollapsed(collapsed, RoutineGroupCollapse.KeyOf("nightly", isUngrouped: false)));
     }
 
     [Fact]
     public void Toggling_twice_reopens_the_group()
     {
         HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
+        string nightly = RoutineGroupCollapse.KeyOf("nightly", isUngrouped: false);
 
-        RoutineGroupCollapse.Toggle(collapsed, "nightly");
-        RoutineGroupCollapse.Toggle(collapsed, "nightly");
+        RoutineGroupCollapse.Toggle(collapsed, nightly);
+        RoutineGroupCollapse.Toggle(collapsed, nightly);
 
-        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, "nightly"));
+        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, nightly));
         Assert.Empty(collapsed);
     }
 
@@ -52,8 +53,37 @@ public sealed class RoutineGroupCollapseTests
         RoutineGroupCollapse.Toggle(collapsed, ungrouped);
 
         Assert.True(RoutineGroupCollapse.IsCollapsed(collapsed, ungrouped));
-        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, string.Empty));
-        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, "nightly"));
+        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, RoutineGroupCollapse.KeyOf(string.Empty, isUngrouped: false)));
+        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, RoutineGroupCollapse.KeyOf("nightly", isUngrouped: false)));
+    }
+
+    /// <summary>
+    /// ⚠️ THE COLLISION THIS KEY SPACE EXISTS FOR. Any bare string is a legal group name (RoutineGroups.NameIsUsable
+    /// refuses only blank or over-long ones), so a user can create a group named exactly like the Ungrouped
+    /// sentinel — including with a prefix from another key space, since "u:" and "g:" are ordinary characters in a
+    /// name. A sentinel shared with names would close both grids; separate prefixes cannot collide.
+    /// </summary>
+    [Fact]
+    public void A_group_named_like_the_sentinel_does_not_share_its_key()
+    {
+        HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
+
+        // The manager rejects only blank/over-long names, so this group can exist alongside the Ungrouped grid.
+        string namedLikeSentinel = RoutineGroupCollapse.KeyOf("u:", isUngrouped: false);
+        string ungrouped = RoutineGroupCollapse.KeyOf(string.Empty, isUngrouped: true);
+
+        Assert.NotEqual(ungrouped, namedLikeSentinel);
+
+        RoutineGroupCollapse.Toggle(collapsed, ungrouped);
+
+        Assert.True(RoutineGroupCollapse.IsCollapsed(collapsed, ungrouped));
+        Assert.False(RoutineGroupCollapse.IsCollapsed(collapsed, namedLikeSentinel));
+
+        // And the reverse: closing the odd-named group leaves Ungrouped open.
+        HashSet<string> other = new(StringComparer.OrdinalIgnoreCase);
+        RoutineGroupCollapse.Toggle(other, namedLikeSentinel);
+
+        Assert.False(RoutineGroupCollapse.IsCollapsed(other, ungrouped));
     }
 
     /// <summary>
@@ -65,9 +95,10 @@ public sealed class RoutineGroupCollapseTests
     {
         HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
 
-        RoutineGroupCollapse.Toggle(collapsed, "Nightly");
+        RoutineGroupCollapse.Toggle(collapsed, RoutineGroupCollapse.KeyOf("Nightly", isUngrouped: false));
 
-        Assert.True(RoutineGroupCollapse.IsCollapsed(collapsed, "nightly"));
+        Assert.True(RoutineGroupCollapse.IsCollapsed(
+            collapsed, RoutineGroupCollapse.KeyOf("nightly", isUngrouped: false)));
     }
 
     /// <summary>Nothing is collapsed by default: a first load shows every group's routines.</summary>

@@ -1926,8 +1926,6 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
     flex-wrap: wrap;
 }
 
-.routine-group-head h3 { margin: 0; font-size: 15px; }
-
 /* The group's own open/close control. It sits in the head, so a collapsed group keeps its name, its count
    and its drop zone — the head is the section's child, not the grid's (see Routines.razor). */
 .routine-group-toggle {
@@ -1941,12 +1939,24 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
     color: var(--text);
     text-align: left;
     cursor: pointer;
+
+    /* A button does not inherit the document font, so it asks for it explicitly — otherwise the group name
+       would render in the browser's control font while the rest of the page follows the skin. */
+    font: inherit;
 }
 
 .routine-group-toggle:hover { background: var(--panel-2); }
 
-/* A span styled as a heading, because a button may only carry phrasing content — same size as the h3 above. */
-.routine-group-name { font-size: 15px; font-weight: 600; }
+/* A span styled as a heading, because a button may only carry phrasing content. The three theme properties
+   are repeated here deliberately: the shared h1/h2/h3 rules no longer reach this text, and under the skins that
+   set them (steel, dos, terminal…) the group name would otherwise lose its font, uppercase and tracking. */
+.routine-group-name {
+    font-size: 15px;
+    font-weight: 600;
+    font-family: var(--heading-font, inherit);
+    text-transform: var(--heading-transform, none);
+    letter-spacing: var(--heading-spacing, 0);
+}
 
 .routine-group-chevron {
     flex: none;

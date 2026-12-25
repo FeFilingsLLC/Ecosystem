@@ -10,18 +10,25 @@ namespace ES.Central.Ui
     /// re-render, which silently re-opens a group the user just collapsed — the lesson KbTree.razor:4-6 already
     /// records for the KB tree, and the reason this is a set of keys rather than markup.
     ///
-    /// A group is named by its manager's group name. The Ungrouped grid's own name is empty, so it is given a
-    /// key of its own: without one it would share a key with a group whose name is also empty, and closing one
-    /// would close the other.
+    /// ⚠️ KEYS ARE NAMED SPACES, NOT BARE NAMES. Any string is a legal group name — RoutineGroups.NameIsUsable
+    /// refuses only blank or over-long ones — so a sentinel like "ungrouped" can be collided with by a real group
+    /// the user happens to name that way. Prefixing every key ("u:" for the Ungrouped grid, "g:" for a group)
+    /// puts the two in different spaces and no name can reach across; collapsing one closes only the one.
     /// </summary>
     public static class RoutineGroupCollapse
     {
-        /// <summary>The key the Ungrouped grid is collapsed under. Empty is a real group name; this is not.</summary>
-        public const string UngroupedKey = "ungrouped";
+        /// <summary>The prefix marking a key as belonging to a named group.</summary>
+        public const string GroupPrefix = "g:";
 
-        /// <summary>The key a group's collapse state is kept under.</summary>
+        /// <summary>The prefix marking a key as belonging to the Ungrouped grid.</summary>
+        public const string UngroupedPrefix = "u:";
+
+        /// <summary>
+        /// The key a grid's collapse state is kept under. The prefix carries which space the name lives in, so a
+        /// group named "u:nightly" still cannot collide with the Ungrouped grid.
+        /// </summary>
         public static string KeyOf(string groupName, bool isUngrouped) =>
-            isUngrouped ? UngroupedKey : groupName ?? string.Empty;
+            (isUngrouped ? UngroupedPrefix : GroupPrefix) + (groupName ?? string.Empty);
 
         /// <summary>Whether a group with this key is currently closed.</summary>
         public static bool IsCollapsed(IEnumerable<string> collapsed, string key) =>
