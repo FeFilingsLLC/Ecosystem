@@ -1,4 +1,5 @@
 using ES.Engine.Service;
+using Fe.Proto.Config;
 using System.Collections.Generic;
 using Xunit;
 
@@ -142,6 +143,41 @@ namespace ES.Engine.UnitTests
         public void An_empty_file_reads_as_empty_rather_than_as_zero_lines_of_something()
         {
             Assert.Contains("the file is empty", EngineFiles.FormatLines(new string[0], 1, 100, File));
+        }
+
+        // ---- write_file content guard ------------------------------------------------------------
+
+        [Fact]
+        public void Write_file_refuses_a_missing_content_parameter()
+        {
+            Configuration inputs = new Configuration();
+            inputs.Pairs.Add(new ConfigPair() { Key = "path", Value = "/tmp/note.md" });
+
+            Assert.False(EngineFiles.TryReadWriteContent(inputs, out string content, out string error));
+            Assert.Contains("'content' is required", error);
+            Assert.Equal(string.Empty, content);
+        }
+
+        [Fact]
+        public void Write_file_refuses_empty_content_rather_than_creating_a_zero_byte_file()
+        {
+            Configuration inputs = new Configuration();
+            inputs.Pairs.Add(new ConfigPair() { Key = "content", Value = string.Empty });
+
+            Assert.False(EngineFiles.TryReadWriteContent(inputs, out string content, out string error));
+            Assert.Contains("'content' is required", error);
+            Assert.Equal(string.Empty, content);
+        }
+
+        [Fact]
+        public void Write_file_accepts_real_content()
+        {
+            Configuration inputs = new Configuration();
+            inputs.Pairs.Add(new ConfigPair() { Key = "content", Value = "hello\n" });
+
+            Assert.True(EngineFiles.TryReadWriteContent(inputs, out string content, out string error));
+            Assert.Equal("hello\n", content);
+            Assert.Equal(string.Empty, error);
         }
 
         // ---- the search glob ---------------------------------------------------------------------
