@@ -412,7 +412,12 @@ namespace ES.Engine.Service
                 return false;
             }
 
-            string content = ReadValue(inputs, CONTENT_PARAM) ?? string.Empty;
+            if (!TryReadWriteContent(inputs, out string content, out string contentError))
+            {
+                output = contentError;
+
+                return false;
+            }
 
             try
             {
@@ -436,6 +441,26 @@ namespace ES.Engine.Service
 
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Reads the <c>content</c> parameter for <see cref="WriteFile"/>. A missing or empty
+        /// parameter must be refused, not silently coerced to an empty string: models occasionally
+        /// emit a call with only a path, and reporting success on a 0-byte file loops until the
+        /// repeated-turn ceiling. Use the shell if an empty file is genuinely wanted.
+        /// </summary>
+        internal static bool TryReadWriteContent(Configuration inputs, out string content, out string error)
+        {
+            content = ReadValue(inputs, CONTENT_PARAM);
+            error = string.Empty;
+
+            if (string.IsNullOrEmpty(content))
+            {
+                error = $"'{CONTENT_PARAM}' is required and must not be empty: give the full content to write (write_file will not create a missing/0-byte file from an absent value).";
+                return false;
+            }
+
+            return true;
         }
 
         #endregion
