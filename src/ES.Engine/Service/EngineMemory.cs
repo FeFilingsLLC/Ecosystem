@@ -134,6 +134,11 @@ namespace ES.Engine.Service
                 return false;
             }
 
+            // ⚠️ A deletion is a WRITE and it is traced like one: "who emptied this agent's memory" is
+            // the first question an owner asks when a memory vanishes. The line records bytes 0 and an
+            // empty sha, which is exactly what "no memory" is.
+            ESEngineImpl.RecordMemoryWrite(agentId, agentId, text);
+
             output = "Your memory is now empty: the file has been deleted. It will not be loaded at the start "
                      + "of a future run.";
 
@@ -149,6 +154,14 @@ namespace ES.Engine.Service
 
                 return false;
             }
+
+            // ⚠️ Traced where BOTH writers funnel through — the agent's tool and the owner's console save
+            // — so the audit trail names the writer rather than only the file. THIS writer is the agent
+            // itself, so the actor is the agent's own id: the tool's inputs deliberately carry no
+            // identity of its own, and a model that could name the writer could name anybody. Recorded
+            // AFTER the write succeeded and never allowed to fail it: losing a trace line is a smaller
+            // harm than refusing a memory the agent needs.
+            ESEngineImpl.RecordMemoryWrite(agentId, agentId, text);
 
             output = $"Your memory has been replaced ({ByteCount(text)} bytes). ⚠️ It takes effect at the START "
                      + "of a future run: this thread keeps the memory it began with.";
