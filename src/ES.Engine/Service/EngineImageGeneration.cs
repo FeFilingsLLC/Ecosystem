@@ -54,6 +54,26 @@ namespace ES.Engine.Service
 
             /// <summary>Every image that exists on disk now, in order — the ones worth showing the agent.</summary>
             public List<string> ProducedPaths { get; } = new List<string>();
+
+            /// <summary>The same files with metadata captured by the writer, for a direct console caller.</summary>
+            public List<ImageFileResult> ProducedImages { get; } = new List<ImageFileResult>();
+        }
+
+        /// <summary>A generated file REFERENCE. The bytes stay on disk and are never added to this result.</summary>
+        internal sealed class ImageFileResult
+        {
+            public string Path { get; set; }
+            public string Mime { get; set; }
+            public int Bytes { get; set; }
+            public string RevisedPrompt { get; set; }
+        }
+
+        /// <summary>The direct console call's outcome, including which configured id the engine resolved.</summary>
+        internal sealed class DirectImageResult
+        {
+            public ImageRunResult Run { get; set; } = new ImageRunResult();
+            public string ConnectionId { get; set; }
+            public string FallbackConnectionId { get; set; }
         }
 
         private static readonly Regex SIZE_PATTERN =
@@ -168,6 +188,46 @@ namespace ES.Engine.Service
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Generate for a person rather than an agent tool call. The caller supplies no directory and no URL:
+        /// a blank id uses the engine fallback, an explicit id is resolved through the same two namespaces,
+        /// and RunResult owns the fixed destination and every write rule. Input validation happens first so
+        /// the established size/count refusals do not depend on whether a connection happens to be configured.
+        /// </summary>
+        internal static DirectImageResult RunDirect(string requestedConnectionId, string engineFallback,
+            Configuration inputs, ProxyCatalog catalog, string directory = null,
+            Func<LLMConnection, string, ILLMProxyClient> clientFactory = null)
+        {
+            DirectImageResult result = new DirectImageResult()
+            {
+                FallbackConnectionId = (engineFallback ?? string.Empty).Trim()
+            };
+
+            if (!TryParseInputs(inputs, out string _, out string _, out int _, out string refusal))
+            {
+                result.Run.Output = refusal;
+                return result;
+            }
+
+            // A direct call has no agent whose own image id could take precedence. Supplying an empty agent
+            // keeps this on the ONE resolver rather than weakening it with a second, console-only rule.
+            string configured = string.IsNullOrWhiteSpace(requestedConnectionId)
+                ? string.Empty
+                : requestedConnectionId.Trim();
+            Agent selector = new Agent { ImageProxyConnectionId = configured };
+
+            if (!TryResolveClient(selector, engineFallback, catalog, out ILLMProxyClient client,
+                    out string connectionId, out refusal, clientFactory))
+            {
+                result.Run.Output = refusal;
+                return result;
+            }
+
+            result.ConnectionId = connectionId;
+            result.Run = RunResult(client, connectionId, inputs, directory);
+            return result;
         }
 
         /// <summary>Call the already-resolved image client, which is distinct from the agent's chat proxy.</summary>
@@ -349,8 +409,16 @@ namespace ES.Engine.Service
                     string path = WriteNewFile(directory, timestamp, number, extension, bytes);
                     report.Add($"Image {number}: {path} ({mime}, {bytes.Length} bytes)");
 
-                    // Structural, beside the prose above: the caller shows these to the agent.
+                    // Structural, beside the prose above: the agent gets paths, and a direct console caller
+                    // gets the same metadata captured HERE rather than sniffing or parsing the report again.
                     result.ProducedPaths.Add(path);
+                    result.ProducedImages.Add(new ImageFileResult()
+                    {
+                        Path = path,
+                        Mime = mime,
+                        Bytes = bytes.Length,
+                        RevisedPrompt = image.Revisedprompt
+                    });
 
                     if (!string.IsNullOrWhiteSpace(image.Revisedprompt))
                         report.Add($"Image {number} revised prompt: {image.Revisedprompt.Trim()}");

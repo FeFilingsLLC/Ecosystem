@@ -146,6 +146,70 @@ namespace ES.Engine.UnitTests
             Assert.Equal("missing-image", proxy.LastConnectionLookup);
         }
 
+        [Fact]
+        public void A_direct_call_with_a_blank_connection_uses_the_engine_fallback_and_writes_the_collection()
+        {
+            ProxyCatalog catalog = Catalog("proxy-one");
+            FakeProxy image = ReplyWith(PngBytes);
+            image.KnownConnections.Add("engine-connection");
+            Func<LLMConnection, string, ILLMProxyClient> factory = (entry, tag) => image;
+
+            WithTerminalRoots(_directory, () =>
+            {
+                EngineImageGeneration.DirectImageResult result = EngineImageGeneration.RunDirect(
+                    string.Empty, "engine-connection", Inputs(("prompt", "a fox")), catalog,
+                    clientFactory: factory);
+
+                Assert.True(result.Run.Success, result.Run.Output);
+                Assert.Equal("engine-connection", result.ConnectionId);
+                Assert.Equal("engine-connection", result.FallbackConnectionId);
+                Assert.Equal("engine-connection", image.ConnectionId);
+
+                string path = Assert.Single(Directory.GetFiles(_imagesDirectory));
+                Assert.Equal(_imagesDirectory, Path.GetDirectoryName(path));
+                Assert.Matches(@"^generated-[0-9]{8}-[0-9]{6}-1\.png$", Path.GetFileName(path));
+                Assert.Equal(PngBytes, File.ReadAllBytes(path));
+
+                EngineImageGeneration.ImageFileResult metadata = Assert.Single(result.Run.ProducedImages);
+                Assert.Equal(path, metadata.Path);
+                Assert.Equal("image/png", metadata.Mime);
+                Assert.Equal(PngBytes.Length, metadata.Bytes);
+                Assert.DoesNotContain(Convert.ToBase64String(PngBytes), result.Run.Output);
+            });
+        }
+
+        [Theory]
+        [InlineData("wide", "", "Invalid size 'wide'. Use WIDTHxHEIGHT")]
+        [InlineData("", "0", "Invalid n '0'. Use a whole number from 1 to 10")]
+        [InlineData("", "11", "Invalid n '11'. Use a whole number from 1 to 10")]
+        public void A_direct_call_uses_the_existing_size_and_count_refusals(string size, string count,
+            string expected)
+        {
+            EngineImageGeneration.DirectImageResult result = EngineImageGeneration.RunDirect(
+                "not-configured", string.Empty,
+                Inputs(("prompt", "a fox"), ("size", size), ("n", count)), null,
+                clientFactory: (entry, tag) => throw new InvalidOperationException("validation must happen before resolution"));
+
+            Assert.False(result.Run.Success);
+            Assert.StartsWith(expected, result.Run.Output);
+            Assert.Empty(result.Run.ProducedImages);
+        }
+
+        [Fact]
+        public void A_direct_call_refuses_an_unknown_explicit_connection_by_name()
+        {
+            FakeProxy image = new FakeProxy();
+            EngineImageGeneration.DirectImageResult result = EngineImageGeneration.RunDirect(
+                "missing-image", "engine-connection", Inputs(("prompt", "a fox")), Catalog("proxy-one"),
+                clientFactory: (entry, tag) => image);
+
+            Assert.False(result.Run.Success);
+            Assert.Contains("missing-image", result.Run.Output);
+            Assert.Contains("this engine does not have that connection", result.Run.Output);
+            Assert.Null(image.Prompt);
+            Assert.Empty(result.Run.ProducedImages);
+        }
+
         private ProxyCatalog Catalog(params string[] ids)
         {
             ProxyCatalog catalog = new ProxyCatalog(_directory);

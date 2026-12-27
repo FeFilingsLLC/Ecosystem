@@ -53,6 +53,13 @@ namespace ES.Central.Ui
 
         Task<FileOpResult> DeleteFileAsync(string path);
 
+        /// <summary>
+        /// Generate through the engine's image pipeline. The engine resolves the connection and chooses the
+        /// directory; the result carries file references and metadata only, never image bytes. A refusal is a
+        /// result in the engine's words, not an exception.
+        /// </summary>
+        Task<ImageGenerationResult> GenerateImagesAsync(ImageGenerationRequest request);
+
         // ---- the project board ----
 
         /// <summary>

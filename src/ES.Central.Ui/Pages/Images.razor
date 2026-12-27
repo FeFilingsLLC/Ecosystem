@@ -1,6 +1,7 @@
 @page "/images"
 @using System.Linq
 @inject ICentralHost Host
+@inject IProxyHost Proxies
 
 <PageTitle>Images — Ecosystem Central</PageTitle>
 
@@ -8,11 +9,12 @@
 
 <h1>Images</h1>
 <p class="lede">
-    The images this engine's <span class="mono">generate_image</span> tool has written, newest first, read
-    straight out of the collection on disk — nothing is re-encoded or resized here, so a thumbnail is the
-    full-size file drawn small. Click a picture to see it at full size. Deleting one moves it to the
-    <b>trash</b>, not off disk: recoverable there. Only paths that came back from the engine's own listing are
-    ever offered.
+    Generate pictures directly through one of this engine's image connections, then browse what the engine's
+    <span class="mono">generate_image</span> pipeline has written, newest first. The engine chooses the connection
+    and directory, writes the provider's bytes unchanged, and returns only file references — nothing is re-encoded,
+    resized, or carried through this page as base64. Click a picture to see it at full size. Deleting one moves it
+    to the <b>trash</b>, not off disk: recoverable there. Only paths that came back from the engine's own listing
+    are ever offered.
 </p>
 
 @if (!string.IsNullOrWhiteSpace(_error))
@@ -23,6 +25,75 @@
 @if (!string.IsNullOrWhiteSpace(_notice))
 {
     <div class="notice">@_notice</div>
+}
+
+@* The device host refuses the file listing during initialization, before this panel is drawn. Keeping the panel
+   behind the completed initial load means the phone gets its existing plain explanation, not a form whose
+   Generate button would only produce a second not-wired refusal. It also avoids flashing a form on a device
+   while the first listing is still in flight. *@
+@if (_loaded && !_notOnDevice)
+{
+    <section class="panel form" id="image-generation-panel">
+        <h2>Generate images</h2>
+        <p class="small muted">
+            The prompt goes to the selected image connection. Size and count are optional; the engine applies the
+            same 1–8192 pixel and 1–10 image limits as the agent tool. Generation can take a while and may spend a
+            provider charge, so the button stays disabled until the engine answers.
+        </p>
+
+        <div class="kv">
+            <label for="image-generation-prompt">Prompt</label>
+            <textarea id="image-generation-prompt" class="grow" rows="4" placeholder="Describe the image to generate"
+                      @bind="_prompt" @bind:event="oninput" disabled="@_busy"></textarea>
+        </div>
+
+        <div class="kv">
+            <label for="image-generation-size">Size <span class="small muted">(optional)</span></label>
+            <input id="image-generation-size" class="grow" placeholder="1024x1024 — blank uses the provider default"
+                   @bind="_size" @bind:event="oninput" disabled="@_busy" />
+        </div>
+
+        <div class="kv">
+            <label for="image-generation-count">Count <span class="small muted">(optional, 1–10)</span></label>
+            <input id="image-generation-count" type="number" min="1" max="10" step="1" class="grow"
+                   placeholder="1" @bind="_count" @bind:event="oninput" disabled="@_busy" />
+        </div>
+
+        <div class="kv">
+            <label for="image-generation-connection">Connection</label>
+            <select id="image-generation-connection" class="grow" value="@_connectionId"
+                    @onchange="OnConnectionChanged" disabled="@_busy">
+                <option value="" selected="@(string.IsNullOrEmpty(_connectionId))">
+                    @DefaultConnectionLabel
+                </option>
+                @foreach (ImageConnectionOption option in ConnectionOptions())
+                {
+                    <option value="@option.ConnectionId"
+                            selected="@(string.Equals(option.ConnectionId, _connectionId, StringComparison.OrdinalIgnoreCase))">
+                        @option.Text
+                    </option>
+                }
+            </select>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_connectionStatus))
+        {
+            <div class="small muted">@_connectionStatus</div>
+        }
+
+        @foreach (string problem in _connectionProblems)
+        {
+            <div class="notice bad">@problem</div>
+        }
+
+        <div class="row">
+            <button id="image-generation-submit" class="btn" @onclick="GenerateAsync"
+                    disabled="@(_busy || string.IsNullOrWhiteSpace(_prompt))">
+                @(_generating ? "Generating…" : "Generate")
+            </button>
+            <span class="small muted">@FallbackHelp</span>
+        </div>
+    </section>
 }
 
 <div class="row">
@@ -65,7 +136,7 @@ else if (_entries.Count == 0)
        generated-images directory under its roots, and that is an ordinary answer rather than a failure. *@
     <div class="notice">
         The engine has no @GeneratedImages.DirectoryName directory under its roots yet — nothing has been
-        generated here. The directory appears the first time <span class="mono">generate_image</span> writes.
+        generated here. The directory appears the first time this panel or <span class="mono">generate_image</span> writes.
     </div>
 }
 else
@@ -138,13 +209,25 @@ else
 @code {
     List<FileRow> _entries = new();
     List<string> _roots = new();
+    List<ProxyRow> _proxyServers = new();
+    Dictionary<string, List<ProxyModelRow>> _modelsByUrl = new(StringComparer.OrdinalIgnoreCase);
+    List<string> _connectionProblems = new();
 
     string _directory = string.Empty;
     string _error;
     string _notice;
     string _pendingDelete;
 
+    string _prompt = string.Empty;
+    string _size = string.Empty;
+    string _count = string.Empty;
+    string _connectionId = string.Empty;
+    string _connectionStatus;
+    string _fallbackConnectionId;
+    bool _fallbackRead;
+
     bool _busy;
+    bool _generating;
     bool _loaded;
 
     /// <summary>The device host says "later" for the file verbs; that is a plain state, not an error.</summary>
@@ -153,7 +236,29 @@ else
     bool _truncated;
     int _total;
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    string FallbackHelp => !_fallbackRead
+        ? "Blank connection uses AGENTIMAGEFALLBACK. Until the engine answers, its current value is unavailable here rather than guessed; the engine reads it at generation time."
+        : _fallbackRead
+            ? "Blank connection uses the AGENTIMAGEFALLBACK value the engine reported above."
+            : "Blank connection uses AGENTIMAGEFALLBACK, but this answer did not include its current value.";
+
+    string DefaultConnectionLabel => !_fallbackRead
+        ? "Engine default (AGENTIMAGEFALLBACK) — current value unavailable until the engine answers"
+        : !string.IsNullOrWhiteSpace(_fallbackConnectionId)
+            ? $"Engine default (AGENTIMAGEFALLBACK): {_fallbackConnectionId}"
+            : _fallbackRead
+                ? "Engine default (AGENTIMAGEFALLBACK) — no fallback connection is configured"
+                : "Engine default (AGENTIMAGEFALLBACK) — current value could not be read";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+
+        // A missing proxy list must not turn a working collection into a failed page. The blank engine-default
+        // choice remains usable, and the status says why no explicit connections could be offered.
+        if (!_notOnDevice)
+            await LoadConnectionsAsync();
+    }
 
     /// <summary>Re-list. An image deleted off disk while the grid was open is a normal case.</summary>
     Task RefreshAsync() => LoadAsync();
@@ -188,10 +293,10 @@ else
         {
             if (GeneratedImages.IsNotWiredYet(exc))
             {
-                // DeviceCentralHost.cs:403-405 throws NotSupportedException for ListDirectoryAsync and
-                // DeleteFileAsync ("… is not wired into the device host yet"). That is a capability this page
-                // does not have ON THE DEVICE — nothing about the engine failed — so it gets its own sentence
-                // instead of Files.razor's generic "the engine could not be asked".
+                // DeviceCentralHost throws NotSupportedException for ListDirectoryAsync and DeleteFileAsync
+                // ("… is not wired into the device host yet"). That is a capability this page does not have ON
+                // THE DEVICE — nothing about the engine failed — so it gets its own sentence rather than the
+                // generic "the engine could not be asked".
                 _notOnDevice = true;
                 _loaded = false;
             }
@@ -201,8 +306,10 @@ else
                 _loaded = false;
             }
         }
-
-        _busy = false;
+        finally
+        {
+            _busy = false;
+        }
     }
 
     /// <summary>
@@ -243,6 +350,155 @@ else
         _entries = new List<FileRow>();
         _truncated = false;
         _total = 0;
+    }
+
+    /// <summary>
+    /// List the engine's catalogue services, then ask EACH service for its own connections. Output labels are
+    /// information, not a filter: a person may deliberately choose a connection whose declaration is unknown.
+    /// Concurrent loads keep one slow proxy from hiding every other service's choices.
+    /// </summary>
+    async Task LoadConnectionsAsync()
+    {
+        _busy = true;
+
+        try
+        {
+            _connectionProblems = new List<string>();
+            _modelsByUrl.Clear();
+
+            try
+            {
+                _proxyServers = await Proxies.ListAsync() ?? new List<ProxyRow>();
+            }
+            catch (Exception exc)
+            {
+                _proxyServers = new List<ProxyRow>();
+                _connectionStatus = "Connection choices could not be read; the engine-default choice is still available.";
+                _connectionProblems.Add($"Could not list proxy services: {Short(exc)}");
+                return;
+            }
+
+            List<string> urls = _proxyServers.Where(server => server != null)
+                .Select(server => server.Url)
+                .Where(url => !string.IsNullOrWhiteSpace(url))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (urls.Count == 0)
+            {
+                _connectionStatus = _proxyServers.Count == 0
+                    ? "This engine reports no proxy services. The engine-default choice is still available."
+                    : "The catalogued proxy services report no addresses to ask for connections.";
+                return;
+            }
+
+            _connectionStatus = $"Asking {urls.Count} proxy service(s) for their connections…";
+            int finished = 0;
+
+            await ProxyModelsLoad.LoadAllAsync(
+                Proxies,
+                urls,
+                started: null,
+                loaded: (url, models) => _modelsByUrl[url] = models,
+                failed: (url, exc) => _connectionProblems.Add($"Could not read connections from {url}: {Short(exc)}"),
+                finished: url =>
+                {
+                    finished++;
+                    _connectionStatus = finished == urls.Count
+                        ? null
+                        : $"Read {finished} of {urls.Count} proxy service(s); waiting for the rest…";
+                });
+        }
+        finally
+        {
+            // Connection loading is work too: Generate and Refresh stay disabled until the choices settle.
+            _busy = false;
+        }
+    }
+
+    /// <summary>One option per reported connection id, with its service and model named for disambiguation.</summary>
+    List<ImageConnectionOption> ConnectionOptions() => _proxyServers
+        .Where(server => server != null)
+        .SelectMany(server => ModelsOf(server)
+            .Where(model => model != null && !string.IsNullOrWhiteSpace(model.ConnectionId))
+            .Select(model => new ImageConnectionOption(
+                model.ConnectionId,
+                $"{server.Id}: {ModelLabel(model)}")))
+        .GroupBy(option => option.ConnectionId, StringComparer.OrdinalIgnoreCase)
+        .Select(group => group.First())
+        .ToList();
+
+    List<ProxyModelRow> ModelsOf(ProxyRow server) => server != null
+        && !string.IsNullOrWhiteSpace(server.Url)
+        && _modelsByUrl.TryGetValue(server.Url, out List<ProxyModelRow> models)
+            ? models
+            : new List<ProxyModelRow>();
+
+    static string ModelLabel(ProxyModelRow model)
+    {
+        string name = string.IsNullOrWhiteSpace(model.Model) ? model.ConnectionId : model.Model;
+        return $"{name} ({model.ConnectionId}) — {model.ImageOutputLabel}";
+    }
+
+    void OnConnectionChanged(ChangeEventArgs args) => _connectionId = args.Value?.ToString() ?? string.Empty;
+
+    /// <summary>
+    /// Generate through the host, never through a channel or a browser-side writer. The engine's message is shown
+    /// verbatim. Re-list even after a refusal because a partial write can leave valid files on disk; those files
+    /// must not disappear from the page just because the overall call returned false.
+    /// </summary>
+    async Task GenerateAsync()
+    {
+        _busy = true;
+        _generating = true;
+        _error = null;
+        _notice = null;
+        _pendingDelete = null;
+        string report = null;
+
+        try
+        {
+            ImageGenerationResult result = await Host.GenerateImagesAsync(new ImageGenerationRequest(
+                _prompt, _size, _count, _connectionId));
+
+            report = result?.Message;
+            _fallbackRead = result?.FallbackRead == true;
+            _fallbackConnectionId = result?.FallbackConnectionId;
+
+            if (result == null)
+                _error = "The engine returned no answer for that generation request.";
+            else if (!result.Ok)
+                _error = string.IsNullOrWhiteSpace(result.Message) ? "The engine refused that generation request." : result.Message;
+        }
+        catch (Exception exc)
+        {
+            if (GeneratedImages.IsNotWiredYet(exc))
+            {
+                _notOnDevice = true;
+                _loaded = false;
+            }
+            else
+            {
+                _error = $"That generation request failed: {exc.Message}";
+            }
+        }
+        finally
+        {
+            _generating = false;
+            _busy = false;
+        }
+
+        // LoadAsync clears both banners, so preserve the generation answer until AFTER the collection is read.
+        string generationError = _error;
+        await LoadAsync();
+        _error = generationError;
+
+        if (string.IsNullOrWhiteSpace(_error) && !string.IsNullOrWhiteSpace(report))
+        {
+            _notice = $"Generated {report}";
+        }
+        // A partial write keeps its report in _error and its produced files in the re-listed collection;
+        // printing the same report again as a notice would only duplicate the engine's words.
     }
 
     /// <summary>
@@ -298,4 +554,8 @@ else
     static string RawHref(FileRow entry) => "/images/raw?path=" + Uri.EscapeDataString(entry.Path);
 
     static string SizeLabel(FileRow entry) => entry.Blocked ? "—" : GeneratedImages.SizeLabel(entry.Size);
+
+    static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
+
+    sealed record ImageConnectionOption(string ConnectionId, string Text);
 }

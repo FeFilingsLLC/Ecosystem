@@ -90,6 +90,11 @@ service esengine {
   // Move a file inside the roots to the trash. Never an erase, never a directory.
   rpc DeleteFile (FileRequest) returns (FileOperationReply);
 
+  // Generate images directly for a person, through the same connection resolution and
+  // generated-images writer as the agent tool. The engine chooses the directory and
+  // returns references and metadata only; image bytes never cross this RPC.
+  rpc GenerateImages (GenerateImagesRequest) returns (GenerateImagesReply);
+
   // The LLM proxy services this engine is allowed to use. An agent picks from
   // this list rather than naming an endpoint of its own, so one place decides
   // what this engine can reach.
@@ -683,6 +688,48 @@ message FileDownloadReply {
 	bytes content = 3;
 
 	int64 size = 4;
+}
+
+// A direct image-generation request from a person, not an agent tool call.
+message GenerateImagesRequest {
+	ClientId clientid = 1;
+	TimeStamp timestamp = 2;
+
+	// The description to send to the provider. Blank is refused by the same input parser as generate_image.
+	string prompt = 3;
+
+	// WIDTHxHEIGHT, with each dimension from 1 to 8192. Blank asks the provider for its default.
+	string size = 4;
+
+	// The same flat input as generate_image: blank defaults to 1, and the engine parser refuses anything
+	// outside a whole number from 1 to 10. Keeping it text avoids a second parser in the console.
+	string n = 5;
+
+	// A connection id in the proxy's own namespace, never a URL. Blank resolves AGENTIMAGEFALLBACK now;
+	// an explicit id must be one this engine can resolve through its catalogued proxy services.
+	string connectionid = 6;
+}
+
+// One generated file, described by REFERENCE. Deliberately no bytes field: the existing image viewer
+// fetches one file at a time, so a console circuit never has to carry the generated artefact.
+message DirectGeneratedImage {
+	string path = 1;
+	string mime = 2;
+	int64 bytes = 3;
+	string revisedprompt = 4;
+}
+
+message GenerateImagesReply {
+	Status status = 1;
+
+	// The existing run report, including any partial-write explanation. It contains paths and metadata only.
+	string output = 2;
+	repeated DirectGeneratedImage images = 3;
+
+	// What the engine actually selected. This lets the console report the fallback it read at call time,
+	// rather than guessing or hiding a configuration it cannot otherwise display.
+	string connectionid = 4;
+	string fallbackconnectionid = 5;
 }
 
 // One device asking for a client certificate. `days` is capped by the engine; the default is ten years.

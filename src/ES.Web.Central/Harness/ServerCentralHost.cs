@@ -211,6 +211,45 @@ namespace ES.Web.Central.Harness
             }
         }
 
+        /// <summary>
+        /// Ask the ENGINE to generate and write. No provider bytes come back through this host: the reply maps
+        /// only the paths, sniffed mime, byte counts and the engine's own report. Transport failures are results
+        /// too, because the page must be able to show the reason without losing the collection it was drawing.
+        /// </summary>
+        public async Task<ImageGenerationResult> GenerateImagesAsync(ImageGenerationRequest request)
+        {
+            try
+            {
+                ES.Proto.Engine.GenerateImagesRequest proto = new()
+                {
+                    Clientid = Client(),
+                    Timestamp = Now(),
+                    Prompt = request?.Prompt ?? string.Empty,
+                    Size = request?.Size ?? string.Empty,
+                    N = request?.Count ?? string.Empty,
+                    Connectionid = request?.ConnectionId ?? string.Empty
+                };
+
+                ES.Proto.Engine.GenerateImagesReply reply = await Task.Run(() =>
+                    _clients.Engine.GenerateImages(proto));
+
+                List<GeneratedImageFile> images = reply.Images.Select(image => new GeneratedImageFile(
+                    image.Path, image.Mime, image.Bytes, image.Revisedprompt)).ToList();
+                string message = !string.IsNullOrWhiteSpace(reply.Output)
+                    ? reply.Output
+                    : string.Join("; ", reply.Status?.Messages ?? Enumerable.Empty<string>());
+
+                return new ImageGenerationResult(reply.Status?.Success == true, message, images,
+                    reply.Connectionid, reply.Fallbackconnectionid, FallbackRead: true);
+            }
+            catch (Exception exc)
+            {
+                return new ImageGenerationResult(false,
+                    (exc.GetType().Name + ": " + exc.Message).Split('\n')[0],
+                    Array.Empty<GeneratedImageFile>(), null, null);
+            }
+        }
+
         // ---- skills ----
 
         private static Fe.Proto.Clients.ClientId Client() => new() { Id = "ecosystem-central" };

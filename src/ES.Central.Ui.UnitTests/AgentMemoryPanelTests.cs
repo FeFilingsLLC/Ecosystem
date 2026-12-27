@@ -98,9 +98,13 @@ public sealed class AgentMemoryPanelTests
     {
         string panel = PanelHtml(await RenderEngineAsync(new StubAgentHost(Memory())));
 
-        Assert.Contains("new sessions", panel);
-        Assert.Contains("continued thread keeps the memory it began with", panel);
-        Assert.Contains("A stale line is worse than no line.", panel);
+        // ⚠️ These three used to be found in the VISIBLE paragraph under the textarea. That paragraph became part of
+        // the Memory file label's tooltip, which is still inside the panel HTML above, so the promises are checked
+        // in the same place — but the tooltip capitalises START/NEW the way every other Engine page tooltip does, so
+        // the match has to ignore case or the promise looks unkept when it is only spelled differently.
+        Assert.Contains("new sessions", panel, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("continued thread keeps the memory it began with", panel, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("A stale line is worse than no line.", panel, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("the agent will", panel, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("knows it now", panel, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("right away", panel, StringComparison.OrdinalIgnoreCase);
