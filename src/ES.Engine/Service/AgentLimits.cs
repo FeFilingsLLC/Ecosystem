@@ -96,13 +96,44 @@ namespace ES.Engine.Service
         /// </summary>
         /// <param name="agent">The agent, or null — which simply skips level one.</param>
         /// <param name="engineDefault">The engine-level setting resolved by the caller (0 means "not set").</param>
-        public static int MemoryMaxBytes(Agent agent, int engineDefault)
+        public static int MemoryMaxBytes(Agent agent, int engineDefault) =>
+            MemoryMaxBytes(agent, engineDefault, out _);
+
+        /// <summary>The three levels of the memory cap, named, so a caller can say WHICH one decided.</summary>
+        public const string CAP_SOURCE_AGENT = "agent";
+        public const string CAP_SOURCE_ENGINE = "engine";
+        public const string CAP_SOURCE_DEFAULT = "default";
+
+        /// <summary>
+        /// The same three-level ceiling, plus the NAME OF THE LEVEL that decided it.
+        ///
+        /// ⚠️ Why the source is worth reporting: a ceiling on screen as a bare number sends the owner to
+        /// edit whatever field looks right. "4096" that came from the engine setting is not the agent's
+        /// own number, and raising the agent's field would do nothing — so the console says which level
+        /// is in force, and the owner edits the one that decides.
+        ///
+        /// ⚠️ 0 (or a negative/blank) <paramref name="engineDefault"/> means "the engine setting is not
+        /// set", which is what makes level two distinguishable from level three. The ORDER and the
+        /// fallbacks are unchanged — only the report is new.
+        /// </summary>
+        /// <param name="source">Exactly one of <see cref="CAP_SOURCE_AGENT"/>, <see cref="CAP_SOURCE_ENGINE"/>, <see cref="CAP_SOURCE_DEFAULT"/>.</param>
+        public static int MemoryMaxBytes(Agent agent, int engineDefault, out string source)
         {
             if (agent != null && agent.MemoryMaxBytes > 0)
+            {
+                source = CAP_SOURCE_AGENT;
+
                 return ClampMemoryMaxBytes(agent.MemoryMaxBytes);
+            }
 
             if (engineDefault > 0)
+            {
+                source = CAP_SOURCE_ENGINE;
+
                 return ClampMemoryMaxBytes(engineDefault);
+            }
+
+            source = CAP_SOURCE_DEFAULT;
 
             return DEFAULT_MEMORY_MAX_BYTES;
         }
