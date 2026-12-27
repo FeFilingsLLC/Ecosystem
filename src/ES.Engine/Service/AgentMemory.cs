@@ -32,20 +32,20 @@ namespace ES.Engine.Service
         /// </summary>
         public const string NO_MEMORY_SHA = "";
 
-        /// <summary>
-        /// A base sha that means "this writer does not track the memory file" — the UNTRACKED case.
-        ///
-        /// ⚠️ WHY THIS IS NOT THE SAME AS NO_MEMORY_SHA, although both are the empty string on the wire.
-        /// The narrow RPC's <c>base_sha</c> says "I read the memory and there was none", which is a claim
-        /// about the file and is checked as one. An OLD console (or the MAUI phone, or a routine) sends no
-        /// <c>memory_base_sha</c> field at all, proto3 delivers that as "" , and it makes no claim about
-        /// the file whatsoever — so treating "" as a claim there would refuse every save from every
-        /// existing client the moment this field was added. Empty therefore has TWO meanings, told apart
-        /// by the caller: this constant for the untracked whole-agent envelope (SKIP the check), and
-        /// <see cref="NO_MEMORY_SHA"/> for the narrow RPC (CHECK it). Both collapse to the same code path
-        /// below because an untracked writer is allowed whatever the file holds.
-        /// </summary>
-        public const string UNTRACKED_SHA = "";
+        /* ⚠️ THERE IS NO "UNTRACKED" SENTINEL HERE, and the absence is deliberate.
+         *
+         * An earlier version of this file had a second constant for "" meaning "this writer does not track
+         * the memory file", because proto3 delivers an unset plain string as "" and could not be asked
+         * whether the field arrived at all. That made one value carry two meanings, and the case it lost
+         * was the case that matters: an agent with no memory yet digests to "", so a console echoing back
+         * "I read no memory" looked exactly like an old client and SKIPPED the check — silently clobbering
+         * what the agent had just written, in the most common state there is rather than at an edge.
+         *
+         * Presence now travels as an explicit argument (`tracked` on CheckConflict), fed from the
+         * generated HasMemoryBaseSha on the wire. The empty string keeps ONE meaning here: it is still the
+         * digest of "no memory" (<see cref="NO_MEMORY_SHA"/>) and is COMPARED as a real value whenever the
+         * caller says it tracked the file.
+         */
 
         /// <summary>
         /// sha256 over the UTF-8 BYTES of the text, lowercase hex — 64 characters.
@@ -81,29 +81,42 @@ namespace ES.Engine.Service
         /// Whether a write whose writer read <paramref name="baseSha"/> may go over a file whose digest
         /// is now <paramref name="currentSha"/> — and, when not, the ONE line that says why.
         /// </summary>
-        /// <param name="baseSha">The digest the writer last read; empty means "this writer saw no memory".</param>
+        /// <param name="baseSha">The digest the writer last read; <see cref="NO_MEMORY_SHA"/> when it read no memory.</param>
         /// <param name="currentSha">The digest the file has now; empty means it has no memory now.</param>
         /// <param name="currentBytes">
         /// How many bytes the file holds now. Only ever used for the refusal text: a conflict that does
         /// not name sizes sends a person to the wrong fix, the same reason the cap refusal names all three.
         /// </param>
+        /// <param name="tracked">
+        /// ⚠️ Whether this writer made a CLAIM about the file at all, fed from the wire's field presence
+        /// (AgentInfo.HasMemoryBaseSha). It is an argument rather than encoded in the value because an
+        /// empty base sha genuinely happens — the memory file may simply not exist yet — and a sentinel
+        /// for "untracked" would have to share that string, which is how the empty-memory overwrite came
+        /// back. false allows unconditionally: an OLD client that never sent the field cannot be in
+        /// conflict with anything. true compares <see cref="NO_MEMORY_SHA"/> as a real value.
+        /// </param>
         /// <returns>True when the write may go; false with a one-line refusal when it may not.</returns>
-        public static bool CheckConflict(string baseSha, string currentSha, int currentBytes, out string refusal)
+        public static bool CheckConflict(string baseSha, string currentSha, int currentBytes, bool tracked,
+                                         out string refusal)
         {
-            string read = Normalise(baseSha);
-            string now = Normalise(currentSha);
-
-            // ⚠️ THE BACK-COMPATIBILITY RULE, first and above everything else: a writer that did not tell
-            // us what it read cannot be in conflict with anything, so its write is never refused on this
-            // ground. Without this line, adding memory_base_sha to AgentInfo would break every console,
-            // phone and routine that saves an agent without knowing the field exists. The owner's editor
-            // always sends the sha it read, so the hazard the card exists for is still closed.
-            if (IsUntracked(read))
+            /* ⚠️ THE BACK-COMPATIBILITY RULE, first and above everything else: a writer that did not tell
+             * us what it read cannot be in conflict with anything, so its write is never refused on this
+             * ground. Without this line, adding memory_base_sha to AgentInfo would break every console,
+             * phone and routine that saves an agent without knowing the field exists.
+             *
+             * Note what this key is NOT: the VALUE. It is presence on the wire. A console whose editor was
+             * opened while the memory was empty passes tracked: true with an empty base sha and lands below,
+             * where the comparison can refuse it.
+             */
+            if (!tracked)
             {
                 refusal = null;
 
                 return true;
             }
+
+            string read = Normalise(baseSha);
+            string now = Normalise(currentSha);
 
             if (read == now)
             {
@@ -148,12 +161,6 @@ namespace ES.Engine.Service
         /// </summary>
         private static string Short(string sha) =>
             string.IsNullOrEmpty(sha) ? "(none)" : sha.Substring(0, Math.Min(12, sha.Length));
-
-        /// <summary>
-        /// Whether a writer declared the memory file untracked: blank, null, or whitespace-only. Whitespace
-        /// counts because a textarea-bound value trimmed down from "  " is not anybody's digest either.
-        /// </summary>
-        internal static bool IsUntracked(string baseSha) => string.IsNullOrWhiteSpace(Normalise(baseSha));
 
         /// <summary>Whitespace and case are not a difference in content: trim, and compare case-insensitively.</summary>
         private static string Normalise(string sha) => (sha ?? string.Empty).Trim().ToLowerInvariant();

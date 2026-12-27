@@ -283,20 +283,28 @@ message AgentInfo {
 	 * from GetAgentMemory, so the engine can tell whether the file moved under the open editor before it
 	 * writes the memory out of the textarea.
 	 *
-	 * ⚠️ THE BACK-COMPATIBILITY RULE, and why it is the one chosen. An old console sends no such field
-	 * at all, and proto3 makes a missing field indistinguishable from the empty string — so an empty
-	 * value CANNOT mean "this writer saw no memory" without breaking every existing client, every MAUI
-	 * phone and every routine that saves an agent today. Therefore:
-	 *   - EMPTY  = "this writer does not track the memory file" → the conflict check is SKIPPED and the
-	 *              save behaves exactly as it did before this field existed. Unchanged for old clients.
-	 *   - NON-EMPTY = checked against the file as it stands now, and REFUSED on a mismatch.
-	 * The console half always sends the sha it read, so the owner's path is always the tracked one.
+	 * ⚠️ THIS FIELD IS `optional` AND PRESENCE, NOT VALUE, IS THE RULE. proto3 cannot tell an unset plain
+	 * string apart from "", so an earlier version of this rule encoded presence IN THE VALUE: "" meant
+	 * "this writer does not track the file", skip the check. That had a hole exactly where this card
+	 * cares most — an agent whose memory file does not exist yet digests to "" too, so an owner opening
+	 * an empty editor, an agent calling write_memory behind them, then Save would echo "" and the engine
+	 * could not tell that from an old client. It skipped the check and silently clobbered the agent's
+	 * write. A value that has to mean two things cannot refuse the case that matters, and an EMPTY MEMORY
+	 * is the normal first state a person sees, not an edge case.
 	 *
-	 * ⚠️ ON A REPLY the engine sets it to the sha of the memory the write just left behind. A reply that
-	 * returns the base it is now on is what makes "read, edit, save, edit again" work without a second
-	 * round trip: the console stores this value and echoes it back on the next save.
+	 * `optional` (proto3 field presence) makes the three cases distinct and honest:
+	 *   - HasMemoryBaseSha == false    → no field was sent = an OLD client = untracked = SKIP the check.
+	 *                                    Exactly today's behaviour for existing consoles, phones and
+	 *                                    routines, so nothing already deployed starts being refused.
+	 *   - HasMemoryBaseSha == true, "" → "I read this file and it had NO memory" → CHECKED as a claim:
+	 *                                    if the file now holds memory, REFUSE.
+	 *   - HasMemoryBaseSha == true, sha → "I read this sha" → CHECKED against the file as it stands now.
+	 *
+	 * ⚠️ ON A REPLY the engine sets it to the sha of the memory the write just left behind, so the console
+	 * always has a value to echo. With `optional`, SETTING it always marks it present — which is what we
+	 * want on a reply: the reply claims something about the file, so it must arrive claiming it.
 	 */
-	string memory_base_sha = 2;
+	optional string memory_base_sha = 2;
 }
 
 // Start agent request

@@ -268,8 +268,12 @@ namespace ES.Engine.Service
                 string current = ReadMemory(agentId);
                 string currentSha = AgentMemory.Sha256Hex(current);
 
+                // ⚠️ tracked: true unconditionally. This RPC REQUIRES a base_sha — it is the writer's own
+                // claim about what it read, "" included ("I read it, there was none") — so there is no
+                // untracked client here and nothing to skip. Presence only has to be negotiated on the
+                // whole-agent envelope, whose shape older clients cannot be asked to change.
                 if (!AgentMemory.CheckConflict(request.BaseSha, currentSha, EngineMemory.ByteCount(current),
-                                               out string conflict))
+                                               tracked: true, out string conflict))
                     return RefusedReply(conflict);
 
                 int capBytes = AgentLimits.MemoryMaxBytes(FindAgent(agentId), MemoryMaxBytesSetting(),

@@ -18,12 +18,20 @@ namespace ES.Engine.UnitTests
     {
         #region The conflict rule
 
+        /* ⚠️ THE SIGNATURE CARRIES `tracked`, AND THE TESTS BELOW MOVED WITH IT because the RULE moved, not
+         * because they failed. An earlier version decoded "untracked" from an empty base sha (a plain proto3
+         * string arrives as "" whether unset or set), which is a value that has to mean two things — and it
+         * could not refuse the case this card exists for, because "the agent has no memory yet" digests to
+         * the same "". Presence is now an explicit argument on the wire's HasMemoryBaseSha, so every call
+         * here says which of the three cases it is standing in for.
+         */
+
         [Fact]
         public void A_write_based_on_the_memory_that_is_still_there_is_allowed()
         {
             string sha = AgentMemory.Sha256Hex("Remember the owner's name.");
 
-            Assert.True(AgentMemory.CheckConflict(sha, sha, 24, out string refusal));
+            Assert.True(AgentMemory.CheckConflict(sha, sha, 24, tracked: true, out string refusal));
             Assert.Null(refusal);
         }
 
@@ -33,7 +41,7 @@ namespace ES.Engine.UnitTests
             string read = AgentMemory.Sha256Hex("Remember the owner's name.");
             string now = AgentMemory.Sha256Hex("The owner retired. Nothing to remember about their name.");
 
-            Assert.False(AgentMemory.CheckConflict(read, now, 55, out string refusal));
+            Assert.False(AgentMemory.CheckConflict(read, now, 55, tracked: true, out string refusal));
 
             // ⚠️ One readable line, and it says WHOSE it is: a bare "conflict" sends the owner to look
             // for a fault, while this names the writer that moved it and what to do about it.
@@ -44,7 +52,7 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void A_refused_conflict_is_ONE_LINE()
         {
-            Assert.False(AgentMemory.CheckConflict("aaaa", "bbbb", 12, out string refusal));
+            Assert.False(AgentMemory.CheckConflict("aaaa", "bbbb", 12, tracked: true, out string refusal));
             Assert.DoesNotContain("\n", refusal);
         }
 
@@ -53,73 +61,84 @@ namespace ES.Engine.UnitTests
         {
             // Two digests cannot be eyeballed against each other, so the byte count is what a person
             // actually recognises as "that is not the one I read".
-            Assert.False(AgentMemory.CheckConflict("aaaa", "bbbb", 12, out string refusal));
+            Assert.False(AgentMemory.CheckConflict("aaaa", "bbbb", 12, tracked: true, out string refusal));
             Assert.Contains("12 bytes", refusal);
         }
-
-        /* ⚠️ THE RULE CHANGED HERE, and these two tests are updated because the rule changed — not to make
-         * them pass. Before memory_base_sha was added to the whole-agent envelope, an empty base sha could
-         * only mean "this writer saw no memory", so a mismatch was a real conflict and refused. Now the same
-         * empty string also arrives from every OLD client that has never heard of the field (proto3 delivers
-         * a missing field as ""), and refusing those would break every console, MAUI phone and routine on
-         * the estate the moment this shipped. So an EMPTY BASE IS UNTRACKED AND ALLOWED — see
-         * AgentMemory.UNTRACKED_SHA for why the two empty meanings cannot be told apart on the wire.
-         */
 
         [Fact]
         public void An_untracked_write_is_allowed_whatever_the_memory_file_holds_now()
         {
-            // A writer with 60 bytes of memory that somebody replaced is refused; a writer that never
-            // declared what it read is not, because it made no claim to be wrong about.
+            /* tracked: false IS "the field never arrived" — an old console, the MAUI phone, a routine that
+             * predates memory_base_sha. It made no claim about the file, so it cannot be wrong about one
+             * and must keep saving exactly as it always has; otherwise adding the field would start
+             * refusing every deployed client the moment it shipped.
+             */
             string now = AgentMemory.Sha256Hex("The owner retired.");
 
-            Assert.True(AgentMemory.CheckConflict(string.Empty, now, 19, out string refusal),
+            Assert.True(AgentMemory.CheckConflict(string.Empty, now, 19, tracked: false, out string refusal),
                         "An old console saving over an agent must not start being refused");
             Assert.Null(refusal);
 
-            // The same for a memory that appeared after the untracked writer looked, and for whitespace —
-            // a textarea-bound value trimmed down to nothing is not anybody's digest either.
-            Assert.True(AgentMemory.CheckConflict(null, now, 19, out _));
-            Assert.True(AgentMemory.CheckConflict("   ", AgentMemory.NO_MEMORY_SHA, 0, out _));
-
-            // And the untracked case is named rather than left as a bare "" at the call site.
-            Assert.Equal(AgentMemory.UNTRACKED_SHA, string.Empty);
-            Assert.True(AgentMemory.IsUntracked(AgentMemory.UNTRACKED_SHA));
-            Assert.False(AgentMemory.IsUntracked(now));
+            // Untracked allows even when the base value happens to match nothing at all — it is presence,
+            // not content, that decides this branch.
+            Assert.True(AgentMemory.CheckConflict(null, now, 19, tracked: false, out _));
+            Assert.True(AgentMemory.CheckConflict("not-a-digest", AgentMemory.NO_MEMORY_SHA, 0, tracked: false,
+                                                 out _));
         }
 
         [Fact]
-        public void A_narrow_writer_with_no_base_and_no_memory_is_still_only_checked_when_it_declares()
+        public void A_tracked_write_with_no_base_against_a_memory_that_appeared_is_REFUSED()
         {
-            // The narrow RPC keeps its own contract: caller passes AgentMemory.NO_MEMORY_SHA when it saw no
-            // memory. It goes through the same branch as the untracked case, so a genuine "I read it and it
-            // was empty" writer whose file has since been filled by a TOOL write still clobbers it — which
-            // is the trade the back-compatibility rule makes knowingly, and the reason the console always
-            // sends the sha it actually read rather than relying on this path.
-            Assert.True(AgentMemory.CheckConflict(AgentMemory.NO_MEMORY_SHA,
-                                                 AgentMemory.Sha256Hex("an agent wrote this while I looked"),
-                                                 34, out _));
+            /* ⚠️⚠️ THIS IS THE HOLE THE CARD CARES ABOUT, PINNED SHUT HERE.
+             *
+             * The owner opens the agent editor while the agent has NO memory yet (the first state a person
+             * sees, not an edge case), the engine replies with the sha of "no memory" = "", the agent calls
+             * write_memory behind them, then the owner presses Save echoing "" back. The engine must read
+             * that as "I read this file and it had no memory" — CHECKED — and refuse, because the file now
+             * holds memory.
+             *
+             * It only works because presence travels separately from the value: under the old sentinel rule
+             * this same pair of values meant "untracked" and SILENTLY CLOBBERED the agent's write.
+             */
+            Assert.False(AgentMemory.CheckConflict(AgentMemory.NO_MEMORY_SHA,
+                                                  AgentMemory.Sha256Hex("an agent wrote this while I looked"),
+                                                  34, tracked: true, out string refusal));
+
+            Assert.Contains("held no memory then", refusal, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("34 bytes", refusal);
+            Assert.DoesNotContain("\n", refusal);
         }
 
         [Fact]
-        public void An_empty_base_against_a_file_that_has_no_memory_is_allowed()
+        public void A_tracked_write_with_no_base_against_a_still_empty_file_is_allowed()
         {
-            // "This writer saw no memory" and "there is no memory" are the same state, so the write goes.
+            // "I saw no memory" and "there is still no memory" are the same state, so the write goes.
             Assert.True(AgentMemory.CheckConflict(AgentMemory.NO_MEMORY_SHA, AgentMemory.NO_MEMORY_SHA, 0,
-                                                 out string refusal));
+                                                 tracked: true, out string refusal));
             Assert.Null(refusal);
         }
 
-        // ⚠️ REMOVED WITH THE RULE, see the note above: CheckConflict("", <a memory that appeared>) used to
-        // refuse and now allows, because "" is indistinguishable from a client that never sent the field.
-        // The "somebody wrote while I looked" hazard is closed by writers that DO send a sha — the console
-        // editor and the narrow RPC both do — and that is pinned by the matching-base test below.
+        [Fact]
+        public void A_tracked_write_whose_base_sha_matches_is_allowed()
+        {
+            string sha = AgentMemory.Sha256Hex("Remember the owner's name.");
+
+            Assert.True(AgentMemory.CheckConflict(sha, sha, 24, tracked: true, out string refusal));
+            Assert.Null(refusal);
+        }
+
+        [Fact]
+        public void A_tracked_write_whose_base_sha_does_not_match_is_refused()
+        {
+            Assert.False(AgentMemory.CheckConflict("aaaa", "bbbb", 12, tracked: true, out string refusal));
+        }
 
         [Fact]
         public void A_base_against_a_memory_that_has_been_emptied_is_refused()
         {
             Assert.False(AgentMemory.CheckConflict(AgentMemory.Sha256Hex("there was one"),
-                                                   AgentMemory.NO_MEMORY_SHA, 0, out string refusal));
+                                                   AgentMemory.NO_MEMORY_SHA, 0, tracked: true,
+                                                   out string refusal));
             Assert.Contains("emptied", refusal, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -128,8 +147,8 @@ namespace ES.Engine.UnitTests
         {
             string sha = AgentMemory.Sha256Hex("memory");
 
-            Assert.True(AgentMemory.CheckConflict(sha.ToUpperInvariant(), sha, 6, out _));
-            Assert.True(AgentMemory.CheckConflict("  " + sha + "  ", sha, 6, out _));
+            Assert.True(AgentMemory.CheckConflict(sha.ToUpperInvariant(), sha, 6, tracked: true, out _));
+            Assert.True(AgentMemory.CheckConflict("  " + sha + "  ", sha, 6, tracked: true, out _));
         }
 
         [Fact]
@@ -139,7 +158,7 @@ namespace ES.Engine.UnitTests
             // unchanged plus their edit: equal bases, so the save goes and the roster is saved with it.
             string baseSha = AgentMemory.Sha256Hex("Remember the owner's name.");
 
-            Assert.True(AgentMemory.CheckConflict(baseSha, baseSha, 24, out string refusal));
+            Assert.True(AgentMemory.CheckConflict(baseSha, baseSha, 24, tracked: true, out string refusal));
             Assert.Null(refusal);
         }
 
@@ -152,10 +171,24 @@ namespace ES.Engine.UnitTests
             string read = AgentMemory.Sha256Hex("Remember the owner's name.");
             string now = AgentMemory.Sha256Hex("The agent wrote this itself just now.");
 
-            Assert.False(AgentMemory.CheckConflict(read, now, 37, out string refusal));
+            Assert.False(AgentMemory.CheckConflict(read, now, 37, tracked: true, out string refusal));
             Assert.DoesNotContain("\n", refusal);
             Assert.Contains("37 bytes", refusal);
             Assert.Contains("someone else wrote", refusal, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void Tracked_and_untracked_are_different_answers_for_the_same_empty_base()
+        {
+            // The whole point of moving presence out of the value: the SAME VALUES give different answers
+            // once you say whether the field arrived. Under the old ""-means-untracked rule both rows were
+            // "allowed", which is how the agent's write got clobbered.
+            string now = AgentMemory.Sha256Hex("an agent wrote this while I looked");
+
+            Assert.True(AgentMemory.CheckConflict("", now, 34, tracked: false, out _),
+                        "A client that sent no field is still allowed");
+            Assert.False(AgentMemory.CheckConflict("", now, 34, tracked: true, out _),
+                         "A client that read an empty file is NOT allowed to overwrite");
         }
 
         #endregion

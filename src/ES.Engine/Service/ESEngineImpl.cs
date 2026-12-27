@@ -464,15 +464,20 @@ namespace ES.Engine.Service
                  * here: Status.Success false and ONE readable line in Messages. Nothing above has yet been
                  * applied — the roster below is untouched, so the definition is not half-saved.
                  *
-                 * Back-compatibility lives INSIDE the rule: an empty memory_base_sha means "this writer does
-                 * not track the memory file" (an old console, the MAUI phone, a routine that predates the
-                 * field) and skips the check entirely, so those clients keep saving exactly as they always
-                 * have. The console's editor always sends the sha it read.
+                 * Back-compatibility lives in the rule's `tracked` argument, and its input is the wire's
+                 * FIELD PRESENCE rather than the field's value: HasMemoryBaseSha false means an old console,
+                 * MAUI phone or routine that has never heard of the field sent nothing at all, so those
+                 * clients keep saving exactly as they always have. HasMemoryBaseSha true with an empty value
+                 * means "I read this file and it had no memory" — which is CHECKED, because that is precisely
+                 * the state a person sees before any agent has written anything and the state the card exists
+                 * to protect. Encoding that distinction in the value instead would have skipped the check for
+                 * the empty-memory case too.
                  */
                 string currentMemory = ReadMemory(agentId);
 
                 if (!AgentMemory.CheckConflict(request.MemoryBaseSha, AgentMemory.Sha256Hex(currentMemory),
-                                               EngineMemory.ByteCount(currentMemory), out string conflict))
+                                               EngineMemory.ByteCount(currentMemory),
+                                               request.HasMemoryBaseSha, out string conflict))
                 {
                     Logging.Warn($"Refused an agent save whose memory base sha had moved for agent [{agentId}]: {conflict}");
 
@@ -557,6 +562,11 @@ namespace ES.Engine.Service
                          * → save → edit again work without a second GetAgentMemory call.
                          *
                          * Old clients ignore an unknown field, so setting it costs them nothing.
+                         *
+                         * ⚠️ The field is `optional`, so assigning it above MARKS IT PRESENT on the reply.
+                         * That is wanted here: a reply always claims something about the file, so it should
+                         * arrive claiming it — and the console can then echo a present field back verbatim,
+                         * including when the memory was emptied (the sha of "no memory").
                          */
                         MemoryBaseSha = AgentMemory.Sha256Hex(ReadMemory(agentId)),
                     }
