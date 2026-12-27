@@ -34,6 +34,7 @@ namespace ES.LLM.ProxyTests
         public byte[] ResponseBody { get; set; } = Array.Empty<byte>();
         public string ContentType { get; set; } = "application/json";
         public bool Chunked { get; set; }
+        public TimeSpan ResponseDelay { get; set; } = TimeSpan.Zero;
 
         public ImageStubEndpoint(string path = "/v1/images/generations")
         {
@@ -75,6 +76,9 @@ namespace ES.LLM.ProxyTests
 
                 using (StreamReader reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
                     Body = await reader.ReadToEndAsync();
+
+                if (ResponseDelay > TimeSpan.Zero)
+                    await Task.Delay(ResponseDelay);
 
                 context.Response.StatusCode = StatusCode;
                 context.Response.ContentType = ContentType;
@@ -314,6 +318,32 @@ namespace ES.LLM.ProxyTests
         }
 
         [Fact]
+        public void FailedAssetResponseAlso_ObeysTheStreamCeiling()
+        {
+            using (ImageStubEndpoint asset = new ImageStubEndpoint("/failed-large")
+            {
+                StatusCode = 500,
+                ContentType = "text/plain",
+                ResponseBody = new byte[65],
+                Chunked = true
+            })
+            {
+                using (ImageStubEndpoint provider = JsonEndpoint("{\"data\":[{\"url\":\"" + asset.Url + "\"}]}"))
+                {
+                    LLMConnection connection = Connection(provider.Url);
+
+                    Assert.False(Client(connection, ceiling: 64).GenerateImage("p", "image-model", null, 1,
+                        out List<GeneratedImage> images, out string failure));
+
+                    Assert.Empty(images);
+                    Assert.Contains("streamed size 65 bytes", failure);
+                    Assert.Contains("64-byte", failure);
+                    Assert.Equal(1, asset.Calls);
+                }
+            }
+        }
+
+        [Fact]
         public void NonRetryable4xx_ReturnsProviderErrorBodyAndDoesNotRetry()
         {
             const string providerError = "{\"error\":{\"message\":\"prompt was refused by safety policy\",\"code\":\"bad_prompt\"}}";
@@ -366,17 +396,20 @@ namespace ES.LLM.ProxyTests
             // This proves precedence behaviorally rather than merely asserting the constant's value.
             using (ImageStubEndpoint provider = new ImageStubEndpoint())
             {
-                provider.StatusCode = 500;
-                provider.ResponseBody = Array.Empty<byte>();
-                provider.Chunked = true;
+                provider.ResponseDelay = TimeSpan.FromSeconds(5);
+                provider.ResponseBody = Encoding.UTF8.GetBytes("{\"data\":[]}");
 
                 LLMProxyImpl service = ServiceWith(Connection(provider.Url, ("timeout_seconds", "1")));
                 DateTime started = DateTime.UtcNow;
                 GenerateImageReply reply = await service.GenerateImage(
                     new GenerateImageRequest() { Connectionid = "image-test", Prompt = "p", N = 1 }, null);
+                TimeSpan elapsed = DateTime.UtcNow - started;
 
                 Assert.False(reply.Status.Success);
-                Assert.True((DateTime.UtcNow - started) < TimeSpan.FromSeconds(10));
+                string status = Assert.Single(reply.Status.Messages);
+                Assert.Contains("Failed to generate image", status);
+                Assert.True(elapsed >= TimeSpan.FromMilliseconds(700), $"Returned before the override could fire: {elapsed}");
+                Assert.True(elapsed < TimeSpan.FromSeconds(4), $"The one-second override did not win: {elapsed}");
                 Assert.Equal(1, provider.Calls);
                 Assert.Equal(270, ImageClient.DEFAULT_QUERY_TIMEOUT_SECONDS);
                 Assert.Equal(1, ImageClient.DEFAULT_ATTEMPTS);

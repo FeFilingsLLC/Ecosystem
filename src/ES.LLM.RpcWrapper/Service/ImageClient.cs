@@ -23,9 +23,10 @@ namespace ES.LLM.RpcWrapper.Service
         /// <summary>
         /// How long ONE image generation may take. 270 seconds leaves room for a slow local generation
         /// that legitimately takes tens of seconds, instead of cutting it off at chat's 120 seconds and
-        /// starting another expensive generation. The engine waits on this gRPC call, and its run/wall
-        /// deadlines keep ticking, so attempts × timeout + backoff is time the caller cannot interrupt.
-        /// A connection's timeout_seconds override still wins in LLMProxyImpl.
+        /// starting another expensive generation. The engine waits on this gRPC call. Its current step
+        /// deadline credits waiting time back, but its absolute wall cap still applies, so attempts ×
+        /// timeout + backoff remains time the caller cannot interrupt. A connection's timeout_seconds
+        /// override still wins in LLMProxyImpl.
         /// </summary>
         public const int DEFAULT_QUERY_TIMEOUT_SECONDS = 270;
 
@@ -353,46 +354,25 @@ namespace ES.LLM.RpcWrapper.Service
                 // which would bypass the stream ceiling for a lying or absent Content-Length.
                 using (HttpResponseMessage response = _httpClient.GetAsync(target, HttpCompletionOption.ResponseHeadersRead).Result)
                 {
+                    long? declared = response.Content.Headers.ContentLength;
+
+                    // Error bodies are capped too: a failed asset response must not bypass the same
+                    // memory bound merely because its status is not successful.
+                    if (!TryReadCapped(response.Content, declared, out bytes, out failure))
+                    {
+                        Logging.Error($"LLM image URL fetch refused: {failure}");
+                        bytes = null;
+                        return false;
+                    }
+
                     if (!response.IsSuccessStatusCode)
                     {
-                        string errorBody = response.Content.ReadAsStringAsync().Result;
+                        string errorBody = Encoding.UTF8.GetString(bytes);
                         failure = "Provider image URL fetch failed: "
                             + WireFormat.DescribeFailure((int)response.StatusCode, response.ReasonPhrase, errorBody);
                         Logging.Error(failure);
+                        bytes = null;
                         return false;
-                    }
-
-                    long? declared = response.Content.Headers.ContentLength;
-
-                    if (declared.HasValue && declared.Value > _maxImageBytes)
-                    {
-                        failure = SizeRefusal(declared.Value, true);
-                        Logging.Error($"LLM image URL fetch refused: {failure}");
-                        return false;
-                    }
-
-                    using (Stream source = response.Content.ReadAsStreamAsync().Result)
-                    using (MemoryStream destination = declared.HasValue && declared.Value <= int.MaxValue
-                        ? new MemoryStream((int)declared.Value)
-                        : new MemoryStream())
-                    {
-                        byte[] buffer = new byte[COPY_BUFFER_BYTES];
-                        int read;
-
-                        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
-                        {
-                            if (destination.Length + read > _maxImageBytes)
-                            {
-                                long actual = destination.Length + read;
-                                failure = SizeRefusal(actual, false);
-                                Logging.Error($"LLM image URL fetch refused: {failure}");
-                                return false;
-                            }
-
-                            destination.Write(buffer, 0, read);
-                        }
-
-                        bytes = destination.ToArray();
                     }
                 }
 
@@ -404,6 +384,46 @@ namespace ES.LLM.RpcWrapper.Service
                 Logging.Error(failure, exc);
                 bytes = null;
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Read one response body without ever retaining more than the configured ceiling. Content-Length
+        /// is an early refusal only; the read loop is authoritative when the header lies or is absent.
+        /// On refusal no partial buffer is returned, so an oversized body is never silently truncated.
+        /// </summary>
+        bool TryReadCapped(HttpContent content, long? declared, out byte[] bytes, out string failure)
+        {
+            bytes = null;
+            failure = null;
+
+            if (declared.HasValue && declared.Value > _maxImageBytes)
+            {
+                failure = SizeRefusal(declared.Value, true);
+                return false;
+            }
+
+            using (Stream source = content.ReadAsStreamAsync().Result)
+            using (MemoryStream destination = declared.HasValue && declared.Value <= int.MaxValue
+                ? new MemoryStream((int)declared.Value)
+                : new MemoryStream())
+            {
+                byte[] buffer = new byte[COPY_BUFFER_BYTES];
+                int read;
+
+                while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (destination.Length + read > _maxImageBytes)
+                    {
+                        failure = SizeRefusal(destination.Length + read, false);
+                        return false;
+                    }
+
+                    destination.Write(buffer, 0, read);
+                }
+
+                bytes = destination.ToArray();
+                return true;
             }
         }
 
