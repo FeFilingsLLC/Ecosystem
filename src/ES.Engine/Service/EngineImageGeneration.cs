@@ -3,6 +3,7 @@ using ES.Proto.LLM;
 using Fe.LLM.Shared.Interfaces;
 using Fe.Proto.Config;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -62,11 +63,14 @@ namespace ES.Engine.Service
         }
 
         /// <summary>
-        /// Resolve the configured id at call time. The engine catalogue remains authoritative for the client
-        /// address; no URL is accepted from the model or copied onto the agent for this call.
+        /// Resolve the configured connection id at call time. There are TWO id namespaces: the agent stores
+        /// the connection id ON a proxy (normally a GUID), while llmproxys.json catalogues the proxy SERVICES.
+        /// Resolve each service through ProxyClients so its URL remains catalogue-owned, then ask that service
+        /// whether it has the configured connection. No URL or service id is accepted from the model.
         /// </summary>
         public static bool TryResolveClient(Agent agent, string engineFallback, ProxyCatalog catalog,
-            out ILLMProxyClient client, out string connectionId, out string refusal)
+            out ILLMProxyClient client, out string connectionId, out string refusal,
+            Func<LLMConnection, string, ILLMProxyClient> clientFactory = null)
         {
             client = null;
             connectionId = null;
@@ -82,27 +86,30 @@ namespace ES.Engine.Service
                 return false;
             }
 
-            LLMProxyConnection selected = new LLMProxyConnection() { Id = configured };
-            LLMConnection resolved = ProxyClients.Resolve(selected, catalog);
+            clientFactory = clientFactory ?? ProxyClients.ForResolved;
 
-            if (resolved == null)
+            foreach (LLMConnection catalogEntry in catalog?.List() ?? new List<LLMConnection>())
             {
-                refusal = $"Image connection '{configured}' was configured, but this engine does not have that connection. "
-                          + "Choose an existing connection on the agent page or in AGENTIMAGEFALLBACK on the Engine page.";
-                return false;
+                LLMProxyConnection selected = new LLMProxyConnection() { Id = catalogEntry.Id };
+                LLMConnection resolved = ProxyClients.Resolve(selected, catalog);
+                ILLMProxyClient candidate = clientFactory(resolved, selected.Tag);
+
+                if (candidate == null)
+                    continue;
+
+                // GetLLMConnection is the proxy's own authority for this second id namespace. A null means
+                // this service does not have it (or could not answer), so try the next catalogued service.
+                if (candidate.GetLLMConnection(configured) == null)
+                    continue;
+
+                client = candidate;
+                connectionId = configured;
+                return true;
             }
 
-            client = ProxyClients.ForResolved(resolved, selected.Tag);
-            connectionId = configured;
-
-            if (client == null)
-            {
-                refusal = $"Image connection '{configured}' has no usable address in this engine's catalogue.";
-                connectionId = null;
-                return false;
-            }
-
-            return true;
+            refusal = $"Image connection '{configured}' was configured, but this engine does not have that connection. "
+                      + "Choose an existing connection on the agent page or in AGENTIMAGEFALLBACK on the Engine page.";
+            return false;
         }
 
         /// <summary>Read and validate the flat string inputs before any proxy call is made.</summary>

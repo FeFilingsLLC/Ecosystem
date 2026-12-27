@@ -76,35 +76,60 @@ namespace ES.Engine.UnitTests
         [Fact]
         public void The_agent_connection_wins_and_the_engine_setting_is_the_fallback()
         {
-            ProxyCatalog catalog = new ProxyCatalog(_directory);
-            Assert.True(catalog.TryAdd(new LLMConnection { Id = "agent-image", Url = "http://127.0.0.1:1" }, out string error), error);
-            Assert.True(catalog.TryAdd(new LLMConnection { Id = "engine-image", Url = "http://127.0.0.1:2" }, out error), error);
+            ProxyCatalog catalog = Catalog("proxy-one", "proxy-two");
+            FakeProxy one = new FakeProxy();
+            FakeProxy two = new FakeProxy();
+            one.KnownConnections.Add("agent-connection");
+            two.KnownConnections.Add("agent-connection");
+            two.KnownConnections.Add("engine-connection");
+            int calls = 0;
+            Func<LLMConnection, string, ILLMProxyClient> factory = (entry, tag) =>
+            {
+                calls++;
+                return entry.Id == "proxy-one" ? one : two;
+            };
 
-            Agent agent = new Agent { ImageProxyConnectionId = "agent-image" };
-            Assert.True(EngineImageGeneration.TryResolveClient(agent, "engine-image", catalog,
-                out ILLMProxyClient client, out string connectionId, out string refusal), refusal);
-            Assert.NotNull(client);
-            Assert.Equal("agent-image", connectionId);
+            Agent agent = new Agent { ImageProxyConnectionId = "agent-connection" };
+            Assert.True(EngineImageGeneration.TryResolveClient(agent, "engine-connection", catalog,
+                out ILLMProxyClient client, out string connectionId, out string refusal, factory), refusal);
+            Assert.Same(one, client); // the agent's id wins even when both services know it
+            Assert.Equal("agent-connection", connectionId);
+            Assert.Equal(1, calls);
 
             agent.ImageProxyConnectionId = string.Empty;
-            Assert.True(EngineImageGeneration.TryResolveClient(agent, "engine-image", catalog,
-                out client, out connectionId, out refusal), refusal);
-            Assert.NotNull(client);
-            Assert.Equal("engine-image", connectionId);
+            Assert.True(EngineImageGeneration.TryResolveClient(agent, "engine-connection", catalog,
+                out client, out connectionId, out refusal, factory), refusal);
+            Assert.Same(two, client); // one does not know the fallback, so resolution continues at runtime
+            Assert.Equal("engine-connection", connectionId);
+            Assert.Equal(3, calls);
         }
 
         [Fact]
-        public void A_configured_id_missing_from_the_catalogue_is_refused_by_name()
+        public void A_configured_id_missing_from_the_catalogued_proxies_is_refused_by_name()
         {
+            FakeProxy proxy = new FakeProxy();
+            Func<LLMConnection, string, ILLMProxyClient> factory = (entry, tag) => proxy;
+
             bool resolved = EngineImageGeneration.TryResolveClient(
                 new Agent { ImageProxyConnectionId = "missing-image" }, string.Empty,
-                new ProxyCatalog(_directory), out ILLMProxyClient client, out string connectionId, out string refusal);
+                Catalog("proxy-one"), out ILLMProxyClient client, out string connectionId, out string refusal, factory);
 
             Assert.False(resolved);
             Assert.Null(client);
             Assert.Null(connectionId);
             Assert.Contains("missing-image", refusal);
             Assert.Contains("this engine does not have that connection", refusal);
+            Assert.Equal("missing-image", proxy.LastConnectionLookup);
+        }
+
+        private ProxyCatalog Catalog(params string[] ids)
+        {
+            ProxyCatalog catalog = new ProxyCatalog(_directory);
+
+            foreach (string id in ids)
+                Assert.True(catalog.TryAdd(new LLMConnection { Id = id, Url = "http://127.0.0.1:1" }, out string error), error);
+
+            return catalog;
         }
 
         [Theory]
@@ -214,6 +239,8 @@ namespace ES.Engine.UnitTests
             public string Size { get; private set; }
             public int Count { get; private set; }
             public string ConnectionId { get; private set; }
+            public string LastConnectionLookup { get; private set; }
+            public HashSet<string> KnownConnections { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             public GenerateImageReply GenerateImage(string prompt, string size, int n, string imageConnectionId)
             {
@@ -230,7 +257,13 @@ namespace ES.Engine.UnitTests
             public bool AddMCPInfo(string url, string name, IEnumerable<Tool> tools) => throw new NotSupportedException();
             public bool RemoveMCPInfo(string mcpId) => throw new NotSupportedException();
             public bool CallMCP(string mcpId, string mcpToolName, Configuration config, out string output) => throw new NotSupportedException();
-            public LLMConnection GetLLMConnection(string connectionId) => throw new NotSupportedException();
+            public LLMConnection GetLLMConnection(string connectionId)
+            {
+                LastConnectionLookup = connectionId;
+                return KnownConnections.Contains(connectionId)
+                    ? new LLMConnection { Id = connectionId, Url = "http://provider.invalid/v1/images/generations" }
+                    : null;
+            }
             public bool AddLLMConnection(string url, string model, string apiKey, Configuration config) => throw new NotSupportedException();
             public bool RemoveLLMConnection(string connectionId) => throw new NotSupportedException();
             public IList<string> GetLLMConnectionList() => throw new NotSupportedException();
