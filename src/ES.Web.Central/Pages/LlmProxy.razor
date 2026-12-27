@@ -277,7 +277,7 @@
            the same fault `.form-grid` was written for (site.css:1626-1637). Nothing about the flags changes:
            `_draftPricing.Declared` still means "a price is stated", and a typed number still declares it. *@
         <div class="form-grid price-grid">
-            <label class="fg-label has-tip" title="Per TOKEN, in USD, as the provider quotes it. Declared with 0 and 0 means genuinely free. Left undeclared it means nobody said — which must NOT be read as free, or a paid model could be picked ahead of a free one.">Price</label>
+            <label class="lbl has-tip" title="Per TOKEN, in USD, as the provider quotes it. Declared with 0 and 0 means genuinely free. Left undeclared it means nobody said — which must NOT be read as free, or a paid model could be picked ahead of a free one.">Price</label>
             <label class="checkrow" title="Tick to state a price. Unticked = unknown.">
                 <input type="checkbox" @bind="_draftPricing.Declared" />
                 <span>declared</span>

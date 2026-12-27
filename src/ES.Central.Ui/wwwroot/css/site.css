@@ -1712,24 +1712,32 @@ table.grid.compact td:last-child .btn {
 .form-grid .checkrow input { width: 15px; }
 
 /* The Price row of the legacy LLMProxy connection form: caption, its tick, and two numbers (card #35).
-   `.form-grid`'s four tracks are 76px + two `minmax(120px,1fr)`, which put the tick in a stretched column
-   and the two prices on the far side of the panel from the caption they belong to. Fixed tracks here: a
-   caption, a content-sized tick, and the two prices sharing what is left — so the numbers start on the
-   SAME edge for every connection instead of stepping in and out with the label's width. */
-.price-grid { grid-template-columns: 76px max-content minmax(150px, 1fr) minmax(150px, 1fr); }
+   `.form-grid`'s tracks are 76px + two `minmax(120px,1fr)`, sized for another page's short uppercase
+   captions. Here the tracks are: the caption (92px — wide enough for "Price" plus its dotted tooltip
+   underline), the tick at its own content width, and the two prices sharing what is left — so the numbers
+   start on the SAME edge for every connection instead of stepping in and out with the caption's width. */
+.price-grid {
+    grid-template-columns: 92px max-content minmax(150px, 1fr) minmax(150px, 1fr);
+}
 
-/* Tablet: the tick keeps its caption and the two prices share the line beside it. Phone: one control per
-   row, caption above its tick, prices stacked — the same shape `.form-grid` falls back to. */
+/* The caption is a `.lbl` like every other caption in this form — muted 13px, left-aligned — not the
+   uppercase `.fg-label` smaller pages use. The grid only has to place it on the same edge as the ticks
+   below it, so the label keeps its own look. */
+.price-grid > .lbl { align-self: center; }
+
+/* Tablet: the tick keeps its caption and the two prices share the line beside it. */
 @media (max-width: 820px) {
-    .price-grid { grid-template-columns: 76px max-content minmax(0, 1fr); }
+    .price-grid { grid-template-columns: 92px max-content minmax(0, 1fr); }
     .price-grid > input:last-child { grid-column: 2 / -1; }
 }
 
+/* Phone: one track — caption, tick, prompt price, completion price, each on its own line in the order
+   the operator reads them. The tablet rule's `grid-column: 2 / -1` has to be undone here: with one
+   track, line 2 is the END of the grid, and asking for a column starting there creates an implicit
+   second one — the opposite of stacking. */
 @media (max-width: 520px) {
-    /* One track: caption, tick, prompt price, completion price — each on its own line, in that order,
-       which is the order the operator reads them in. */
     .price-grid { grid-template-columns: minmax(0, 1fr); }
-    .price-grid > .fg-label { text-align: left; }
+    .price-grid > input:last-child { grid-column: auto; }
 }
 
 /* The KB ask block: a label column with a control line beside it. Two tracks, not four, because this block
