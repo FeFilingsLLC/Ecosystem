@@ -1,4 +1,4 @@
-﻿using ES.Proto.Agents;
+using ES.Proto.Agents;
 using ES.Proto.Chat;
 using ES.Proto.LLM;
 using Fe.LLM.Shared.Interfaces;
@@ -323,7 +323,6 @@ namespace ES.Engine.Service
                 if (bytes == null || bytes.Length == 0)
                 {
                     report.Add($"Image {number}: the provider returned no image bytes; no file was written.");
-                    result.Success = false;
                     continue;
                 }
 
@@ -337,7 +336,6 @@ namespace ES.Engine.Service
                     string found = string.IsNullOrEmpty(mime) ? "unknown mime" : mime;
                     report.Add($"Image {number}: refused because the bytes sniffed as {found}, not an image "
                                + "a model can be shown; no file was written.");
-                    result.Success = false;
                     continue;
                 }
 
@@ -360,16 +358,16 @@ namespace ES.Engine.Service
                 catch (Exception exc)
                 {
                     report.Add($"Image {number}: could not write the generated image: {exc.Message}");
-                    result.Success = false;
                 }
             }
 
             // Paths and metadata only: image bytes, including their base64 representation, never enter this string.
             result.Output = string.Join(Environment.NewLine, report);
 
-            // Green only when EVERY requested image was written. Images already written stay listed even when the
-            // call fails (they are on disk and the report says where), which is why Success is counted here rather
-            // than carried as a flag flipped inside the loop.
+            // THIS is where Success is decided, and it is derived from the produced count, never accumulated in
+            // the loop: success means every requested image was written. So a partial write reads false while
+            // the files that did land stay in ProducedPaths and in the report above (they are on disk, and the
+            // report says where) — false here never means nothing was produced.
             result.Success = result.ProducedPaths.Count == reply.Images.Count;
 
             return result;

@@ -1,4 +1,4 @@
-﻿using ES.LLM.Shared;
+using ES.LLM.Shared;
 using ES.Proto.Chat;
 using System;
 using System.Collections.Generic;

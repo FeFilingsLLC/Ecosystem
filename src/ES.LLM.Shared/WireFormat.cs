@@ -1,4 +1,4 @@
-﻿using ES.Proto.Chat;
+using ES.Proto.Chat;
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
