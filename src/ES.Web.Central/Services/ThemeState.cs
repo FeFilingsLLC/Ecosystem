@@ -37,6 +37,9 @@ namespace ES.Web.Central.Services
             new ThemeChoice("cobalt", "Cobalt", "Deep cobalt lacquer with cold silver type."),
             new ThemeChoice("xp", "XP", "Pale blue-silver desktop chrome with rounded title bars."),
             new ThemeChoice("dos", "DOS", "Black screen, phosphor green type, scanlines."),
+            new ThemeChoice("masonry", "Masonry", "Rough dry-stone and mortar, warm grey, chiselled edges."),
+            new ThemeChoice("cartoon", "Cartoon", "Flat cel-shaded colour, thick black outlines, hard offset shadows."),
+            new ThemeChoice("christmas", "Christmas", "Pine green and knitted wool, crimson and gold, snow-dusted."),
         };
 
         private readonly object _sync = new object();
