@@ -226,24 +226,62 @@
             <input placeholder="blank = Call behaviour default" @bind="_draftTimeoutSeconds" style="width:14em" />
         </div>
 
+        @* ⚠️ `.checkrow`, NOT `.lbl` (card #35). `.lbl` is the muted 13px caption style and it was dimming the
+           tick's own name, while the bare `<input>` beside it kept the global 160px min-width and stretched
+           the row. Each tick and its name now share ONE label, so the words are the click target. The ticks of
+           a declaration sit in one `.checkline`, so the dependants of "Input declared" cannot wrap away from
+           the tick they answer. The caption stays a separate `.lbl has-tip` — its `title` is the only
+           explanation of the two states, so it stays legible and keeps its dotted underline. *@
         <div class="row">
             <label class="lbl has-tip" title="Off = UNDETERMINED for input and supported parameters: nobody has confirmed what this model accepts or can do. On = the ticks beside it ARE the answer, including all of them empty, which says 'text only'. Output has its own declaration below.">Input declared</label>
-            <input type="checkbox" @bind="_draftCapabilities.Declared" />
-            <label class="lbl" title="Accepts image input. This is what the knowledge base reads when it needs a model to look at a picture — and the estate's own vLLM publishes nothing about itself, so its vision has to be declared here."><input type="checkbox" @bind="_draftCapabilities.Vision" /> vision</label>
-            <label class="lbl" title="Emits a chain of thought. ⚠️ Keep the estate's fallback tiers on a plain chat model: reasoning restores the latency a fallback exists to avoid, and a token cap can make it answer nothing at all."><input type="checkbox" @bind="_draftCapabilities.Reasoning" /> reasoning</label>
-            <label class="lbl" title="Function / tool calling."><input type="checkbox" @bind="_draftCapabilities.Tools" /> tools</label>
-            <label class="lbl" title="Structured output (response_format / a JSON schema)."><input type="checkbox" @bind="_draftCapabilities.JsonSchema" /> json</label>
+            <span class="checkline">
+                <label class="checkrow" title="On = the ticks beside it ARE the answer, including all of them empty, which says 'text only'. Off = undetermined.">
+                    <input type="checkbox" @bind="_draftCapabilities.Declared" />
+                    <span>declared</span>
+                </label>
+                <label class="checkrow" title="Accepts image input. This is what the knowledge base reads when it needs a model to look at a picture — and the estate's own vLLM publishes nothing about itself, so its vision has to be declared here.">
+                    <input type="checkbox" @bind="_draftCapabilities.Vision" />
+                    <span>vision</span>
+                </label>
+                <label class="checkrow" title="Emits a chain of thought. ⚠️ Keep the estate's fallback tiers on a plain chat model: reasoning restores the latency a fallback exists to avoid, and a token cap can make it answer nothing at all.">
+                    <input type="checkbox" @bind="_draftCapabilities.Reasoning" />
+                    <span>reasoning</span>
+                </label>
+                <label class="checkrow" title="Function / tool calling.">
+                    <input type="checkbox" @bind="_draftCapabilities.Tools" />
+                    <span>tools</span>
+                </label>
+                <label class="checkrow" title="Structured output (response_format / a JSON schema).">
+                    <input type="checkbox" @bind="_draftCapabilities.JsonSchema" />
+                    <span>json</span>
+                </label>
+            </span>
         </div>
 
         <div class="row">
             <label class="lbl has-tip" title="Off = output UNKNOWN, not text-only. On = the output tick beside it is the answer: generates images, or text-only output when that tick is empty. Clear both ticks to return output to unknown.">Output declared</label>
-            <input type="checkbox" @bind="_draftCapabilities.OutputDeclared" title="Tick to state what this model emits. Unticked = output unknown." />
-            <label class="lbl" title="RECOGNITION / DISPLAY ONLY: this identifies an image-generation model; nothing selects a connection by capability. Ticking it also declares output. Clear it and Output declared to return output to unknown."><input type="checkbox" @bind="_draftCapabilities.GeneratesImages" /> generates images</label>
+            <span class="checkline">
+                <label class="checkrow" title="Tick to state what this model emits. Unticked = output unknown.">
+                    <input type="checkbox" @bind="_draftCapabilities.OutputDeclared" />
+                    <span>declared</span>
+                </label>
+                <label class="checkrow" title="RECOGNITION / DISPLAY ONLY: this identifies an image-generation model; nothing selects a connection by capability. Ticking it also declares output. Clear it and Output declared to return output to unknown.">
+                    <input type="checkbox" @bind="_draftCapabilities.GeneratesImages" />
+                    <span>generates images</span>
+                </label>
+            </span>
         </div>
 
-        <div class="row">
+        @* ⚠️ A GRID, not a `.row` (card #35). The caption, the tick and the two numbers each get a fixed track:
+           as a flex row, the 160px tick pushed the two price fields to a different edge on every connection —
+           the same fault `.form-grid` was written for (site.css:1626-1637). Nothing about the flags changes:
+           `_draftPricing.Declared` still means "a price is stated", and a typed number still declares it. *@
+        <div class="form-grid price-grid">
             <label class="lbl has-tip" title="Per TOKEN, in USD, as the provider quotes it. Declared with 0 and 0 means genuinely free. Left undeclared it means nobody said — which must NOT be read as free, or a paid model could be picked ahead of a free one.">Price</label>
-            <input type="checkbox" @bind="_draftPricing.Declared" title="Tick to state a price. Unticked = unknown." />
+            <label class="checkrow" title="Tick to state a price. Unticked = unknown.">
+                <input type="checkbox" @bind="_draftPricing.Declared" />
+                <span>declared</span>
+            </label>
             <input placeholder="prompt / token, e.g. 0.000000048" @bind="_draftPromptPrice" />
             <input placeholder="completion / token" @bind="_draftCompletionPrice" />
         </div>

@@ -77,10 +77,21 @@
            filter anything. Its meaning mirrors the legacy console page (ES.Web.Central/Pages/LlmProxy.razor):
            ticking GENERATES IMAGES also declares OUTPUT, and clearing it returns output to UNKNOWN. There is no
            third state and the two bits are never collapsed into one. *@
+        @* ⚠️ `.checkrow`, NOT `.lbl` (card #35). `.lbl` is the muted 13px caption style: it dimmed the tick's
+           own name, and the bare `<input>` kept the global 160px min-width, so the box stretched the row
+           instead of being a tick box. The tick and its name now share ONE label, so the words are the click
+           target, and the state readout sits in the same `.checkline` so it cannot wrap away from the tick it
+           reports on. FIXED LAYOUT ONLY — `_generatesImages` still sets OutputDeclared and clears it back to
+           unknown; the @bind target and the save path are untouched. *@
         <div class="row">
             <span class="lbl has-tip" title="RECOGNITION / DISPLAY ONLY: nothing selects a connection by capability. The flag list says what a model is; which connection an agent uses is chosen by hand on the engine's routing page.">Capability</span>
-            <label class="lbl" title="RECOGNITION / DISPLAY ONLY: tick for a model whose endpoint generates images. Ticking it also DECLARES that its output was answered — exactly as the legacy page does. Clearing it returns the connection's output to unknown, never to 'text-only'."><input type="checkbox" @bind="_generatesImages" /> generates images</label>
-            <span class="muted small">@_outputState</span>
+            <span class="checkline">
+                <label class="checkrow" title="RECOGNITION / DISPLAY ONLY: tick for a model whose endpoint generates images. Ticking it also DECLARES that its output was answered — exactly as the legacy page does. Clearing it returns the connection's output to unknown, never to 'text-only'.">
+                    <input type="checkbox" @bind="_generatesImages" />
+                    <span>generates images</span>
+                </label>
+                <span class="muted small">@_outputState</span>
+            </span>
         </div>
 
         @if (_models.Count > 0)
