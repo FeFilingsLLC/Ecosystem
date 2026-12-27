@@ -99,6 +99,18 @@ namespace ES.Central.Ui
         public int RunWallCapSeconds { get; set; }
         public int MaxConsecutiveFailures { get; set; }
 
+        /// <summary>
+        /// How many BYTES this agent's own memory file may occupy — its OVERRIDE of the engine-level cap.
+        /// ⚠️ 0 means "use the ENGINE-level memory cap setting" (MEMORYMAXBYTES on the Engine page), NEVER
+        /// "no memory": a zero-byte cap is not an instruction the engine has ever meant, and every level of
+        /// it falls back rather than refusing every write.
+        ///
+        /// ⚠️ The unit is BYTES because the ceiling is on the FILE, and because characters and bytes stop
+        /// being the same number the moment a line is non-ASCII. Memory is re-sent as part of the system
+        /// preface on the FIRST call of every run, so this size is a cost paid on every run, not once.
+        /// </summary>
+        public int MemoryMaxBytes { get; set; }
+
         public List<string> DispatchableAgentIds { get; set; } = new();
 
         /// <summary>
@@ -122,6 +134,7 @@ namespace ES.Central.Ui
             RunDeadlineSeconds = RunDeadlineSeconds,
             RunWallCapSeconds = RunWallCapSeconds,
             MaxConsecutiveFailures = MaxConsecutiveFailures,
+            MemoryMaxBytes = MemoryMaxBytes,
             DispatchableAgentIds = (DispatchableAgentIds ?? new List<string>()).ToList(),
             ImageProxyConnectionId = ImageProxyConnectionId ?? string.Empty
         };
@@ -145,6 +158,7 @@ namespace ES.Central.Ui
                 && RunDeadlineSeconds == other.RunDeadlineSeconds
                 && RunWallCapSeconds == other.RunWallCapSeconds
                 && MaxConsecutiveFailures == other.MaxConsecutiveFailures
+                && MemoryMaxBytes == other.MemoryMaxBytes
                 && SamePrompt(SystemPrompt, other.SystemPrompt)
                 && SameChoices(LlmProxy, other.LlmProxy)
                 && SameList(ToolIds, other.ToolIds)

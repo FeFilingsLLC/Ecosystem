@@ -115,6 +115,27 @@ namespace ES.Engine.CenterConsole.Services
                 .ToList();
         }
 
+        /// <summary>
+        /// The memory cap off the wire (a proto uint32) into this form's int, WITHOUT letting an absurd value
+        /// land on a NEGATIVE cap: casting a uint32 above int.MaxValue gives a negative int, and a negative
+        /// cap is not "no limit" to <c>AgentLimits.MemoryMaxBytes</c> — it is a refusal of every write. Values
+        /// above int are clamped to int.MaxValue, which the engine already reads as "effectively no cap".
+        /// </summary>
+        private static int FromWire(uint bytes) => bytes > int.MaxValue ? int.MaxValue : (int)bytes;
+
+        /// <summary>
+        /// And back again. ⚠️ A negative or zero number in the editor must NOT wrap to a huge uint32 (which
+        /// would read as an enormous override instead of "use the engine-level cap"): 0 means exactly that,
+        /// and is sent as 0. Same ceiling as reading, so a save writes back what the last read gave.
+        /// </summary>
+        private static uint ToWire(int bytes)
+        {
+            if (bytes <= 0)
+                return 0u;
+
+            return bytes > int.MaxValue ? (uint)int.MaxValue : (uint)bytes;
+        }
+
         private static void Require(Status status, string what)
         {
             if (status == null)
@@ -135,6 +156,7 @@ namespace ES.Engine.CenterConsole.Services
             RunDeadlineSeconds = agent.RunDeadlineSeconds,
             RunWallCapSeconds = agent.RunWallCapSeconds,
             MaxConsecutiveFailures = agent.MaxConsecutiveFailures,
+            MemoryMaxBytes = FromWire(agent.MemoryMaxBytes),
             SystemPrompt = new AgentPrompt
             {
                 Id = agent.SystemPrompt?.Id ?? string.Empty,
@@ -173,6 +195,7 @@ namespace ES.Engine.CenterConsole.Services
                 RunDeadlineSeconds = agent.RunDeadlineSeconds,
                 RunWallCapSeconds = agent.RunWallCapSeconds,
                 MaxConsecutiveFailures = agent.MaxConsecutiveFailures,
+                MemoryMaxBytes = ToWire(agent.MemoryMaxBytes),
                 ImageProxyConnectionId = agent.ImageProxyConnectionId ?? string.Empty,
                 SystemPrompt = new Prompt
                 {
