@@ -80,6 +80,45 @@ app.MapGet("/files/download", async (string path, HarnessClients clients) =>
     return Results.File(reply.Content.ToByteArray(), "application/octet-stream", reply.Name);
 });
 
+// Viewing a generated image, and deliberately NOT /files/download with a different mood: that route exists so
+// a browser can SAVE a file and serves everything as octet-stream, which an <img> will not render. This one
+// carries the bytes the Images tab's tiles fetch — one request per tile, straight from the browser — and stamps
+// them with the SNIFFED type from the estate's one rule (ES.Proto.ContentTypeSniffer, reached through
+// ES.Central.Ui.GeneratedImages.ImageViewType so the unit tests can call the same decision without referencing
+// this assembly).
+//
+// ⚠️ Two refusals, both in words rather than a broken tile: the engine refusing the path (it only serves files
+// inside its roots), and bytes that are not really an image. There is no octet-stream fallback — labelling a
+// PDF as an image, or hiding a non-image behind a content type that renders as nothing, is worse than saying so.
+app.MapGet("/images/raw", async (string path, HarnessClients clients) =>
+{
+    if (string.IsNullOrWhiteSpace(path))
+        return Results.Text("which image?", "text/plain", Encoding.UTF8, 400);
+
+    FileDownloadReply reply;
+
+    try
+    {
+        reply = await clients.Engine.DownloadFileAsync(new FileRequest() { Path = path });
+    }
+    catch (Exception exc)
+    {
+        return Results.Text(exc.Message, "text/plain", Encoding.UTF8, 502);
+    }
+
+    if (!reply.Status.Success)
+        return Results.Text(string.Join(" ", reply.Status.Messages), "text/plain", Encoding.UTF8, 400);
+
+    byte[] bytes = reply.Content.ToByteArray();
+    string mime = ES.Central.Ui.GeneratedImages.ImageViewType(bytes);
+
+    if (mime == null)
+        return Results.Text($"that file is not an image, so it is not served as one (no image type could be "
+                            + $"sniffed from its bytes)", "text/plain", Encoding.UTF8, 415);
+
+    return Results.Bytes(bytes, mime);
+});
+
 // A skill package is a download for the same reason /files/download is: the browser already knows how to
 // save a file. The zip is assembled by the engine, so the rule about what a package may contain stays in
 // one place; this route only carries the bytes.

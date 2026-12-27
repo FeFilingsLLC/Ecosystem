@@ -1,0 +1,301 @@
+@page "/images"
+@using System.Linq
+@inject ICentralHost Host
+
+<PageTitle>Images — Ecosystem Central</PageTitle>
+
+<ServicePicker Kind="ServiceKind.Engine" Label="Engine" Tip="Which engine this page drives. An engine runs agent threads and executes their tools." />
+
+<h1>Images</h1>
+<p class="lede">
+    The images this engine's <span class="mono">generate_image</span> tool has written, newest first, read
+    straight out of the collection on disk — nothing is re-encoded or resized here, so a thumbnail is the
+    full-size file drawn small. Click a picture to see it at full size. Deleting one moves it to the
+    <b>trash</b>, not off disk: recoverable there. Only paths that came back from the engine's own listing are
+    ever offered.
+</p>
+
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="notice bad">@_error</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_notice))
+{
+    <div class="notice">@_notice</div>
+}
+
+<div class="row">
+    <button class="btn ghost" @onclick="RefreshAsync" disabled="@_busy">Refresh</button>
+    <span class="mono small">@_directory</span>
+</div>
+
+@if (_roots.Count > 0)
+{
+    <div class="row">
+        <span class="small muted">Roots</span>
+        @foreach (var root in _roots)
+        {
+            <span class="pill">@root</span>
+        }
+    </div>
+}
+
+@if (_notOnDevice)
+{
+    @* Not a failure, and not an empty collection: the MAUI host has no file manager wired up yet, so say
+       plainly that this tab is not on the device rather than reporting a broken engine. *@
+    <div class="notice">The device console cannot show generated images yet — reading and deleting files is not
+        wired into the device host. Open this page in the web console to see the collection.</div>
+}
+else if (!_loaded)
+{
+    @if (_busy)
+    {
+        <div class="notice">Looking for the engine's @GeneratedImages.DirectoryName directory…</div>
+    }
+    else
+    {
+        <div class="notice bad">@_error</div>
+    }
+}
+else if (_entries.Count == 0)
+{
+    @* ABSENT IS AN EMPTY STATE, NOT AN ERROR. An engine that has never generated anything has no
+       generated-images directory under its roots, and that is an ordinary answer rather than a failure. *@
+    <div class="notice">
+        The engine has no @GeneratedImages.DirectoryName directory under its roots yet — nothing has been
+        generated here. The directory appears the first time <span class="mono">generate_image</span> writes.
+    </div>
+}
+else
+{
+    @if (_truncated)
+    {
+        <div class="notice">
+            Showing @_entries.Count of @_total images. The rest are on disk — the listing is cut to keep this
+            page drawable, so what is below is only PART OF THE COLLECTION.
+        </div>
+    }
+
+    <div class="image-grid">
+        @foreach (var entry in _entries)
+        {
+            <div class="image-tile">
+                @* One request per tile, taken by the BROWSER straight off the viewer route: no base64 blob
+                   through the circuit, and the route decides the content type from the bytes it fetches. A
+                   blocked row (a symbolic link) is listed and drawn, and nothing is fetched from it. *@
+                @if (entry.Blocked)
+                {
+                    <div class="image-missing">
+                        <span class="pill bad">link</span>
+                        <div class="muted small">@entry.BlockedReason</div>
+                    </div>
+                }
+                else
+                {
+                    <a href="@RawHref(entry)" target="_blank" rel="noreferrer" title="Open at full size">
+                        @* The same URL as the link, deliberately: ONE fetch per image instead of two endpoints,
+                           and no server-side thumbnailing (generated images are written byte-for-byte on
+                           purpose). The CSS box scales it down. *@
+                        <img class="image-thumb" src="@RawHref(entry)" alt="@entry.Name" loading="lazy" />
+                    </a>
+                }
+
+                <div class="mono small">@entry.Name</div>
+                <div class="small muted">@SizeLabel(entry) · @entry.Modified</div>
+
+                <div class="row">
+                    @* Two steps, as Files.razor does it: a destructive button that acts on one click is a
+                       button that acts by accident. The second step says where the file goes. *@
+                    @if (_pendingDelete == entry.Path)
+                    {
+                        <button class="btn danger small" @onclick="() => DeleteAsync(entry)" disabled="@_busy">
+                            Move to trash
+                        </button>
+                        <button class="btn ghost small" @onclick="() => _pendingDelete = null">Keep</button>
+                    }
+                    else
+                    {
+                        <button class="btn ghost small" @onclick="() => _pendingDelete = entry.Path" disabled="@_busy">
+                            Delete
+                        </button>
+                    }
+                </div>
+
+                @if (_pendingDelete == entry.Path)
+                {
+                    <div class="small muted">
+                        This moves <span class="mono">@entry.Name</span> to the engine's trash, where it can be
+                        recovered. Nothing is erased.
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    List<FileRow> _entries = new();
+    List<string> _roots = new();
+
+    string _directory = string.Empty;
+    string _error;
+    string _notice;
+    string _pendingDelete;
+
+    bool _busy;
+    bool _loaded;
+
+    /// <summary>The device host says "later" for the file verbs; that is a plain state, not an error.</summary>
+    bool _notOnDevice;
+
+    bool _truncated;
+    int _total;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    /// <summary>Re-list. An image deleted off disk while the grid was open is a normal case.</summary>
+    Task RefreshAsync() => LoadAsync();
+
+    /// <summary>
+    /// Find the collection WITHOUT being told twice: ask the engine for its roots — its own first listing
+    /// carries them, exactly as Files.razor takes them (Files.razor:212-213) — then look for
+    /// `<root>/generated-images` under those roots. No root is hardcoded and no path is built from anything a
+    /// person typed.
+    ///
+    /// ⚠️ WHICH root holds the directory is decided by asking rather than assuming: generate_image writes into
+    /// the FIRST terminal root today, but a listing is the only honest answer about what exists now.
+    /// </summary>
+    async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+        _notice = null;
+        _pendingDelete = null;
+
+        try
+        {
+            if (_roots.Count == 0)
+                _roots = await RootsAsync();
+
+            // The directory either holds a collection or is not there yet, and BOTH are answers rather than
+            // failures — so the page is loaded either way and says which of the two it is looking at.
+            await LoadCollectionAsync();
+            _loaded = true;
+        }
+        catch (Exception exc)
+        {
+            if (GeneratedImages.IsNotWiredYet(exc))
+            {
+                // DeviceCentralHost.cs:403-405 throws NotSupportedException for ListDirectoryAsync and
+                // DeleteFileAsync ("… is not wired into the device host yet"). That is a capability this page
+                // does not have ON THE DEVICE — nothing about the engine failed — so it gets its own sentence
+                // instead of Files.razor's generic "the engine could not be asked".
+                _notOnDevice = true;
+                _loaded = false;
+            }
+            else
+            {
+                _error = $"The engine could not be asked: {exc.Message}";
+                _loaded = false;
+            }
+        }
+
+        _busy = false;
+    }
+
+    /// <summary>
+    /// The roots the ENGINE reports, taken from its own first listing. Nothing a person typed is used to build
+    /// a path from these.
+    /// </summary>
+    async Task<List<string>> RootsAsync()
+    {
+        FileListing probe = await Host.ListDirectoryAsync(string.Empty);
+
+        return probe?.Roots == null ? new List<string>() : probe.Roots.ToList();
+    }
+
+    /// <summary>
+    /// Read `<root>/generated-images`, whichever root actually has one. A root whose listing comes back refused
+    /// (not there, unreadable) is skipped and the next root is asked, so one missing directory under one root
+    /// never hides a collection another root holds. Nothing throws when none is found: that is the empty state.
+    /// </summary>
+    async Task LoadCollectionAsync()
+    {
+        foreach (string candidate in GeneratedImages.CandidateDirectories(_roots))
+        {
+            FileListing found = await Host.ListDirectoryAsync(candidate);
+
+            if (!found.Ok)
+                continue;
+
+            _directory = string.IsNullOrWhiteSpace(found.Path) ? candidate : found.Path;
+            _entries = GeneratedImages.NewestFirst(found.Entries);
+            _truncated = found.Truncated;
+            _total = found.Total;
+
+            return;
+        }
+
+        // Nowhere under any root: an engine that has generated nothing yet. Empty, not broken.
+        _directory = string.Empty;
+        _entries = new List<FileRow>();
+        _truncated = false;
+        _total = 0;
+    }
+
+    /// <summary>
+    /// Move one image to the trash — through <see cref="ICentralHost.DeleteFileAsync"/> and nothing else, so
+    /// the ONE rule about which paths exist stays in the engine and this page never deletes bytes itself.
+    /// </summary>
+    async Task DeleteAsync(FileRow entry)
+    {
+        _busy = true;
+        _error = null;
+        _notice = null;
+
+        string deleted = null;
+
+        try
+        {
+            FileOpResult result = await Host.DeleteFileAsync(entry.Path);
+
+            if (!result.Ok)
+            {
+                _error = result.Message;
+
+                return;
+            }
+
+            deleted = $"{entry.Name}: {result.Message}. It is in the trash, not erased — restore it from there "
+                      + "if this was a mistake.";
+        }
+        catch (Exception exc)
+        {
+            _error = $"That delete failed: {exc.Message}";
+
+            return;
+        }
+        finally
+        {
+            _busy = false;
+            _pendingDelete = null;
+        }
+
+        // Re-listed BEFORE the notice: a reload clears the banner, so a confirmation printed before it would
+        // never be seen.
+        await LoadAsync();
+
+        _notice = deleted;
+    }
+
+    /// <summary>
+    /// The viewer route, mirroring the way Files.razor builds /files/download hrefs (Files.razor:350): a plain
+    /// link carrying the engine's OWN path, so the browser fetches each tile once and the rule about which
+    /// paths exist stays in the engine (it refuses anything outside its roots).
+    /// </summary>
+    static string RawHref(FileRow entry) => "/images/raw?path=" + Uri.EscapeDataString(entry.Path);
+
+    static string SizeLabel(FileRow entry) => entry.Blocked ? "—" : GeneratedImages.SizeLabel(entry.Size);
+}
