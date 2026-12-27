@@ -141,7 +141,15 @@ namespace ES.Web.Central.Harness
                     deadline: deadline));
 
                 if (reply.Status?.Success == true && reply.Connection != null)
-                    models.Add(new ProxyModelRow(reply.Connection.Id, reply.Connection.Model));
+                {
+                    // The image picker names a CONNECTION, so its output answer must come from that same
+                    // connection rather than from the catalogue service's fallback row.
+                    models.Add(new ProxyModelRow(
+                        reply.Connection.Id,
+                        reply.Connection.Model,
+                        reply.Connection.Capabilities?.OutputDeclared ?? false,
+                        reply.Connection.Capabilities?.GeneratesImages ?? false));
+                }
             }
 
             return models;
