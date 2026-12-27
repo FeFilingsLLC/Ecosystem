@@ -176,6 +176,74 @@ namespace ES.Engine.UnitTests
         static Agent Clock(int deadline, int cap) =>
             new Agent() { Id = "test", Name = "Test", RunDeadlineSeconds = deadline, RunWallCapSeconds = cap };
 
+        #region The memory cap
+
+        // ⚠️ THREE levels, most specific first: the agent's own field, then the engine setting, then the
+        // literal default. Tested here because the resolver is pure and engine-free — an over-cap case
+        // cannot be reached by running the product without arranging a full memory file first.
+
+        static Agent WithMemoryCap(uint bytes) => new Agent() { Id = "test", Name = "Test", MemoryMaxBytes = bytes };
+
+        [Fact]
+        public void An_agents_own_memory_cap_wins_over_the_engines()
+        {
+            // Level one. An agent that asks for more (or less) than the roster gets its own number: the
+            // class of work decides, not a single figure for everybody.
+            Assert.Equal(8192, AgentLimits.MemoryMaxBytes(WithMemoryCap(8192), 4096));
+            Assert.Equal(512, AgentLimits.MemoryMaxBytes(WithMemoryCap(512), 4096));
+        }
+
+        [Fact]
+        public void An_agent_that_says_nothing_gets_the_engines_memory_cap()
+        {
+            // Level two. 0 means "no override", so an agent needs no entry to keep the behaviour it had.
+            Assert.Equal(4096, AgentLimits.MemoryMaxBytes(WithMemoryCap(0), 4096));
+            Assert.Equal(20000, AgentLimits.MemoryMaxBytes(WithMemoryCap(0), 20000));
+        }
+
+        [Fact]
+        public void With_no_agent_and_no_setting_the_literal_default_bounds_it()
+        {
+            // Level three. No agent and no setting is still a bounded file, not an unbounded one.
+            Assert.Equal(AgentLimits.DEFAULT_MEMORY_MAX_BYTES, AgentLimits.MemoryMaxBytes(null, 0));
+            Assert.Equal(4096, AgentLimits.DEFAULT_MEMORY_MAX_BYTES);
+
+            // …and an agent with no override and a nonsense engine value lands on the same default.
+            Assert.Equal(AgentLimits.DEFAULT_MEMORY_MAX_BYTES, AgentLimits.MemoryMaxBytes(WithMemoryCap(0), 0));
+            Assert.Equal(AgentLimits.DEFAULT_MEMORY_MAX_BYTES, AgentLimits.MemoryMaxBytes(WithMemoryCap(0), -1));
+        }
+
+        [Fact]
+        public void A_nonsense_memory_cap_falls_back_rather_than_becoming_a_zero_byte_cap()
+        {
+            // ⚠️ A cap of 0 would refuse every write, and read as "the engine cannot hold its memory"
+            // rather than as a blank field. Same discipline as the step ceilings.
+            Assert.Equal(4096, AgentLimits.ClampMemoryMaxBytes(0));
+            Assert.Equal(4096, AgentLimits.ClampMemoryMaxBytes(-1));
+            Assert.Equal(4096, AgentLimits.ClampMemoryMaxBytes(long.MinValue));
+        }
+
+        [Fact]
+        public void An_absurd_memory_cap_is_clamped_and_never_cast_into_a_negative_cap()
+        {
+            // ⚠️ The proto field is a uint32 and the engine holds ints, so casting a value above
+            // int.MaxValue lands on a NEGATIVE number — which would then fall through every "<= 0"
+            // fallback and refuse every write. Clamping keeps the override meaning "effectively no cap",
+            // which is what the person who typed 4000000000 meant.
+            Assert.Equal(int.MaxValue, AgentLimits.ClampMemoryMaxBytes(4000000000));
+            Assert.Equal(int.MaxValue, AgentLimits.ClampMemoryMaxBytes(uint.MaxValue));
+            Assert.Equal(int.MaxValue, AgentLimits.ClampMemoryMaxBytes(long.MaxValue));
+
+            // …and through the resolver, where the cast would have happened.
+            Assert.Equal(int.MaxValue, AgentLimits.MemoryMaxBytes(WithMemoryCap(uint.MaxValue), 4096));
+
+            // Nothing on this path is ever negative.
+            foreach (uint absurd in new uint[] { uint.MaxValue, 2147483648, 4000000000 })
+                Assert.True(AgentLimits.MemoryMaxBytes(WithMemoryCap(absurd), 4096) > 0);
+        }
+
+        #endregion
+
         [Fact]
         public void An_agent_that_says_nothing_gets_the_engines_wall_clock()
         {
