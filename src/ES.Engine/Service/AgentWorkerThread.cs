@@ -852,11 +852,11 @@ namespace ES.Engine.Service
                     // empty image: a model that answers without the file it was handed produces a confident
                     // wrong answer, which is the worst outcome available here.
                     //
-                    // ⚠️ KNOWN GAP, recorded so it is not rediscovered as a mystery: the SUMMARISER's primer
-                    // is not resolved. That is harmless today because an attachment rides the ASK, which
-                    // compaction keeps out of the middle — but the moment a tool can return a part mid-run
-                    // (reading an image, producing one), a middle message will carry one and the summariser
-                    // would send an empty image. Resolve the primer at the same time as that lands.
+                    // ✅ The gap once recorded here is CLOSED. A tool CAN now return a part mid-run — generate_image
+                    // attaches what it made — so a MIDDLE message really does carry one. BuildSummaryPrimer carries
+                    // those references onto its user message and SummariseAsync resolves them with this very call
+                    // immediately before the summariser is asked (same policy, same refusal on an unreadable file),
+                    // or replaces them with a plain-text marker when the SUMMARISER's own connection cannot see.
                     List<string> attachmentErrors = EngineAttachments.ResolveAll(
                         wire, ESEngineImpl.ImageMaxBytesSetting());
 
@@ -980,8 +980,11 @@ namespace ES.Engine.Service
 
                     if (EngineTerminator.HasToolCall(nativeTurn))
                     {
+                        // The CHAT connection rides along because that is the connection whose capability decides
+                        // whether this agent may be shown what it made — and it can change mid-run when a proxy
+                        // candidate fails over, so it is read at the call site, not cached.
                         NativeCallOutcome outcome =
-                            await AnswerNativeToolCallsAsync(history, nativeTurn, proxy, tools, token).ConfigureAwait(false);
+                            await AnswerNativeToolCallsAsync(history, nativeTurn, proxy, tools, connectionId, token).ConfigureAwait(false);
 
                         if (outcome.Successes > 0)
                         {
@@ -1630,6 +1633,85 @@ namespace ES.Engine.Service
             return engineValue;
         }
 
+        /// <summary>The outcome of a capability question about one connection.</summary>
+        private sealed class VisionCheck
+        {
+            /// <summary>True only when the connection DECLARED that it accepts image input.</summary>
+            public bool CanSee { get; set; }
+
+            /// <summary>The plain sentence saying why not — shown to the agent and to whoever reads the session.</summary>
+            public string Reason { get; set; }
+        }
+
+        /// <summary>
+        /// Does this connection declare that it can SEE an image?
+        ///
+        /// Read off the PROXY, which is the authority for what a connection is, exactly as the context window is
+        /// (<see cref="WindowFromProxy"/> above). Never guessed from the model's name.
+        ///
+        /// ⚠️ THREE STATES, because proto3 cannot tell `false` from "nobody said". Declared-blind and
+        /// UNDETERMINED are different facts and owe different sentences, so they are reported differently here:
+        /// absence is never read as "cannot see" (the distinction ES.KB's KbVisionDescriber draws), and it is
+        /// never assumed away either — an undeclared connection is not handed an image we cannot promise the
+        /// backend will accept, but nobody is told the model is blind when nothing was ever recorded about it.
+        ///
+        /// Null-safe and warn-don't-throw like WindowFromProxy: a proxy that will not answer a capability
+        /// question is not worth failing a run over, it is worth logging and continuing without the picture.
+        /// </summary>
+        private static VisionCheck CheckVision(ILLMProxyClient proxy, string connectionId)
+        {
+            string id = string.IsNullOrWhiteSpace(connectionId) ? "(none)" : connectionId;
+
+            try
+            {
+                LLMConnection connection = proxy?.GetLLMConnection(connectionId);
+
+                if (connection == null)
+                    return new VisionCheck()
+                    {
+                        CanSee = false,
+                        Reason = $"this engine could not read connection [{id}] from the LLM proxy, so nothing is "
+                                 + "known about what it accepts"
+                    };
+
+                Capabilities capabilities = connection.Capabilities;
+
+                // THE GATE: declared AND vision. Anything less leaves it closed.
+                if (capabilities != null && capabilities.Declared && capabilities.Vision)
+                    return new VisionCheck() { CanSee = true, Reason = string.Empty };
+
+                if (capabilities != null && capabilities.Declared)
+                    return new VisionCheck()
+                    {
+                        CanSee = false,
+                        Reason = $"the LLM connection [{id}] ({connection.Model ?? "?"}) DECLARES NO VISION "
+                                 + "capability, so it cannot take an image"
+                    };
+
+                // UNDETERMINED: the connection answered but published nothing about itself. Saying "cannot see"
+                // would be a claim we have no evidence for.
+                return new VisionCheck()
+                {
+                    CanSee = false,
+                    Reason = $"nothing has been declared about the capabilities of the LLM connection [{id}] ("
+                             + $"{connection.Model ?? "?"}), so whether it takes image input is UNKNOWN rather "
+                             + "than known to be no — undeclared is not the same as cannot-see, and the engine "
+                             + "will not send an image it cannot promise will be accepted"
+                };
+            }
+            catch (Exception exc)
+            {
+                Logging.Warn($"Failed to read the vision capability from the LLM proxy for connection [{connectionId}]", exc);
+
+                return new VisionCheck()
+                {
+                    CanSee = false,
+                    Reason = $"reading the capabilities of connection [{id}] failed ({exc.Message}), so nothing is "
+                             + "known about what it accepts"
+                };
+            }
+        }
+
         /// <summary>
         /// The middle, flattened into one readable transcript for the summariser.
         ///
@@ -1642,9 +1724,21 @@ namespace ES.Engine.Service
         /// Learned from a live run: with the raw messages as the primer, the local model replied with a tool
         /// call on every attempt from step 8 onwards.
         /// </summary>
-        private static ChatHistory BuildSummaryPrimer(List<ChatMessage> middle)
+        /// <param name="middle">The messages being summarised.</param>
+        /// <param name="images">
+        /// Their image references, copied out in order. The CALLER decides what becomes of them, because only the
+        /// summariser's OWN connection knows whether it can see (SummariseAsync) — references onto the brief when
+        /// it can, plain-text markers when it cannot.
+        /// </param>
+        private static ChatHistory BuildSummaryPrimer(List<ChatMessage> middle, out List<ContentPart> images)
         {
             System.Text.StringBuilder transcript = new System.Text.StringBuilder();
+
+            // ⚠️ COPIES of the references, never the live parts: the middle belongs to the conversation and its
+            // parts are resolved-and-cleared once per model call. Copying keeps this method free of side effects
+            // on the history it was handed, and lets the caller decide — from the SUMMARISER's own capability —
+            // whether those references travel as parts at all or as plain-text markers.
+            images = new List<ContentPart>();
 
             foreach (ChatMessage message in middle)
             {
@@ -1657,6 +1751,23 @@ namespace ES.Engine.Service
 
                 if (!string.IsNullOrWhiteSpace(message.Content))
                     transcript.Append(message.Content.Trim());
+
+                // ✅ THE PRIMER'S HALF OF THE IMAGE GAP. Flattening content alone meant a picture made or read
+                // mid-run reached the summariser as NOTHING — a brief written from no account of the picture,
+                // which is worse than being told so. Every image part in these messages is therefore carried out
+                // structurally, and the transcript gets a line naming the file either way so a reader of the log
+                // can see what was there.
+                foreach (ContentPart part in message.Parts)
+                {
+                    if (part == null || !string.Equals(part.Type, "image", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    images.Add(part);
+
+                    transcript.Append("\n[image attached: ")
+                              .Append(string.IsNullOrWhiteSpace(part.Path) ? "(no file)" : part.Path)
+                              .Append("]\n");
+                }
 
                 if (message.ToolCalls != null)
                 {
@@ -1675,9 +1786,11 @@ namespace ES.Engine.Service
                 transcript.Append("\n\n");
             }
 
+            ChatMessage brief = new ChatMessage() { Role = "user", Content = transcript.ToString() };
+
             ChatHistory primer = new ChatHistory() { Id = Guid.NewGuid().ToString() };
 
-            primer.Messages.Add(new ChatMessage() { Role = "user", Content = transcript.ToString() });
+            primer.Messages.Add(brief);
 
             return primer;
         }
@@ -1715,18 +1828,37 @@ namespace ES.Engine.Service
                 }
             }
 
-            ChatHistory primer = BuildSummaryPrimer(middle);
+            ChatHistory primer = BuildSummaryPrimer(middle, out List<ContentPart> images);
+
+            // ✅ The other half of the image gap: the brief now carries what the middle messages hold about
+            // pictures, and this is where that becomes a decision rather than an accident. Made against the
+            // SUMMARISER's own connection — which may NOT be the agent's (see `summarise model` above), so
+            // reading the agent's capability would answer the wrong question entirely.
+            if (images.Count > 0)
+                await ApplyImagesToPrimerAsync(primer, images, proxy, summaryConnection).ConfigureAwait(false);
 
             try
             {
-                ChatReply reply = await Task.Run(
-                    () => proxy.Chat(primer, summaryConnection, new Prompt()
-                    {
-                        Text = EngineContext.BuildSummaryInstruction(targetPercent, window),
-                        Tag = "Summarise",
-                        Id = Guid.NewGuid().ToString()
-                    }),
-                    token).ConfigureAwait(false);
+                ChatReply reply;
+
+                try
+                {
+                    reply = await Task.Run(
+                        () => proxy.Chat(primer, summaryConnection, new Prompt()
+                        {
+                            Text = EngineContext.BuildSummaryInstruction(targetPercent, window),
+                            Tag = "Summarise",
+                            Id = Guid.NewGuid().ToString()
+                        }),
+                        token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    // The bytes have done their work: a brief holding base64 megabytes is a record nobody wanted,
+                    // and the session drags records around. Cleared whether the call succeeded or threw — the same
+                    // rule the step path applies to its wire.
+                    AgentWorkerThread.StripPrimerBytes(primer);
+                }
 
                 if (reply == null || reply.Status == null || !reply.Status.Success || reply.ChatResponse == null)
                 {
@@ -1763,6 +1895,72 @@ namespace ES.Engine.Service
 
                 return string.Empty;
             }
+        }
+
+        /// <summary>
+        /// Put the middle messages' images on the brief — or say plainly that they are there and cannot be seen.
+        ///
+        /// ⚠️ BOTH OUTCOMES ARE LOUD. Never an empty part, never a silently dropped image: a summariser given
+        /// nothing about a picture it is holding invents one, and a summariser handed a reference that cannot be
+        /// read gets the SAME refusal the step path applies — same helper, same policy, same sentence about a
+        /// file that moved or vanished — because a brief is written from what arrives or from the transcript alone.
+        /// </summary>
+        private async Task ApplyImagesToPrimerAsync(ChatHistory primer, List<ContentPart> images,
+            ILLMProxyClient proxy, string summaryConnection)
+        {
+            VisionCheck vision = CheckVision(proxy, summaryConnection);
+
+            if (!vision.CanSee)
+            {
+                // Plain-text markers and NO part: "[image attached: <path> — you cannot see it]". A part travelling
+                // to a backend that refuses image input is worse than a sentence naming the file.
+                System.Text.StringBuilder markers = new System.Text.StringBuilder();
+
+                foreach (ContentPart part in images)
+                {
+                    markers.Append("\n[image attached: ")
+                           .Append(string.IsNullOrWhiteSpace(part.Path) ? "(no file)" : part.Path)
+                           .Append(" \u2014 you cannot see it: ")
+                           .Append(vision.Reason)
+                           .Append(']');
+                }
+
+                primer.Messages[0].Content += markers.ToString();
+
+                await ReportAsync($"{images.Count} image(s) in the conversation being summarised are described by "
+                                  + $"path instead of sent as pictures: {vision.Reason}.",
+                                  string.Empty, string.Empty, false).ConfigureAwait(false);
+
+                return;
+            }
+
+            primer.Messages[0].Parts.AddRange(images);
+
+            // Resolved HERE, immediately before the summariser call, through the same helper every other
+            // attachment goes through — and cleared right after, in the caller's finally. A failure refuses the
+            // PICTURE rather than sending it missing; the transcript keeps its "[image attached: …]" line either
+            // way, so the brief is still told something true.
+            List<string> errors = EngineAttachments.ResolveAll(primer, ESEngineImpl.ImageMaxBytesSetting());
+
+            if (errors.Count > 0)
+            {
+                // Whatever did resolve is stripped too: half-resolved is still bytes nobody asked to keep.
+                StripPrimerBytes(primer);
+
+                await ReportAsync("An image in the conversation being summarised could not be read, so the brief "
+                                  + "is written from the transcript alone: " + string.Join(" ", errors),
+                                  string.Empty, string.Empty, false).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Clear the resolved bytes from a primer, leaving the references intact — the same in-place rule
+        /// WireFormat.StripPartBytes documents for the step path. Kept as a named seam so both call sites read
+        /// the same and a test can watch it happen.
+        /// </summary>
+        internal static int StripPrimerBytes(ChatHistory primer)
+        {
+            return ES.LLM.Shared.WireFormat.StripPartBytes(primer);
         }
 
         /// <summary>
@@ -1902,9 +2100,16 @@ namespace ES.Engine.Service
             return tools;
         }
 
-        private bool ExecuteToolCall(ILLMProxyClient proxy, Dictionary<string, ToolBinding> tools, string toolName, Configuration inputs, CancellationToken token, out string output)
+        /// <param name="producedPaths">
+        /// The images a generate_image call wrote, STRUCTURALLY (EngineImageGeneration.ImageRunResult). Empty for
+        /// every other tool: generate_image is the only channel that produces an image, so it is the only one the
+        /// loop has to be able to show the agent afterwards. Never re-parsed from <paramref name="output"/>.
+        /// </param>
+        private bool ExecuteToolCall(ILLMProxyClient proxy, Dictionary<string, ToolBinding> tools, string toolName,
+            Configuration inputs, CancellationToken token, out string output, out List<string> producedPaths)
         {
             output = string.Empty;
+            producedPaths = new List<string>();
 
             ToolBinding binding;
 
@@ -1936,10 +2141,11 @@ namespace ES.Engine.Service
                                 out ILLMProxyClient imageProxy, out string imageConnectionId, out output))
                             return false;
 
-                        return ExecuteLocalTool(imageProxy, toolName, inputs, token, out output, imageConnectionId);
+                        return ExecuteLocalTool(imageProxy, toolName, inputs, token, out output, out producedPaths,
+                                                imageConnectionId);
                     }
 
-                    return ExecuteLocalTool(proxy, toolName, inputs, token, out output);
+                    return ExecuteLocalTool(proxy, toolName, inputs, token, out output, out producedPaths);
                 }
 
                 return proxy.CallMCP(binding.McpId, toolName, inputs ?? new Configuration(), out output);
@@ -1985,9 +2191,14 @@ namespace ES.Engine.Service
         /// is the same observation it always was.
         /// </summary>
         private async Task<NativeCallOutcome> AnswerNativeToolCallsAsync(ChatHistory history, ChatMessage turn,
-            ILLMProxyClient proxy, Dictionary<string, ToolBinding> tools, CancellationToken token)
+            ILLMProxyClient proxy, Dictionary<string, ToolBinding> tools, string connectionId, CancellationToken token)
         {
             NativeCallOutcome outcome = new NativeCallOutcome();
+
+            // What this turn's generate_image calls wrote, collected as it is written and attached only AFTER
+            // every role="tool" result of the turn has been appended (AttachGeneratedImagesAsync explains why an
+            // image rides a follow-up USER TURN and never the tool result itself).
+            List<string> producedImagePaths = new List<string>();
 
             foreach (ToolCall call in turn.ToolCalls)
             {
@@ -2015,7 +2226,11 @@ namespace ES.Engine.Service
 
                 if (EngineToolDefinition.TryParseArguments(arguments, out inputs, out parseError))
                 {
-                    ok = ExecuteToolCall(proxy, tools, name, inputs, token, out output);
+                    List<string> produced;
+
+                    ok = ExecuteToolCall(proxy, tools, name, inputs, token, out output, out produced);
+
+                    producedImagePaths.AddRange(produced);
                 }
                 else
                 {
@@ -2074,7 +2289,80 @@ namespace ES.Engine.Service
                 });
             }
 
+            // ⚠️ Only now: after EVERY role="tool" message of this turn is in the history. A tool call must be
+            // answered before anything else joins the history, or the backend refuses the history we hand back.
+            await AttachGeneratedImagesAsync(history, producedImagePaths, proxy, connectionId).ConfigureAwait(false);
+
             return outcome;
+        }
+
+        /// <summary>
+        /// Let the agent SEE what it just generated — on the next turn, not inside this one.
+        ///
+        /// ⚠️ THE SHAPE IS DELIBERATE, AND IT IS NOT "put a part on the tool message". Two reasons:
+        ///
+        ///   * WireFormat.ToOpenAIBody rewrites `content` into an OpenAI CONTENT ARRAY for every message carrying
+        ///     parts whatever its role, and `role="tool"` with array content is REFUSED by OpenAI-compatible
+        ///     backends. ToOpenAIBody now throws NotSupportedException on exactly that shape, so it cannot come
+        ///     back silently.
+        ///   * A follow-up user turn carrying the parts is precisely what a person attaching a file produces — the
+        ///     shape the engine already handles (`ask.Parts`, earlier in this file), so there is nothing new for
+        ///     any model in the estate to learn.
+        ///
+        /// ⚠️ GATED ON DECLARED VISION (CheckVision). When the gate is closed the agent is told PLAINLY that it
+        /// cannot look at what it made, and WHICH of the two reasons applies. The FILE is written either way —
+        /// card #30's path-returning behaviour is untouched; only looking back is refused.
+        /// </summary>
+        private async Task AttachGeneratedImagesAsync(ChatHistory history, List<string> paths,
+            ILLMProxyClient proxy, string connectionId)
+        {
+            if (paths == null || paths.Count == 0)
+                return;
+
+            VisionCheck vision = CheckVision(proxy, connectionId);
+
+            string what = paths.Count == 1 ? $"an image" : $"{paths.Count} images";
+
+            if (!vision.CanSee)
+            {
+                // ⚠️ Plain text, honest about WHICH question went unanswered, and never an empty part or silence:
+                // an agent that assumes it saw the picture describes a picture that was never shown to it.
+                history.Messages.Add(new ChatMessage()
+                {
+                    Role = "user",
+                    Content = $"You generated {what}, but you cannot look at it on this run: {vision.Reason}. "
+                              + "The file(s) are on disk and their paths are in the tool result above — work from "
+                              + "that, or ask the owner to declare this connection's capabilities."
+                });
+
+                await ReportAsync($"Generated {what} are on disk, but this connection declares no usable vision so "
+                                  + $"they are NOT attached: {vision.Reason}",
+                                  string.Empty, string.Empty, false).ConfigureAwait(false);
+
+                Logging.Info($"generate_image produced {paths.Count} image(s) but showing them was refused: "
+                             + vision.Reason);
+
+                return;
+            }
+
+            ChatMessage followUp = new ChatMessage()
+            {
+                Role = "user",
+                Content = paths.Count == 1
+                    ? "The image you just generated is attached below."
+                    : $"The {paths.Count} images you just generated are attached below."
+            };
+
+            // REFERENCES ONLY — EngineImageGeneration.BuildParts sets type/path/mime and leaves the bytes out. They
+            // are resolved into bytes for the NEXT model call by the same EngineAttachments.ResolveAll the rest of
+            // the run uses, and cleared straight after, so this session keeps a reference and not megabytes.
+            followUp.Parts.AddRange(EngineImageGeneration.BuildParts(paths));
+
+            history.Messages.Add(followUp);
+
+            await ReportAsync($"Attached {paths.Count} generated image(s) to this conversation so the model can see "
+                              + "what it produced.",
+                              string.Empty, string.Empty, true).ConfigureAwait(false);
         }
 
         #region Skills
@@ -2609,18 +2897,38 @@ namespace ES.Engine.Service
         /// </summary>
         private bool ExecuteLocalTool(string toolName, Configuration inputs, CancellationToken token, out string output)
         {
-            return ExecuteLocalTool(null, toolName, inputs, token, out output);
+            List<string> produced;
+
+            return ExecuteLocalTool(null, toolName, inputs, token, out output, out produced);
         }
 
         /// <summary>
         /// Run a local tool with the client its call requires. For generate_image this is the resolved IMAGE
         /// client and connection id, never the chat proxy supplied for MCP calls.
         /// </summary>
+        /// ⚠️ <paramref name="producedPaths"/> is filled ONLY by generate_image, and only with images that exist
+        /// on disk now. Nothing else changes because of it: card #30's behaviour — the path returned in the text
+        /// the model reads — stands exactly as it was, because WRITING the file is not gated on vision. Showing
+        /// it back is.
+        /// </summary>
         private bool ExecuteLocalTool(ILLMProxyClient client, string toolName, Configuration inputs,
-            CancellationToken token, out string output, string imageConnectionId = null)
+            CancellationToken token, out string output, out List<string> producedPaths, string imageConnectionId = null)
         {
+            producedPaths = new List<string>();
+
             if (string.Equals(toolName, GENERATE_IMAGE_TOOL, StringComparison.OrdinalIgnoreCase))
-                return EngineImageGeneration.Run(client, imageConnectionId, inputs, out output);
+            {
+                EngineImageGeneration.ImageRunResult result =
+                    EngineImageGeneration.RunResult(client, imageConnectionId, inputs);
+
+                // Every image written stays listed even when the CALL failed — a partial write is still on disk
+                // and the report says where it is. Success decides whether they are attached.
+                producedPaths.AddRange(result.ProducedPaths);
+
+                output = result.Output;
+
+                return result.Success;
+            }
 
             if (string.Equals(toolName, LOAD_SKILL_TOOL, StringComparison.OrdinalIgnoreCase))
                 return LoadSkill(inputs, out output);
