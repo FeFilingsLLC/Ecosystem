@@ -447,16 +447,24 @@ namespace ES.Engine.Service
                 // The memory is a FILE the owner keeps, not a field of the roster: stored here it would
                 // have two homes and drift. Take it off the definition before it is stored, and put it
                 // back on the reply so the console's draft keeps what was just saved.
-                if (!WriteMemory(agentId, newAgentDefinition.Memory))
+                //
+                // ⚠️ The ceiling is resolved HERE and passed in, because the definition being saved holds
+                // the agent's own override and the engine holds the setting — this is the one place that
+                // has both, and the write itself must not go looking for policy. The refusal is passed
+                // back through so the owner sees the SIZES rather than "could not be written", which sends
+                // them to the wrong fix.
+                if (!WriteMemory(agentId, newAgentDefinition.Memory,
+                                 AgentLimits.MemoryMaxBytes(newAgentDefinition, MemoryMaxBytesSetting()),
+                                 out string memoryRefusal))
                 {
-                    Logging.Warn($"Refused a memory write for agent [{agentId}]: that is not a plain agent id.");
+                    Logging.Warn($"Refused a memory write for agent [{agentId}]: {memoryRefusal}");
 
                     return new AgentResponse()
                     {
                         Status = new FPC.Status()
                         {
                             Success = false,
-                            Messages = { $"The agent was not saved: its memory could not be written for id [{agentId}]" }
+                            Messages = { $"The agent was not saved: {memoryRefusal}" }
                         }
                     };
                 }

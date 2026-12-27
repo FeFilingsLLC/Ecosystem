@@ -172,6 +172,32 @@ namespace ES.Engine.Service
         public const string GENERATE_IMAGE_TOOL = EngineImageGeneration.TOOL_NAME;
 
         /// <summary>
+        /// Writing the agent's OWN memory file.
+        ///
+        /// ⚠️ A TOOL, not a skill, because it is an ACT: it changes what every future run of this agent
+        /// believes, and the rules around it (whose file, how big, when it takes effect) have to live where
+        /// the model cannot step around them.
+        ///
+        /// ⚠️ It writes the CALLER's OWN memory only — the id is the run's agent (<c>_agent.Id</c>), never a
+        /// model-supplied argument. A tool that took an agent id would be a way for a model to rewrite
+        /// another agent's memory, which is a different grant entirely, and one it would be asked to supply
+        /// correctly on every call.
+        ///
+        /// ⚠️ Wholesale replacement, not an append: the text handed in IS the whole file. An append is a
+        /// different tool with a different failure (it cannot correct what it already wrote), and a memory
+        /// the agent cannot rewrite is a memory that only ever grows.
+        ///
+        /// ⚠️ AND THE TIMING IS NOT CHANGED BY IT. Memory sits at the BEGINNING of the chat history, and
+        /// inference boxes continue a conversation on a longest-common-prefix match against their prompt
+        /// cache: changing the beginning of the history costs a full re-prefill of everything after it. A
+        /// tool that reloaded memory mid-run would therefore be paying a whole re-prefill on every call to
+        /// keep the current run in step with a file the run will not read again anyway. So a write takes
+        /// effect at the START of a FUTURE run and this thread keeps the memory it began with — which the
+        /// tool says out loud rather than leaving the model to discover.
+        /// </summary>
+        public const string WRITE_MEMORY_TOOL = EngineMemory.TOOL_NAME;
+
+        /// <summary>
         /// How long one skill script may run before it is killed. Overridable with
         /// the SKILLSCRIPTTIMEOUTSECONDS config value.
         /// </summary>
@@ -2483,6 +2509,38 @@ namespace ES.Engine.Service
             // agent's image field, then the engine setting, chooses it at execution time.
             local[GENERATE_IMAGE_TOOL] = EngineImageGeneration.Binding();
 
+            // ⚠️ The cap is NOT baked into this description. It is built ONCE, with no agent in scope, so a
+            // number here would be a second source of truth that goes stale the moment an agent overrides
+            // the engine setting — and the refusal names the real numbers per call instead. This text says
+            // only that the size is capped in BYTES and that the refusal says how big.
+            local[WRITE_MEMORY_TOOL] = new ToolBinding()
+            {
+                McpId = LOCAL_TOOL_HOST,
+                Tool = new Tool()
+                {
+                    Id = WRITE_MEMORY_TOOL,
+                    Name = WRITE_MEMORY_TOOL,
+                    Description = "Replace your OWN memory file wholesale: the text you pass becomes the "
+                                  + "entire file, and anything not in it is gone. There is no agent id "
+                                  + "argument — it is always your own memory, and never another agent's. "
+                                  + "It takes effect at the START of a FUTURE run: this thread keeps the "
+                                  + "memory it began with, and changing the memory mid-run would cost a full "
+                                  + "re-prefill of the history it sits at the front of. The size is capped "
+                                  + "in BYTES per agent (the engine's memory cap setting, or the agent's own "
+                                  + "override) and a write over the cap is refused WHOLE — never trimmed — "
+                                  + "with the refusal naming the current size, the attempted size and the "
+                                  + "cap. Passing empty text deletes the file. The owner can see and edit "
+                                  + "the same file, and their edit WINS.",
+                    Inputs = new Configuration()
+                    {
+                        Pairs =
+                        {
+                            new ConfigPair() { Key = EngineMemory.TEXT_PARAM, Value = "the WHOLE new memory, replacing what is there; empty deletes the file" }
+                        }
+                    }
+                }
+            };
+
             // Always built, even for an agent with no terminal granted: the console offers
             // ticks from this same table, and a tool that does not exist here cannot be
             // granted to anyone. WHO may use it is decided by the agent's tool list.
@@ -2819,17 +2877,19 @@ namespace ES.Engine.Service
         /// An EMPTY tool list means all of them, which is what every agent had before this
         /// existed, so nothing changes for an agent nobody has ticked.
         ///
-        /// ⚠️ With nine deliberate exceptions: <see cref="RUN_COMMAND_TOOL"/>,
+        /// ⚠️ With TEN deliberate exceptions: <see cref="RUN_COMMAND_TOOL"/>,
         /// <see cref="RUN_ON_HOST_TOOL"/>, <see cref="PATCH_ON_HOST_TOOL"/>,
         /// <see cref="DISPATCH_AGENT_TOOL"/>, <see cref="WAIT_TOOL"/>, <see cref="GENERATE_IMAGE_TOOL"/>,
-        /// <see cref="EngineFiles.READ_GRANT"/>, <see cref="EngineFiles.EDIT_GRANT"/> and
-        /// <see cref="EngineTerminal.MAIN_PUSH_GRANT"/> are NOT granted by that default. A shell is not like the
+        /// <see cref="WRITE_MEMORY_TOOL"/>, <see cref="EngineFiles.READ_GRANT"/>,
+        /// <see cref="EngineFiles.EDIT_GRANT"/> and <see cref="EngineTerminal.MAIN_PUSH_GRANT"/> are NOT
+        /// granted by that default. A shell is not like the
         /// other tools — "all of them" would hand one to every agent on the engine, including the ones
         /// that only read mail — and a shell *on the rest of the estate*, the power to rewrite a file on
         /// it, the power to start another agent and spend its run slot, the power to sit on the clock (or
-        /// read another agent's run) and wait, the power to generate images, the power to write inside the
+        /// read another agent's run) and wait, the power to generate images, the power to write what every
+        /// future run of an agent BELIEVES, the power to write inside the
         /// workspace, or **the power to publish to production by pushing a deploys branch** are that same
-        /// decision one level up. All nine have to be ticked explicitly, and that is the only way any of
+        /// decision one level up. All ten have to be ticked explicitly, and that is the only way any of
         /// them is granted.
         /// (`MAIN_PUSH_GRANT` is a permission rather than a tool — nothing in the table answers to it —
         /// which is why it is resolved here and read by the terminal.)
@@ -2851,6 +2911,7 @@ namespace ES.Engine.Service
             bool dispatchGranted = allowed.Contains(DISPATCH_AGENT_TOOL);
             bool waitGranted = allowed.Contains(WAIT_TOOL);
             bool imageGranted = allowed.Contains(GENERATE_IMAGE_TOOL);
+            bool memoryGranted = allowed.Contains(WRITE_MEMORY_TOOL);
 
             // A GRANT rather than a tool: nothing in the table above answers to this id, but it decides
             // whether the terminal's branch rule refuses this agent's push to main.
@@ -2868,6 +2929,7 @@ namespace ES.Engine.Service
                 bool dispatch = string.Equals(pair.Key, DISPATCH_AGENT_TOOL, StringComparison.OrdinalIgnoreCase);
                 bool wait = string.Equals(pair.Key, WAIT_TOOL, StringComparison.OrdinalIgnoreCase);
                 bool image = string.Equals(pair.Key, GENERATE_IMAGE_TOOL, StringComparison.OrdinalIgnoreCase);
+                bool memory = string.Equals(pair.Key, WRITE_MEMORY_TOOL, StringComparison.OrdinalIgnoreCase);
 
                 // Reading and editing are two grants over four tools: an agent that should look at code is
                 // not thereby an agent that should rewrite it.
@@ -2883,6 +2945,7 @@ namespace ES.Engine.Service
                                : dispatch ? dispatchGranted
                                : wait ? waitGranted
                                : image ? imageGranted
+                               : memory ? memoryGranted
                                : reads ? fileReadGranted
                                : edits ? fileEditGranted
                                : grantAll || allowed.Contains(pair.Key);
@@ -2933,6 +2996,14 @@ namespace ES.Engine.Service
 
                 return result.Success;
             }
+
+            // ⚠️ The cap is resolved from THIS run's agent plus the engine setting, here and not inside
+            // EngineMemory: the worker holds the agent, the engine holds the setting, and the write itself
+            // must not go looking for policy. The write is the engine's own WriteMemory, so the tool and
+            // the owner's save cannot drift into two write paths with two caps.
+            if (string.Equals(toolName, WRITE_MEMORY_TOOL, StringComparison.OrdinalIgnoreCase))
+                return EngineMemory.Run(_agent?.Id, inputs,
+                    AgentLimits.MemoryMaxBytes(_agent, ESEngineImpl.MemoryMaxBytesSetting()), out output);
 
             if (string.Equals(toolName, LOAD_SKILL_TOOL, StringComparison.OrdinalIgnoreCase))
                 return LoadSkill(inputs, out output);
