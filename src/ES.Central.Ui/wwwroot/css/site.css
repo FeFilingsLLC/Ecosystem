@@ -585,6 +585,21 @@ td.detail { background: var(--panel-2); }
     white-space: nowrap;
 }
 
+/* A declaration and the ticks that belong to it, on one line that wraps as a UNIT (card #35).
+   The LLMProxy forms put a property caption in front of one tick and, beside that tick, the ones that
+   only mean anything while the first is on ("Input declared" → vision / reasoning / tools / json).
+   Left as loose siblings of the row, a wrap could land a dependant on the next line away from the tick
+   it answers, so the group is ONE flex item: it moves below the caption whole, and min-width:0 lets its
+   own ticks wrap inside the group rather than pushing the row wide.
+   NOT white-space:nowrap — five named ticks do not fit a phone and have to wrap themselves. */
+.checkline {
+    display: flex;
+    align-items: center;
+    gap: 6px 14px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
 .notice {
     background: var(--panel-2);
     border: 1px solid var(--border);
@@ -1689,6 +1704,33 @@ table.grid.compact td:last-child .btn {
 /* Inside an inline row the inputs size to their content: the 100% rule above is for ONE control filling a
    track, and inside a flex row it stretched the first input over the whole line and pushed the rest down. */
 .form-grid .fg-inline input { width: auto; }
+
+/* A tick box inside a grid row is still a tick box (card #35). `.form-grid input` (width:100%) and
+   `.fg-inline input` (width:auto) both outrank `.checkrow input`, so a tick in the Price row would take
+   the whole track or the browser's own 13px and sit a different size from a tick in a plain `.row`.
+   Same specificity, later in the file — that is what makes it win. */
+.form-grid .checkrow input { width: 15px; }
+
+/* The Price row of the legacy LLMProxy connection form: caption, its tick, and two numbers (card #35).
+   `.form-grid`'s four tracks are 76px + two `minmax(120px,1fr)`, which put the tick in a stretched column
+   and the two prices on the far side of the panel from the caption they belong to. Fixed tracks here: a
+   caption, a content-sized tick, and the two prices sharing what is left — so the numbers start on the
+   SAME edge for every connection instead of stepping in and out with the label's width. */
+.price-grid { grid-template-columns: 76px max-content minmax(150px, 1fr) minmax(150px, 1fr); }
+
+/* Tablet: the tick keeps its caption and the two prices share the line beside it. Phone: one control per
+   row, caption above its tick, prices stacked — the same shape `.form-grid` falls back to. */
+@media (max-width: 820px) {
+    .price-grid { grid-template-columns: 76px max-content minmax(0, 1fr); }
+    .price-grid > input:last-child { grid-column: 2 / -1; }
+}
+
+@media (max-width: 520px) {
+    /* One track: caption, tick, prompt price, completion price — each on its own line, in that order,
+       which is the order the operator reads them in. */
+    .price-grid { grid-template-columns: minmax(0, 1fr); }
+    .price-grid > .fg-label { text-align: left; }
+}
 
 /* The KB ask block: a label column with a control line beside it. Two tracks, not four, because this block
    has one control per row and the actions belong at the end of the line, not in a track of their own — with
