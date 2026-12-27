@@ -112,8 +112,14 @@ namespace ES.Web.Central.Harness
 
             Require(reply?.Status, "list the provider's models");
 
-            return reply?.Models?.Select(m => new RemoteModelRow(m.Id, m.Contextwindow)).ToList()
-                   ?? new List<RemoteModelRow>();
+            // ⚠️ CARRY THE CAPABILITIES (card #32). This line used to keep only the id and the window, so the
+            // capability answer the probe collected (RemoteModelProbe sets Declared/Vision/Tools/JsonSchema/
+            // Reasoning/OutputDeclared/GeneratesImages) died here and the console could not tell an image model
+            // from a chat one. A null answer stays null: silence is UNDETERMINED, not "no".
+            return reply?.Models?.Select(m => new RemoteModelRow(m.Id, m.Contextwindow)
+            {
+                Capabilities = ProxyCapabilitiesMapper.FromProto(m.Capabilities)
+            }).ToList() ?? new List<RemoteModelRow>();
         }
 
         public async Task<int> RefreshContextWindowAsync(string id)
