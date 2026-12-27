@@ -53,6 +53,22 @@ namespace ES.Engine.Service
             return value > 0 ? value : EngineContext.DEFAULT_IMAGE_MAX_BYTES;
         }
 
+        /// <summary>
+        /// How large an agent's MEMORY FILE may be as a FILE, before a write is refused.
+        ///
+        /// ⚠️ Same shape as the image cap, and the same reason for the fallback: a value of 0, blank or
+        /// nonsense falls back to the literal default rather than becoming a ZERO-BYTE cap — which would
+        /// refuse every write and read as a memory the engine cannot hold rather than a typo in a config
+        /// field.
+        /// </summary>
+        internal static int MemoryMaxBytesSetting()
+        {
+            int value = ParseSetting(ConfigurationValue(EngineContext.MEMORY_MAX_SETTING, string.Empty),
+                                     EngineContext.DEFAULT_MEMORY_MAX_BYTES);
+
+            return value > 0 ? value : EngineContext.DEFAULT_MEMORY_MAX_BYTES;
+        }
+
         static int ParseSetting(string value, int fallback) =>
             int.TryParse((value ?? string.Empty).Trim(), out int parsed) ? parsed : fallback;
 

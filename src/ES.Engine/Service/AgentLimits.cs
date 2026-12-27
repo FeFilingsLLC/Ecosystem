@@ -62,6 +62,66 @@ namespace ES.Engine.Service
         }
 
         /// <summary>
+        /// How many BYTES an agent's memory file may occupy when the agent says nothing.
+        ///
+        /// ⚠️ The THIRD level of three, and the last one: the agent's own <c>MemoryMaxBytes</c> field, then
+        /// the ENGINE-level setting the caller hands in, then this literal. Memory is re-sent in full on the
+        /// first call of every run, so the size of this file is a cost paid on every run rather than once —
+        /// which is why the ceiling exists at all, and why it is counted in BYTES: characters and bytes stop
+        /// being the same number the moment a line is non-ASCII.
+        /// </summary>
+        public const int DEFAULT_MEMORY_MAX_BYTES = 4096;
+
+        /// <summary>
+        /// How large this agent's memory file may be, in bytes — resolved in three levels, most specific
+        /// first:
+        ///
+        ///   1. the AGENT's own <c>MemoryMaxBytes</c>, when it says one (> 0);
+        ///   2. otherwise the ENGINE-level setting the caller hands in, when that is > 0;
+        ///   3. otherwise <see cref="DEFAULT_MEMORY_MAX_BYTES"/>, so a run with no agent and no setting is
+        ///      still bounded rather than unbounded.
+        ///
+        /// ⚠️ Nonsense falls back at every level rather than becoming a ZERO-BYTE cap: a 0 or a negative
+        /// value is a blank config field, not an instruction to refuse every write, and a cap of 0 reads as
+        /// "the engine cannot hold its memory" rather than as a typo.
+        ///
+        /// ⚠️ A value above <see cref="int.MaxValue"/> is CLAMPED rather than cast. The proto field is a
+        /// uint32 and this engine holds ints, so a cast of a huge value would land on a NEGATIVE cap — which
+        /// would then fall through the "<= 0" fallbacks and refuse everything, for the second time. Clamping
+        /// keeps an absurd override meaning "effectively no cap", which is what the person who typed it
+        /// meant, instead of "no memory at all".
+        ///
+        /// Pure and engine-free like the rest of this file: a ceiling is a rule about a value, and a rule
+        /// that can only be exercised by running a model is a rule that will not be tested.
+        /// </summary>
+        /// <param name="agent">The agent, or null — which simply skips level one.</param>
+        /// <param name="engineDefault">The engine-level setting resolved by the caller (0 means "not set").</param>
+        public static int MemoryMaxBytes(Agent agent, int engineDefault)
+        {
+            if (agent != null && agent.MemoryMaxBytes > 0)
+                return ClampMemoryMaxBytes(agent.MemoryMaxBytes);
+
+            if (engineDefault > 0)
+                return ClampMemoryMaxBytes(engineDefault);
+
+            return DEFAULT_MEMORY_MAX_BYTES;
+        }
+
+        /// <summary>
+        /// A uint32 memory cap made into an int that cannot be a negative cap.
+        ///
+        /// ⚠️ The clamp is the whole point: casting a uint32 above int.MaxValue lands on a negative int, and
+        /// a negative cap falls through every "<= 0" fallback below it into a refusal of every write.
+        /// </summary>
+        public static int ClampMemoryMaxBytes(long value)
+        {
+            if (value <= 0)
+                return DEFAULT_MEMORY_MAX_BYTES;
+
+            return value > int.MaxValue ? int.MaxValue : (int)value;
+        }
+
+        /// <summary>
         /// How long one run of this agent may take: its own number when it has one, otherwise the engine's.
         ///
         /// ⚠️ 0/absent means the engine's value, so an agent that says nothing behaves exactly as it always has.
