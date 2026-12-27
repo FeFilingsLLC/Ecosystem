@@ -826,10 +826,17 @@ namespace ES.LLM.RpcWrapper.Service
         {
             try
             {
+                // ⚠️ Card #28: an image connection gets no probe. Its window was never a real question — the
+                // derived models list answers with a number that means nothing for a model that emits images
+                // — so nothing is asked, and Contextwindow holds only what the console typed (0 when it typed
+                // nothing, which already means "not told"). The console's import button reaches the store
+                // through this same handler, which is why an imported image model is gated too.
+                bool imageConnection = ModelProbeEligibility.Declines(request.Capabilities, request.Url);
+
                 // The model's own API is asked what its window is, so nobody has to remember a number and a
                 // model swap cannot leave a stale one behind. 0 means the endpoint did not say, and the manual
                 // value (if the console set one) stands.
-                long detected = ContextWindowProbe.Detect(request.Url, request.Apikey, request.Model);
+                long detected = imageConnection ? 0 : ContextWindowProbe.Detect(request.Url, request.Apikey, request.Model);
 
                 LLMConnection newConn = new LLMConnection()
                 {
@@ -1121,6 +1128,23 @@ namespace ES.LLM.RpcWrapper.Service
 
                 LLMConnection connection = _llmConnectionCache[request.Connectionid];
 
+                // ⚠️ Card #28: refuse BEFORE asking. The probe derives sibling URLs from this address, reads
+                // whatever catalogue answers and SUCCEEDS with a context window for an image model — a
+                // successful lie the engine would then measure every run against. Nothing is stored, and the
+                // connection comes back attached so the console can refresh what it shows.
+                if (ModelProbeEligibility.Declines(connection.Capabilities, connection.Url))
+                {
+                    return Task.FromResult(new LLMConnectionReply
+                    {
+                        Status = new FPC.Status()
+                        {
+                            Success = false,
+                            Messages = { ModelProbeEligibility.NotApplicable("A context window") }
+                        },
+                        Connection = connection
+                    });
+                }
+
                 long detected = ContextWindowProbe.Detect(connection.Url, connection.Apikey, connection.Model);
 
                 if (detected <= 0)
@@ -1243,6 +1267,20 @@ namespace ES.LLM.RpcWrapper.Service
 
             try
             {
+                // ⚠️ Card #28: an image endpoint declines the listing before any HTTP happens. There is NO
+                // connection record on this path — RemoteModelsRequest carries url + apikey only — so the
+                // decision is taken from the URL alone (ModelProbeEligibility.IsImageEndpoint): the only
+                // signal available, and weaker evidence than a capability record. A console that normalises
+                // the pasted address into a chat URL first hides that form from us entirely; closing that gap
+                // needs a field on the request, which is reported on card #28 rather than added here.
+                if (ModelProbeEligibility.Declines(null, request.Url))
+                {
+                    reply.Status.Success = false;
+                    reply.Status.Messages.Add(ModelProbeEligibility.NotApplicable("The provider's model list"));
+
+                    return Task.FromResult(reply);
+                }
+
                 string source;
                 string error;
 

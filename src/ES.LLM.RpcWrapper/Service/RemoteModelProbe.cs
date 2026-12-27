@@ -21,6 +21,11 @@ namespace ES.LLM.RpcWrapper.Service
     /// "text-only output" and "free" are answers, and a silent provider did not give one. The
     /// difference decides whether a consumer may act on it at all.
     ///
+    /// ⚠️ Card #28: callers decline before calling this for an address that names an IMAGE endpoint. A
+    /// listing derived from a chat address still answers for such an endpoint, and "N models offered" would
+    /// then read as though those models could be imported as chat connections. List itself stays unaware of
+    /// capabilities — the decision belongs to the caller, where the connection record lives.
+    ///
     /// A regex reader rather than a parser, for the same reason as ContextWindowProbe: this
     /// assembly is netstandard2.0 with no JSON library, and the shapes differ per provider anyway.
     /// The one structural job — cutting the response into per-model objects — is done by walking
