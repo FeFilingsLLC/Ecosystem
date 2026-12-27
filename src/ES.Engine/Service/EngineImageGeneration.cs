@@ -176,17 +176,6 @@ namespace ES.Engine.Service
                 return false;
             }
 
-            GenerateImageReply reply = imageClient.GenerateImage(prompt, size, count, connectionId);
-
-            if (reply?.Status == null || !reply.Status.Success)
-            {
-                output = "Image generation failed"
-                    + (reply?.Status == null || reply.Status.Messages.Count == 0
-                        ? "."
-                        : ": " + string.Join("; ", reply.Status.Messages));
-                return false;
-            }
-
             string requestedDirectory = directory;
 
             if (requestedDirectory == null)
@@ -206,6 +195,18 @@ namespace ES.Engine.Service
             if (!ResolveDirectory(requestedDirectory, out string resolvedDirectory, out refusal))
             {
                 output = refusal;
+                return false;
+            }
+
+            // Refuse an unusable destination BEFORE spending a provider generation on bytes we cannot keep.
+            GenerateImageReply reply = imageClient.GenerateImage(prompt, size, count, connectionId);
+
+            if (reply?.Status == null || !reply.Status.Success)
+            {
+                output = "Image generation failed"
+                    + (reply?.Status == null || reply.Status.Messages.Count == 0
+                        ? "."
+                        : ": " + string.Join("; ", reply.Status.Messages));
                 return false;
             }
 

@@ -317,6 +317,7 @@ namespace ES.Engine.UnitTests
             Assert.False(EngineImageGeneration.Run(image, "image-connection", Inputs(("prompt", "a fox")),
                 outside, out string output));
             Assert.Contains("outside", output);
+            Assert.Null(image.Prompt); // a refused destination must not spend a provider generation
             Assert.False(Directory.Exists(outside));
             Assert.Empty(Directory.GetFiles(_directory));
         }
