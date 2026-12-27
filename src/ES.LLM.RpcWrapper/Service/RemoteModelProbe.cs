@@ -16,9 +16,10 @@ namespace ES.LLM.RpcWrapper.Service
     /// not comparable: an OpenAI-compatible `/v1/models` names its models and says nothing about
     /// what they can do; OpenRouter adds `input_modalities`, `supported_parameters` and `pricing`;
     /// vLLM adds `max_model_len`; Ollama's `/api/ps` adds `context_length` but only for models it
-    /// currently has loaded. So `Capabilities.Declared` and `Pricing.Declared` are FALSE when the
-    /// provider was silent — "cannot see" and "free" are answers, and a silent provider did not
-    /// give one. The difference decides whether a consumer may act on it at all.
+    /// currently has loaded. So `Capabilities.Declared`, `Capabilities.OutputDeclared` and
+    /// `Pricing.Declared` are FALSE when the provider was silent about that side — "cannot see",
+    /// "text-only output" and "free" are answers, and a silent provider did not give one. The
+    /// difference decides whether a consumer may act on it at all.
     ///
     /// A regex reader rather than a parser, for the same reason as ContextWindowProbe: this
     /// assembly is netstandard2.0 with no JSON library, and the shapes differ per provider anyway.
@@ -253,22 +254,42 @@ namespace ES.LLM.RpcWrapper.Service
             Capabilities capabilities = new Capabilities() { Declared = false };
 
             // Modality: OpenRouter's `input_modalities: ["text","image"]`, or its older single
-            // `modality: "text+image->text"`. Anything that says "image" can see.
+            // `modality: "text+image->text"`. In the arrow form only the LEFT side is input: an
+            // output-only "image" must not turn a text-only model into a vision model.
             string modalities = First(obj, "\"input_modalities\"\\s*:\\s*\\[([^\\]]*)\\]");
+            string modality = First(obj, "\"modality\"\\s*:\\s*\"([^\"]*)\"");
 
             if (modalities != null)
             {
                 capabilities.Declared = true;
                 capabilities.Vision = Contains(modalities, "image");
             }
-            else
+            else if (modality != null)
             {
-                string modality = First(obj, "\"modality\"\\s*:\\s*\"([^\"]*)\"");
+                capabilities.Declared = true;
 
-                if (modality != null)
+                int arrow = modality.IndexOf("->", StringComparison.Ordinal);
+                capabilities.Vision = Contains(arrow >= 0 ? modality.Substring(0, arrow) : modality, "image");
+            }
+
+            // Output has its OWN answer bit. An output-only image model leaves the shared input
+            // Declared false, and a provider silent about output leaves OutputDeclared false rather
+            // than turning silence into a definite "no".
+            string outputs = First(obj, "\"output_modalities\"\\s*:\\s*\\[([^\\]]*)\\]");
+
+            if (outputs != null)
+            {
+                capabilities.OutputDeclared = true;
+                capabilities.GeneratesImages = Contains(outputs, "image");
+            }
+            else if (modality != null)
+            {
+                int arrow = modality.IndexOf("->", StringComparison.Ordinal);
+
+                if (arrow >= 0)
                 {
-                    capabilities.Declared = true;
-                    capabilities.Vision = Contains(modality, "image");
+                    capabilities.OutputDeclared = true;
+                    capabilities.GeneratesImages = Contains(modality.Substring(arrow + 2), "image");
                 }
             }
 

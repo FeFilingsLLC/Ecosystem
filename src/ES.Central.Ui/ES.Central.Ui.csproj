@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
 
   <PropertyGroup>
-    <!-- The pages, and nothing that knows how to reach a service. Both hosts (the web console and the MAUI
-         app) reference this; the transport lives in the host, behind ICentralHost. -->
+    <!-- The pages and their shared contract mapping, but nothing that knows how to reach a service. Both hosts
+         (the web console and the MAUI app) reference this; the transport lives in the host, behind ICentralHost. -->
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -24,6 +24,11 @@
     <!-- Markdown rendering for the places a MODEL wrote the words. The pipeline runs with raw HTML disabled;
          see MarkdownText for why that is not optional. -->
     <PackageReference Include="Markdig" Version="0.37.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The shared host mapping needs the contract type; transport still lives in each host. -->
+    <ProjectReference Include="..\ES.Proto\ES.Proto.csproj" />
   </ItemGroup>
 
 </Project>
