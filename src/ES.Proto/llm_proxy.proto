@@ -80,6 +80,14 @@ service LLMRPC {
 	// The reply carries BYTES, not a provider URL, by owner decision: the proxy fetches any returned URL
 	// with the connection's own auth, headers and query options, so callers receive the image itself and
 	// an authenticated provider URL does not leak into another trust domain.
+	//
+	// ⚠️ THIS RPC DOES NOT CHECK THAT THE NAMED CONNECTION IS AN IMAGE MODEL. It calls whatever endpoint
+	// the connection's URL names, so pointing it at a chat connection posts an image body to a chat URL
+	// and fails as a confusing provider error. Telling the two apart is what `Capabilities.generates_images`
+	// — with its own `output_declared` bit — exists FOR, and that flag is for RECOGNITION and DISPLAY
+	// only: by owner decision the connection is chosen PER AGENT, never picked by a capability flag,
+	// because the estate has already paid once for a model chosen by a flag rather than by a person.
+	// See `Capabilities` below for the two declaration bits and why they are separate.
 	rpc GenerateImage (GenerateImageRequest) returns (GenerateImageReply);
 }
 
@@ -221,8 +229,18 @@ message Capabilities {
 	bool reasoning = 3;    // emits a chain of thought
 	bool tools = 4;        // function calling
 	bool json_schema = 5;  // structured output / response_format
-	bool generates_images = 6;  // emits images; meaningful only when output_declared is true
-	bool output_declared = 7;   // provider or operator answered what this model emits
+	// emits images; meaningful only when output_declared is true
+	//
+	// ⚠️ THIS IS A LABEL, NOT A SELECTOR. It tells a person (the console's Proxy Servers page) and any
+	// future guard which connections are image models, so that `GenerateImage` — which calls whatever
+	// endpoint the connection's URL names and does NOT check this flag — can be pointed at the right
+	// one. Nothing may pick a connection BY reading this flag: the agent's image connection is chosen
+	// per agent, with an engine-level setting as the fallback.
+	bool generates_images = 6;
+
+	// provider or operator answered what this model emits. Its own bit, NOT `declared`, so that a
+	// provider silent about output reads as UNDETERMINED rather than as "does not generate images".
+	bool output_declared = 7;
 }
 
 // Per-token price in USD, as the provider quotes it.
