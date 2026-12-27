@@ -146,6 +146,39 @@ namespace ES.LLM.Client
         }
 
         /// <summary>
+        /// Generate images through the explicitly selected image connection.
+        /// </summary>
+        public GenerateImageReply GenerateImage(string prompt, string size, int n, string imageConnectionId)
+        {
+            try
+            {
+                GenerateImageRequest request = new GenerateImageRequest()
+                {
+                    Clientid = _clientId,
+                    Timestamp = ES.Proto.Utilities.Now(),
+                    Connectionid = imageConnectionId,
+                    Prompt = prompt ?? string.Empty,
+                    Size = size ?? string.Empty,
+                    N = n
+                };
+
+                return OpenClient.GenerateImage(request);
+            }
+            catch (Exception exc)
+            {
+                Logging.Error("Failed to generate an image with the LLM server", exc);
+                return new GenerateImageReply()
+                {
+                    Status = new Fe.Proto.Clients.Status()
+                    {
+                        Success = false,
+                        Messages = { exc.Message }
+                    }
+                };
+            }
+        }
+
+        /// <summary>
         /// Get MCP info for an id
         /// </summary>
         public MCPInfo GetMCPInfo(string mcpId)

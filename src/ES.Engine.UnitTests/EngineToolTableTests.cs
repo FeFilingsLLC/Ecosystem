@@ -18,7 +18,7 @@ namespace ES.Engine.UnitTests
         /// <summary>Tools that exist whatever the skill library looks like.</summary>
         private static readonly string[] AlwaysBuilt =
         {
-            "run_command", "run_on_host", "patch_on_host", "dispatch_agent", "wait",
+            "run_command", "run_on_host", "patch_on_host", "dispatch_agent", "wait", "generate_image",
             "read_file", "search_files", "write_file", "patch"
         };
 
@@ -50,6 +50,7 @@ namespace ES.Engine.UnitTests
 
             Assert.True(noScripts.ContainsKey("load_skill"));
             Assert.False(noScripts.ContainsKey("run_skill_script"));
+            Assert.Equal(AlwaysBuilt.Length + 1, noScripts.Count);
 
             Dictionary<string, AgentWorkerThread.ToolBinding> everything = AgentWorkerThread.LocalToolBindings(true, true);
 

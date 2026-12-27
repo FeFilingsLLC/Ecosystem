@@ -29,6 +29,9 @@ namespace Fe.LLM.Shared.Interfaces
         // Chat methods
         ChatReply Chat(Prompt prompt, string llmConnectionId);
         ChatReply Chat(ChatHistory primer, string llmConnectionId, Prompt prompt);
+
+        // Image generation uses the connection selected for that purpose, never the chat fallback.
+        GenerateImageReply GenerateImage(string prompt, string size, int n, string imageConnectionId);
         #endregion
     }
 }

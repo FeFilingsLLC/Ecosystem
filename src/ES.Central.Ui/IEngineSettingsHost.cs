@@ -16,7 +16,7 @@ namespace ES.Central.Ui
     /// How the engine behaves when a run gets long or a proxy stops answering: the settings that used to share a
     /// page with the proxy catalogue.
     ///
-    /// ⚠️ A KEY/VALUE BAG, because that is what the engine stores. The eight keys below are the ones it reads; a
+    /// ⚠️ A KEY/VALUE BAG, because that is what the engine stores. The nine keys below are the ones it reads; a
     /// page that invented a field would write a key nothing looks at.
     /// </summary>
     public interface IEngineSettingsHost
@@ -63,7 +63,11 @@ namespace ES.Central.Ui
 
             new("AGENTLLMFALLBACK", "Proxy fallback",
                 "Whether an agent moves to the next proxy in its chain when one stops answering. Off means a "
-                + "failing proxy fails the run.", "on")
+                + "failing proxy fails the run.", "on"),
+
+            new("AGENTIMAGEFALLBACK", "Image connection fallback",
+                "The image-generation connection id used when an agent's image connection field is blank. "
+                + "Blank refuses image generation; the agent's chat connection is never used.", "")
         };
     }
 }

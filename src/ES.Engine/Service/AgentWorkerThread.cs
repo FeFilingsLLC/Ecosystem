@@ -168,6 +168,9 @@ namespace ES.Engine.Service
         /// </summary>
         public const string WAIT_TOOL = "wait";
 
+        /// <summary>Image generation is a separate, explicitly granted acting tool.</summary>
+        public const string GENERATE_IMAGE_TOOL = EngineImageGeneration.TOOL_NAME;
+
         /// <summary>
         /// How long one skill script may run before it is killed. Overridable with
         /// the SKILLSCRIPTTIMEOUTSECONDS config value.
@@ -1922,7 +1925,22 @@ namespace ES.Engine.Service
                 // A binding under the local host is ours to run: skills live on the
                 // engine, so there is no MCP server to forward to.
                 if (string.Equals(binding.McpId, LOCAL_TOOL_HOST, StringComparison.OrdinalIgnoreCase))
-                    return ExecuteLocalTool(toolName, inputs, token, out output);
+                {
+                    if (string.Equals(toolName, GENERATE_IMAGE_TOOL, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // The proxy above is the agent's CHAT client. Resolve a different client from the
+                        // image id and this engine's catalogue; never silently reuse the chat connection.
+                        string fallback = ESEngineImpl.ConfigurationValue(ESEngineImpl.AGENT_IMAGE_FALLBACK, string.Empty);
+
+                        if (!EngineImageGeneration.TryResolveClient(_agent, fallback, ESEngineImpl.Proxies,
+                                out ILLMProxyClient imageProxy, out string imageConnectionId, out output))
+                            return false;
+
+                        return ExecuteLocalTool(imageProxy, toolName, inputs, token, out output, imageConnectionId);
+                    }
+
+                    return ExecuteLocalTool(proxy, toolName, inputs, token, out output);
+                }
 
                 return proxy.CallMCP(binding.McpId, toolName, inputs ?? new Configuration(), out output);
             }
@@ -2168,6 +2186,10 @@ namespace ES.Engine.Service
                     };
                 }
             }
+
+            // Always built below the skill-only block. The model cannot name a connection: the
+            // agent's image field, then the engine setting, chooses it at execution time.
+            local[GENERATE_IMAGE_TOOL] = EngineImageGeneration.Binding();
 
             // Always built, even for an agent with no terminal granted: the console offers
             // ticks from this same table, and a tool that does not exist here cannot be
@@ -2505,17 +2527,18 @@ namespace ES.Engine.Service
         /// An EMPTY tool list means all of them, which is what every agent had before this
         /// existed, so nothing changes for an agent nobody has ticked.
         ///
-        /// ⚠️ With eight deliberate exceptions: <see cref="RUN_COMMAND_TOOL"/>,
+        /// ⚠️ With nine deliberate exceptions: <see cref="RUN_COMMAND_TOOL"/>,
         /// <see cref="RUN_ON_HOST_TOOL"/>, <see cref="PATCH_ON_HOST_TOOL"/>,
-        /// <see cref="DISPATCH_AGENT_TOOL"/>, <see cref="WAIT_TOOL"/>, <see cref="EngineFiles.READ_GRANT"/>,
-        /// <see cref="EngineFiles.EDIT_GRANT"/> and <see cref="EngineTerminal.MAIN_PUSH_GRANT"/> are NOT
-        /// granted by that default. A shell is not like the
+        /// <see cref="DISPATCH_AGENT_TOOL"/>, <see cref="WAIT_TOOL"/>, <see cref="GENERATE_IMAGE_TOOL"/>,
+        /// <see cref="EngineFiles.READ_GRANT"/>, <see cref="EngineFiles.EDIT_GRANT"/> and
+        /// <see cref="EngineTerminal.MAIN_PUSH_GRANT"/> are NOT granted by that default. A shell is not like the
         /// other tools — "all of them" would hand one to every agent on the engine, including the ones
         /// that only read mail — and a shell *on the rest of the estate*, the power to rewrite a file on
         /// it, the power to start another agent and spend its run slot, the power to sit on the clock (or
-        /// read another agent's run) and wait, the power to write inside the workspace, or **the power to
-        /// publish to production by pushing a deploys branch** are that same decision one level up. All
-        /// eight have to be ticked explicitly, and that is the only way any of them is granted.
+        /// read another agent's run) and wait, the power to generate images, the power to write inside the
+        /// workspace, or **the power to publish to production by pushing a deploys branch** are that same
+        /// decision one level up. All nine have to be ticked explicitly, and that is the only way any of
+        /// them is granted.
         /// (`MAIN_PUSH_GRANT` is a permission rather than a tool — nothing in the table answers to it —
         /// which is why it is resolved here and read by the terminal.)
         /// </summary>
@@ -2535,6 +2558,7 @@ namespace ES.Engine.Service
             bool patchGranted = allowed.Contains(PATCH_ON_HOST_TOOL);
             bool dispatchGranted = allowed.Contains(DISPATCH_AGENT_TOOL);
             bool waitGranted = allowed.Contains(WAIT_TOOL);
+            bool imageGranted = allowed.Contains(GENERATE_IMAGE_TOOL);
 
             // A GRANT rather than a tool: nothing in the table above answers to this id, but it decides
             // whether the terminal's branch rule refuses this agent's push to main.
@@ -2551,6 +2575,7 @@ namespace ES.Engine.Service
                 bool patch = string.Equals(pair.Key, PATCH_ON_HOST_TOOL, StringComparison.OrdinalIgnoreCase);
                 bool dispatch = string.Equals(pair.Key, DISPATCH_AGENT_TOOL, StringComparison.OrdinalIgnoreCase);
                 bool wait = string.Equals(pair.Key, WAIT_TOOL, StringComparison.OrdinalIgnoreCase);
+                bool image = string.Equals(pair.Key, GENERATE_IMAGE_TOOL, StringComparison.OrdinalIgnoreCase);
 
                 // Reading and editing are two grants over four tools: an agent that should look at code is
                 // not thereby an agent that should rewrite it.
@@ -2565,6 +2590,7 @@ namespace ES.Engine.Service
                                : patch ? patchGranted
                                : dispatch ? dispatchGranted
                                : wait ? waitGranted
+                               : image ? imageGranted
                                : reads ? fileReadGranted
                                : edits ? fileEditGranted
                                : grantAll || allowed.Contains(pair.Key);
@@ -2583,6 +2609,19 @@ namespace ES.Engine.Service
         /// </summary>
         private bool ExecuteLocalTool(string toolName, Configuration inputs, CancellationToken token, out string output)
         {
+            return ExecuteLocalTool(null, toolName, inputs, token, out output);
+        }
+
+        /// <summary>
+        /// Run a local tool with the client its call requires. For generate_image this is the resolved IMAGE
+        /// client and connection id, never the chat proxy supplied for MCP calls.
+        /// </summary>
+        private bool ExecuteLocalTool(ILLMProxyClient client, string toolName, Configuration inputs,
+            CancellationToken token, out string output, string imageConnectionId = null)
+        {
+            if (string.Equals(toolName, GENERATE_IMAGE_TOOL, StringComparison.OrdinalIgnoreCase))
+                return EngineImageGeneration.Run(client, imageConnectionId, inputs, out output);
+
             if (string.Equals(toolName, LOAD_SKILL_TOOL, StringComparison.OrdinalIgnoreCase))
                 return LoadSkill(inputs, out output);
 
