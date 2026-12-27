@@ -15,8 +15,20 @@ namespace ES.Engine.UnitTests
     /// The image tool's configuration boundary, explicit grant, flat inputs and byte-free result.
     /// Private worker methods are reached by reflection, as the production visibility stays private.
     /// </summary>
-    public class EngineImageGenerationTests
+    public class EngineImageGenerationTests : IDisposable
     {
+        private readonly string _directory = Path.Combine(Path.GetTempPath(),
+            "image-generation-" + Guid.NewGuid().ToString("N"));
+
+        public EngineImageGenerationTests() => Directory.CreateDirectory(_directory);
+
+        public void Dispose()
+        {
+            try { Directory.Delete(_directory, true); }
+            catch { // A fixture that cannot tidy up is not a failed test.
+            }
+        }
+
         [Fact]
         public void The_declared_inputs_are_prompt_size_and_n_and_never_a_connection_id()
         {
@@ -59,6 +71,40 @@ namespace ES.Engine.UnitTests
             Assert.Contains("agent's image connection field on the agent page", refusal);
             Assert.Contains("AGENTIMAGEFALLBACK on the Engine page", refusal);
             Assert.Contains("chat connection is never used", refusal);
+        }
+
+        [Fact]
+        public void The_agent_connection_wins_and_the_engine_setting_is_the_fallback()
+        {
+            ProxyCatalog catalog = new ProxyCatalog(_directory);
+            Assert.True(catalog.TryAdd(new LLMConnection { Id = "agent-image", Url = "http://127.0.0.1:1" }, out string error), error);
+            Assert.True(catalog.TryAdd(new LLMConnection { Id = "engine-image", Url = "http://127.0.0.1:2" }, out error), error);
+
+            Agent agent = new Agent { ImageProxyConnectionId = "agent-image" };
+            Assert.True(EngineImageGeneration.TryResolveClient(agent, "engine-image", catalog,
+                out ILLMProxyClient client, out string connectionId, out string refusal), refusal);
+            Assert.NotNull(client);
+            Assert.Equal("agent-image", connectionId);
+
+            agent.ImageProxyConnectionId = string.Empty;
+            Assert.True(EngineImageGeneration.TryResolveClient(agent, "engine-image", catalog,
+                out client, out connectionId, out refusal), refusal);
+            Assert.NotNull(client);
+            Assert.Equal("engine-image", connectionId);
+        }
+
+        [Fact]
+        public void A_configured_id_missing_from_the_catalogue_is_refused_by_name()
+        {
+            bool resolved = EngineImageGeneration.TryResolveClient(
+                new Agent { ImageProxyConnectionId = "missing-image" }, string.Empty,
+                new ProxyCatalog(_directory), out ILLMProxyClient client, out string connectionId, out string refusal);
+
+            Assert.False(resolved);
+            Assert.Null(client);
+            Assert.Null(connectionId);
+            Assert.Contains("missing-image", refusal);
+            Assert.Contains("this engine does not have that connection", refusal);
         }
 
         [Theory]
