@@ -1,4 +1,5 @@
-using ES.Proto.Agents;
+﻿using ES.Proto.Agents;
+using ES.Proto.Chat;
 using ES.Proto.LLM;
 using Fe.LLM.Shared.Interfaces;
 using Fe.Proto.Config;
@@ -34,6 +35,26 @@ namespace ES.Engine.Service
         public const string NO_CONNECTION_REFUSAL =
             "Image generation is not configured. Set the agent's image connection field on the agent page, "
             + "or set AGENTIMAGEFALLBACK on the Engine page; the agent's chat connection is never used.";
+
+        /// <summary>
+        /// What a generate_image call produced, STRUCTURALLY, so the run loop can decide what to do with the files
+        /// without re-parsing the human-readable <see cref="Output"/> text it already returns to the model.
+        ///
+        /// ⚠️ Paths only, never bytes. The parts built from these travel as REFERENCES too (path, mime), and the
+        /// engine resolves them into bytes for exactly one call at a time — see EngineAttachments.TryResolve — so
+        /// a conversation holds references and not megabytes.
+        /// </summary>
+        internal sealed class ImageRunResult
+        {
+            /// <summary>The text returned to the model: one line per image, metadata and paths, no bytes.</summary>
+            public string Output { get; set; }
+
+            /// <summary>True when every requested image was written; partial success leaves some off this list.</summary>
+            public bool Success { get; set; }
+
+            /// <summary>Every image that exists on disk now, in order — the ones worth showing the agent.</summary>
+            public List<string> ProducedPaths { get; } = new List<string>();
+        }
 
         private static readonly Regex SIZE_PATTERN =
             new Regex(@"^(?<width>[0-9]+)[xX](?<height>[0-9]+)$", RegexOptions.Compiled);
@@ -152,28 +173,45 @@ namespace ES.Engine.Service
         /// <summary>Call the already-resolved image client, which is distinct from the agent's chat proxy.</summary>
         public static bool Run(ILLMProxyClient imageClient, string connectionId, Configuration inputs, out string output)
         {
-            return Run(imageClient, connectionId, inputs, null, out output);
+            ImageRunResult result = RunResult(imageClient, connectionId, inputs);
+            output = result.Output;
+
+            return result.Success;
+        }
+
+        /// <summary>
+        /// The same call, returning what it produced STRUCTURALLY as well as the text. This is what the run loop
+        /// calls: it needs the paths to show the agent what it made, and re-parsing the report above would mean
+        /// parsing our own prose for data we already had in hand.
+        /// </summary>
+        internal static ImageRunResult RunResult(ILLMProxyClient imageClient, string connectionId, Configuration inputs)
+        {
+            return RunResult(imageClient, connectionId, inputs, null);
         }
 
         /// <summary>
         /// Run with an injectable directory for tests. A null directory is the production choice: the ONE fixed
         /// generated-images directory under the first terminal root, never a path supplied by the model.
         /// </summary>
-        internal static bool Run(ILLMProxyClient imageClient, string connectionId, Configuration inputs,
-            string directory, out string output)
+        internal static ImageRunResult RunResult(ILLMProxyClient imageClient, string connectionId, Configuration inputs,
+            string directory)
         {
-            output = string.Empty;
+            ImageRunResult result = new ImageRunResult();
 
             if (!TryParseInputs(inputs, out string prompt, out string size, out int count, out string refusal))
             {
-                output = refusal;
-                return false;
+                result.Output = refusal;
+                result.Success = false;
+
+                return result;
             }
 
             if (imageClient == null || string.IsNullOrWhiteSpace(connectionId))
             {
-                output = NO_CONNECTION_REFUSAL;
-                return false;
+                result.Output = NO_CONNECTION_REFUSAL;
+                result.Success = false;
+
+                return result;
             }
 
             string requestedDirectory = directory;
@@ -184,9 +222,11 @@ namespace ES.Engine.Service
 
                 if (roots.Count == 0)
                 {
-                    output = "Cannot write generated images because no terminal roots are available. "
-                             + "Set TERMINALROOTS to at least one existing directory, or restore the default roots.";
-                    return false;
+                    result.Output = "Cannot write generated images because no terminal roots are available. "
+                                    + "Set TERMINALROOTS to at least one existing directory, or restore the default roots.";
+                    result.Success = false;
+
+                    return result;
                 }
 
                 requestedDirectory = Path.Combine(roots[0], GENERATED_IMAGES_DIR);
@@ -194,8 +234,10 @@ namespace ES.Engine.Service
 
             if (!ResolveDirectory(requestedDirectory, out string resolvedDirectory, out refusal))
             {
-                output = refusal;
-                return false;
+                result.Output = refusal;
+                result.Success = false;
+
+                return result;
             }
 
             // Refuse an unusable destination BEFORE spending a provider generation on bytes we cannot keep.
@@ -203,14 +245,16 @@ namespace ES.Engine.Service
 
             if (reply?.Status == null || !reply.Status.Success)
             {
-                output = "Image generation failed"
+                result.Output = "Image generation failed"
                     + (reply?.Status == null || reply.Status.Messages.Count == 0
                         ? "."
                         : ": " + string.Join("; ", reply.Status.Messages));
-                return false;
+                result.Success = false;
+
+                return result;
             }
 
-            return WriteImages(reply, resolvedDirectory, out output);
+            return WriteImages(reply, resolvedDirectory);
         }
 
         /// <summary>
@@ -223,20 +267,32 @@ namespace ES.Engine.Service
             return EngineTerminal.TryResolveWithinRoots(requested, out resolved, out error);
         }
 
+        /// <summary>Kept so the boolean/text contract existing callers use is unchanged.</summary>
         internal static bool WriteImages(GenerateImageReply reply, string directory, out string output)
         {
-            return WriteImages(reply, directory, DateTime.UtcNow, out output);
+            ImageRunResult result = WriteImages(reply, directory, DateTime.UtcNow);
+            output = result.Output;
+
+            return result.Success;
         }
 
         /// <summary>Write provider images without returning their bytes through the truncated tool message.</summary>
-        internal static bool WriteImages(GenerateImageReply reply, string directory, DateTime utcNow, out string output)
+        internal static ImageRunResult WriteImages(GenerateImageReply reply, string directory)
         {
-            output = string.Empty;
+            return WriteImages(reply, directory, DateTime.UtcNow);
+        }
+
+        /// <summary>The writer proper: returns the written paths as well as the report text.</summary>
+        internal static ImageRunResult WriteImages(GenerateImageReply reply, string directory, DateTime utcNow)
+        {
+            ImageRunResult result = new ImageRunResult();
 
             if (reply == null || reply.Images == null || reply.Images.Count == 0)
             {
-                output = "The image provider reported success but returned no images.";
-                return false;
+                result.Output = "The image provider reported success but returned no images.";
+                result.Success = false;
+
+                return result;
             }
 
             try
@@ -246,12 +302,13 @@ namespace ES.Engine.Service
             }
             catch (Exception exc)
             {
-                output = $"Could not create the generated-images directory [{directory}]: {exc.Message}";
-                return false;
+                result.Output = $"Could not create the generated-images directory [{directory}]: {exc.Message}";
+                result.Success = false;
+
+                return result;
             }
 
             List<string> report = new List<string>();
-            bool success = true;
             string timestamp = utcNow.ToUniversalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 
             // Partial failure is explicit: files already written remain on disk and their paths stay in the
@@ -266,7 +323,7 @@ namespace ES.Engine.Service
                 if (bytes == null || bytes.Length == 0)
                 {
                     report.Add($"Image {number}: the provider returned no image bytes; no file was written.");
-                    success = false;
+                    result.Success = false;
                     continue;
                 }
 
@@ -280,7 +337,7 @@ namespace ES.Engine.Service
                     string found = string.IsNullOrEmpty(mime) ? "unknown mime" : mime;
                     report.Add($"Image {number}: refused because the bytes sniffed as {found}, not an image "
                                + "a model can be shown; no file was written.");
-                    success = false;
+                    result.Success = false;
                     continue;
                 }
 
@@ -294,20 +351,76 @@ namespace ES.Engine.Service
                     string path = WriteNewFile(directory, timestamp, number, extension, bytes);
                     report.Add($"Image {number}: {path} ({mime}, {bytes.Length} bytes)");
 
+                    // Structural, beside the prose above: the caller shows these to the agent.
+                    result.ProducedPaths.Add(path);
+
                     if (!string.IsNullOrWhiteSpace(image.Revisedprompt))
                         report.Add($"Image {number} revised prompt: {image.Revisedprompt.Trim()}");
                 }
                 catch (Exception exc)
                 {
                     report.Add($"Image {number}: could not write the generated image: {exc.Message}");
-                    success = false;
+                    result.Success = false;
                 }
             }
 
             // Paths and metadata only: image bytes, including their base64 representation, never enter this string.
-            output = string.Join(Environment.NewLine, report);
-            return success;
+            result.Output = string.Join(Environment.NewLine, report);
+
+            // Green only when EVERY requested image was written. Images already written stay listed even when the
+            // call fails (they are on disk and the report says where), which is why Success is counted here rather
+            // than carried as a flag flipped inside the loop.
+            result.Success = result.ProducedPaths.Count == reply.Images.Count;
+
+            return result;
         }
+
+        /// <summary>
+        /// One image REFERENCE per produced file — type "image", path, and the mime its extension implies — and
+        /// nothing else. The bytes are deliberately absent: a part is resolved into bytes for exactly ONE call,
+        /// immediately before it (<see cref="EngineAttachments.TryResolve"/>) and cleared straight after, so a
+        /// conversation may hold every picture it ever made without holding megabytes. TryResolve OVERWRITES the
+        /// mime and fills size/sha256 from the bytes it reads, so the hint below cannot travel if it is wrong.
+        ///
+        /// ⚠️ No new part type: "image" already exists on the contract and is already handled both by
+        /// <see cref="EngineAttachments.PartType"/> and by WireFormat's wire builder.
+        /// </summary>
+        internal static List<ContentPart> BuildParts(List<string> paths)
+        {
+            List<ContentPart> parts = new List<ContentPart>();
+
+            foreach (string path in paths ?? new List<string>())
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    continue;
+
+                string mime = MimeForExtension(Path.GetExtension(path));
+
+                parts.Add(new ContentPart()
+                {
+                    Type = "image",
+                    Path = path,
+                    Mime = string.IsNullOrEmpty(mime) ? "application/octet-stream" : mime
+                });
+            }
+
+            return parts;
+        }
+
+        private static string MimeForExtension(string extension)
+        {
+            switch ((extension ?? string.Empty).ToLowerInvariant())
+            {
+                case ".png": return "image/png";
+                case ".jpg":
+                case ".jpeg": return "image/jpeg";
+                case ".gif": return "image/gif";
+                case ".bmp": return "image/bmp";
+                case ".webp": return "image/webp";
+                default: return string.Empty;
+            }
+        }
+
 
         private static string ImageExtension(string mime)
         {
