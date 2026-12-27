@@ -35,8 +35,15 @@ namespace ES.Central.Ui
                 if (string.IsNullOrWhiteSpace(root))
                     continue;
 
-                // TrimEnd so a root written with a trailing separator does not produce a doubled one.
-                string candidate = root.TrimEnd('/', '\\') + "/" + DirectoryName;
+                // TrimEnd so a root written with a trailing separator does not produce a doubled one. The
+                // ROOT itself is the one exception: trimming it to empty would look for /generated-images at
+                // the filesystem's own top, which is not inside anybody's workspace and the engine refuses.
+                string trimmed = root.TrimEnd('/', '\\');
+
+                if (trimmed.Length == 0)
+                    continue;
+
+                string candidate = trimmed + "/" + DirectoryName;
 
                 if (!candidates.Contains(candidate, StringComparer.Ordinal))
                     candidates.Add(candidate);
