@@ -33,6 +33,21 @@ namespace ES.Engine.Service
         public const string NO_MEMORY_SHA = "";
 
         /// <summary>
+        /// A base sha that means "this writer does not track the memory file" — the UNTRACKED case.
+        ///
+        /// ⚠️ WHY THIS IS NOT THE SAME AS NO_MEMORY_SHA, although both are the empty string on the wire.
+        /// The narrow RPC's <c>base_sha</c> says "I read the memory and there was none", which is a claim
+        /// about the file and is checked as one. An OLD console (or the MAUI phone, or a routine) sends no
+        /// <c>memory_base_sha</c> field at all, proto3 delivers that as "" , and it makes no claim about
+        /// the file whatsoever — so treating "" as a claim there would refuse every save from every
+        /// existing client the moment this field was added. Empty therefore has TWO meanings, told apart
+        /// by the caller: this constant for the untracked whole-agent envelope (SKIP the check), and
+        /// <see cref="NO_MEMORY_SHA"/> for the narrow RPC (CHECK it). Both collapse to the same code path
+        /// below because an untracked writer is allowed whatever the file holds.
+        /// </summary>
+        public const string UNTRACKED_SHA = "";
+
+        /// <summary>
         /// sha256 over the UTF-8 BYTES of the text, lowercase hex — 64 characters.
         ///
         /// ⚠️ BYTES, never characters, for the same reason the cap counts bytes: the digest has to
@@ -78,6 +93,18 @@ namespace ES.Engine.Service
             string read = Normalise(baseSha);
             string now = Normalise(currentSha);
 
+            // ⚠️ THE BACK-COMPATIBILITY RULE, first and above everything else: a writer that did not tell
+            // us what it read cannot be in conflict with anything, so its write is never refused on this
+            // ground. Without this line, adding memory_base_sha to AgentInfo would break every console,
+            // phone and routine that saves an agent without knowing the field exists. The owner's editor
+            // always sends the sha it read, so the hazard the card exists for is still closed.
+            if (IsUntracked(read))
+            {
+                refusal = null;
+
+                return true;
+            }
+
             if (read == now)
             {
                 // Same digest — nothing moved under this writer, whatever the writer saw.
@@ -121,6 +148,12 @@ namespace ES.Engine.Service
         /// </summary>
         private static string Short(string sha) =>
             string.IsNullOrEmpty(sha) ? "(none)" : sha.Substring(0, Math.Min(12, sha.Length));
+
+        /// <summary>
+        /// Whether a writer declared the memory file untracked: blank, null, or whitespace-only. Whitespace
+        /// counts because a textarea-bound value trimmed down from "  " is not anybody's digest either.
+        /// </summary>
+        internal static bool IsUntracked(string baseSha) => string.IsNullOrWhiteSpace(Normalise(baseSha));
 
         /// <summary>Whitespace and case are not a difference in content: trim, and compare case-insensitively.</summary>
         private static string Normalise(string sha) => (sha ?? string.Empty).Trim().ToLowerInvariant();

@@ -264,9 +264,39 @@ message AgentResponse {
 
 }
 
+/* The whole-agent envelope — both directions of UpdateAgentInfo and the reply of GetAgentInfo.
+ *
+ * ⚠️ WHY memory_base_sha LIVES HERE AND NOT ONLY ON THE NARROW RPC. The owner's Save button is an
+ * UpdateAgentInfo carrying a whole definition with the memory textarea in it, and that save writes the
+ * memory file too. So the hazard on this card — an agent calling write_memory while the owner's editor
+ * is open, then being silently overwritten by that Save — arrives through THIS message, and the narrow
+ * WriteAgentMemory RPC cannot close it. The conflict rule has to be reachable from here as well.
+ */
+
 // Agent response
 message AgentInfo {
 	Agent agentDefinition = 1;
+
+	/* The sha256 of the memory this client last READ, lowercase hex; "" means "no memory".
+	 *
+	 * On a REQUEST (UpdateAgentInfo): the console echoes back the sha it got from GetAgentInfo's reply or
+	 * from GetAgentMemory, so the engine can tell whether the file moved under the open editor before it
+	 * writes the memory out of the textarea.
+	 *
+	 * ⚠️ THE BACK-COMPATIBILITY RULE, and why it is the one chosen. An old console sends no such field
+	 * at all, and proto3 makes a missing field indistinguishable from the empty string — so an empty
+	 * value CANNOT mean "this writer saw no memory" without breaking every existing client, every MAUI
+	 * phone and every routine that saves an agent today. Therefore:
+	 *   - EMPTY  = "this writer does not track the memory file" → the conflict check is SKIPPED and the
+	 *              save behaves exactly as it did before this field existed. Unchanged for old clients.
+	 *   - NON-EMPTY = checked against the file as it stands now, and REFUSED on a mismatch.
+	 * The console half always sends the sha it read, so the owner's path is always the tracked one.
+	 *
+	 * ⚠️ ON A REPLY the engine sets it to the sha of the memory the write just left behind. A reply that
+	 * returns the base it is now on is what makes "read, edit, save, edit again" work without a second
+	 * round trip: the console stores this value and echoes it back on the next save.
+	 */
+	string memory_base_sha = 2;
 }
 
 // Start agent request
