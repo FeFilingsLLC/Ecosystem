@@ -147,6 +147,12 @@ namespace ES.Central.Ui
             // the next save.
             agent.ImageProxyConnectionId ??= string.Empty;
 
+            // Nothing to do for the numeric fields (MaxSteps, ... , MemoryMaxBytes): they are ints, a JSON
+            // number always deserialises to one, and absent is already their meaningful zero — "use the
+            // engine's own". No clamp is wanted either: clamping a cap here would rewrite somebody's file
+            // on import, when the wire maps (both agent hosts) already clamp uint -> int at the edge.
+            // MemoryMaxBytes is listed here so a reader looking for it finds it was considered, not missed.
+
             agent.SystemPrompt ??= new AgentPrompt();
             agent.SystemPrompt.Id ??= "sysPrompt";
             agent.SystemPrompt.Tag ??= "Assistant";

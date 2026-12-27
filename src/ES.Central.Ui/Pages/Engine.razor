@@ -213,6 +213,20 @@ else
                 </b>
             </div>
 
+            @* The memory CAP: a number in BYTES beside the memory it bounds. ⚠️ Rendered AFTER the memory
+               box on purpose — the owner reads the text they are limiting and then the ceiling on it. Sibling
+               card #39 owns any rework of the memory editor itself; this is only the cap. *@
+            <div class="kv">
+                <span class="has-tip" title="How many bytes this agent's memory file may occupy. Memory is re-sent as part of the system preface on the FIRST call of every run, so its size is a cost paid on every run and not once — that is what the ceiling is for. It applies to BOTH paths into the file: this agent's own write_memory tool and the Save here. ⚠️ An over-cap save is REFUSED with both sizes named, never trimmed: quietly shortening the owner's memory would be worse than refusing. Empty or 0 means the engine-level memory cap. Measured in BYTES because characters and bytes stop being the same number as soon as a line is non-ASCII.">Memory cap (bytes)</span>
+                <b>
+                    <input type="number" min="0" step="512" style="width:110px"
+                           @bind="_draft.MemoryMaxBytes" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">
+                        @MemoryCapHint()
+                    </span>
+                </b>
+            </div>
+
             <div class="kv">
                 <span class="has-tip" title="The most model turns ONE RUN of this agent may take. Empty or 0 means the engine's default. ⚠️ This is a ceiling that ends a run, so it is sized per agent by the CLASS of work: an orchestrator that plans, dispatches and documents needs several times the turns of a worker that edits one file — one number for everybody is how the busiest agent becomes the one that stops mid-sentence. A run keeps the limit it started with.">Step limit</span>
                 <b>
@@ -1147,6 +1161,25 @@ else
         return _draft.MaxConsecutiveFailures > 0
             ? $"= {_draft.MaxConsecutiveFailures} failure(s) in a row for this agent"
             : "empty = 3 in a row (the engine default)";
+    }
+
+    /// <summary>
+    /// What the memory ceiling means, said plainly. ⚠️ Unlike <see cref="ConsecutiveFailuresHint"/> and
+    /// <see cref="DeadlineHint"/>, the EMPTY case prints NO NUMBER HERE ON PURPOSE: those two can quote a
+    /// literal default because theirs is a compile-time constant, whereas the engine's memory cap is the
+    /// MEMORYMAXBYTES setting an operator configures — this console cannot read it, so printing 4096 would
+    /// assert something untrue the moment it is changed. The truth lives in
+    /// <c>AgentLimits.MemoryMaxBytes</c> / <c>EngineContext.MEMORY_MAX_SETTING</c>, and the refusal on an
+    /// over-cap save names the real numbers instead of this page guessing them.
+    /// </summary>
+    private string MemoryCapHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        return _draft.MemoryMaxBytes > 0
+            ? $"= {_draft.MemoryMaxBytes:N0} bytes of this agent's memory"
+            : "empty = the engine's memory cap";
     }
 
     /// <summary>
