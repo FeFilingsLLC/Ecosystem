@@ -74,6 +74,55 @@ service LLMRPC {
 
 	// Send tool call
 	rpc ToolCall (ToolCallRequest) returns (ToolCallReply);
+
+	// Generate images through an OpenAI-compatible image endpoint. The console's connection URL IS the
+	// complete endpoint, normally …/v1/images/generations; the proxy does not rewrite or append paths.
+	// The reply carries BYTES, not a provider URL, by owner decision: the proxy fetches any returned URL
+	// with the connection's own auth, headers and query options, so callers receive the image itself and
+	// an authenticated provider URL does not leak into another trust domain.
+	rpc GenerateImage (GenerateImageRequest) returns (GenerateImageReply);
+}
+
+// A request for one or more images from the connection's configured model.
+message GenerateImageRequest {
+	// Identifies the calling client, as on Chat, so the proxy can attribute and authorize the call.
+	ClientId clientid = 1;
+
+	// Carries the caller's time so image requests have the same tracing and replay context as chat requests.
+	TimeStamp timestamp = 2;
+
+	// Selects the stored connection rather than putting its URL and credential on every call.
+	string connectionid = 3;
+
+	// The natural-language description sent to the provider as `prompt`.
+	string prompt = 4;
+
+	// The provider's size spelling (for example "1024x1024"); empty asks the provider for its default.
+	string size = 5;
+
+	// How many images to request. Values below 1 are sent as 1 because image providers reject n=0;
+	// values above 1 are represented cleanly by the repeated images in the reply.
+	int32 n = 6;
+}
+
+// One produced image. A repeated message keeps each image's bytes beside its own revised prompt,
+// rather than requiring parallel arrays whose indexes could drift apart when n > 1.
+message GeneratedImage {
+	// The encoded image file's bytes, unchanged. Bytes rather than a URL are the wire contract because
+	// the proxy resolves provider URLs under the connection's credentials and trusted-source policy;
+	// callers therefore never need network access to, or credentials for, the provider's asset host.
+	bytes data = 1;
+
+	// The provider's revised prompt for this image, or empty when the provider did not send one.
+	string revisedprompt = 2;
+}
+
+message GenerateImageReply {
+	// Success is false with an operator-readable reason when generation or the guarded URL fetch fails.
+	Status status = 1;
+
+	// Zero or more produced images; repetition represents n > 1 without flattening away per-image text.
+	repeated GeneratedImage images = 2;
 }
 
 message ToolCallRequest {

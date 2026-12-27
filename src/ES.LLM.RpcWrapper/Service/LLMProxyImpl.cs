@@ -720,6 +720,74 @@ namespace ES.LLM.RpcWrapper.Service
         }
         #endregion
 
+        #region Image generation
+        /// <summary>
+        /// Generate images through the connection's configured OpenAI-compatible image endpoint.
+        /// </summary>
+        public override async Task<GenerateImageReply> GenerateImage(GenerateImageRequest request, ServerCallContext context)
+        {
+            try
+            {
+                if (!_llmConnectionCache.ContainsKey(request.Connectionid))
+                {
+                    return new GenerateImageReply
+                    {
+                        Status = new FPC.Status() { Messages = { $"Connection ID {request.Connectionid} not found" }, Success = false }
+                    };
+                }
+
+                var connInfo = _llmConnectionCache[request.Connectionid];
+                LlmRequestOptions options = LlmRequestOptions.From(connInfo.Url, connInfo);
+
+                // Image generation has its own deliberately slower default. The connection override has
+                // exactly the same precedence as Chat; chat's service-wide timeout/attempt settings do not
+                // silently turn one image request into several expensive generations.
+                TimeSpan timeout = options.TimeoutSeconds.HasValue
+                    ? TimeSpan.FromSeconds(options.TimeoutSeconds.Value)
+                    : TimeSpan.FromSeconds(ImageClient.DEFAULT_QUERY_TIMEOUT_SECONDS);
+
+                int attempts = ImageClient.DEFAULT_ATTEMPTS;
+                int backoffSeconds = ImageClient.DEFAULT_BACKOFF_SECONDS;
+
+                // State the EFFECTIVE numbers and which layer chose the timeout, just as Chat does.
+                Logging.Info($"LLM image call connection [{request.Connectionid}]: per-attempt timeout={timeout.TotalSeconds:0}s "
+                    + $"({(options.TimeoutSeconds.HasValue ? "connection override" : "image service default")}), "
+                    + $"attempts={attempts}, backoff={backoffSeconds}s");
+
+                ImageClient client = new ImageClient(connInfo.Url, connInfo.Apikey, options,
+                                                     timeout, attempts, backoffSeconds);
+
+                if (!client.GenerateImage(request.Prompt, connInfo.Model, request.Size, request.N,
+                                          out List<GeneratedImage> images, out string failure))
+                {
+                    return new GenerateImageReply
+                    {
+                        // Keep the provider/guard's own words: "Failed to generate image" alone would hide
+                        // a refused scheme, an exceeded ceiling, or the provider's actionable error body.
+                        Status = new FPC.Status() { Messages = { $"Failed to generate image: {failure}" }, Success = false }
+                    };
+                }
+
+                GenerateImageReply reply = new GenerateImageReply
+                {
+                    Status = new FPC.Status() { Success = true }
+                };
+
+                reply.Images.AddRange(images);
+                return reply;
+            }
+            catch (Exception exc)
+            {
+                Logging.Error($"Error in GenerateImage", exc);
+
+                return new GenerateImageReply
+                {
+                    Status = new FPC.Status() { Messages = { $"Exception: {exc.Message}" }, Success = false }
+                };
+            }
+        }
+        #endregion
+
         #region LLM
         /// <summary>
         /// Get connection info for LLM by id
