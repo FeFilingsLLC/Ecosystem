@@ -178,6 +178,17 @@ message Agent {
 	// image generation are different calls to different endpoints, and an agent that generates nothing today
 	// is as likely to want an image connection as one that does.
 	string image_proxy_connection_id = 15;
+
+	// THIS agent's OWN override of the cap on its memory file, in BYTES. 0 (or absent) means the
+	// ENGINE-level setting (MEMORYMAXBYTES on the Engine page) applies, and that setting in turn falls to
+	// the engine's literal default, so an agent needs no entry to keep the behaviour it had.
+	//
+	// ⚠️ BYTES, not characters, because memory is re-sent in full on the first call of EVERY run: the size
+	// of this file is a per-run cost the owner pays, and characters stop being the same number as bytes the
+	// moment a line is non-ASCII — one emoji is one character and up to four bytes on the wire. A cap
+	// counted in characters would let a memory of accented or CJK text grow to twice the cost the owner
+	// thought they were allowing.
+	uint32 memory_max_bytes = 16;
 }
 
 message AgentList{
