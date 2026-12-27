@@ -8,6 +8,7 @@ using ES.Proto.Engine;
 using ES.Proto.Tools;
 using Fe.Proto.Clients;
 using Fe.Proto.TimeKeeping;
+using PageMemoryWriteRequest = ES.Central.Ui.AgentMemoryWriteRequest;
 
 namespace ES.Web.Central.Harness
 {
@@ -57,22 +58,69 @@ namespace ES.Web.Central.Harness
             return ToDefinition(reply.Info.AgentDefinition);
         }
 
-        public async Task<AgentDefinition> SaveAsync(AgentDefinition agent)
+        public async Task<AgentSaveResult> SaveAsync(AgentDefinition agent, string memoryBaseSha)
         {
             if (agent == null)
                 throw new InvalidOperationException("save the agent: nothing to save");
 
-            AgentResponse reply = await Task.Run(() => _clients.Engine.UpdateAgentInfo(
-                new AgentInfo { AgentDefinition = ToProto(agent) }));
+            // Assigning even "" marks the optional field PRESENT. That is deliberate: this console always
+            // claims the memory base it read, so the engine checks it instead of treating us as an old client.
+            var request = new AgentInfo
+            {
+                AgentDefinition = ToProto(agent),
+                MemoryBaseSha = memoryBaseSha ?? string.Empty
+            };
+
+            AgentResponse reply = await Task.Run(() => _clients.Engine.UpdateAgentInfo(request));
 
             Require(reply?.Status, $"save agent {agent.Id}");
 
             // What the ENGINE stored, not what was sent: the editor treats that as unmodified, so a field the
             // engine normalises (an empty system prompt id becomes "sysPrompt", say) does not leave the page
-            // permanently dirty.
-            return reply.Info?.AgentDefinition == null
-                ? agent.Clone()
-                : ToDefinition(reply.Info.AgentDefinition);
+            // permanently dirty. The reply's sha is likewise read back off disk by the engine, not guessed here.
+            return new AgentSaveResult
+            {
+                Agent = reply.Info?.AgentDefinition == null
+                    ? agent.Clone()
+                    : ToDefinition(reply.Info.AgentDefinition),
+                MemoryBaseSha = reply.Info != null && reply.Info.HasMemoryBaseSha
+                    ? reply.Info.MemoryBaseSha
+                    : memoryBaseSha ?? string.Empty
+            };
+        }
+
+        public async Task<AgentMemory> MemoryAsync(string id)
+        {
+            AgentMemoryReply reply = await Task.Run(() => _clients.Engine.GetAgentMemory(
+                new AgentMemoryRequest
+                {
+                    Clientid = NewClient(),
+                    Agentid = id ?? string.Empty,
+                    Timestamp = Now()
+                }));
+
+            Require(reply?.Status, $"read memory for agent {id}");
+            return ToMemory(reply);
+        }
+
+        public async Task<AgentMemory> WriteMemoryAsync(PageMemoryWriteRequest request)
+        {
+            if (request == null)
+                throw new InvalidOperationException("write the agent memory: nothing to write");
+
+            AgentMemoryReply reply = await Task.Run(() => _clients.Engine.WriteAgentMemory(
+                new ES.Proto.Engine.AgentMemoryWriteRequest
+                {
+                    Clientid = NewClient(),
+                    Agentid = request.AgentId ?? string.Empty,
+                    Timestamp = Now(),
+                    Text = request.Text ?? string.Empty,
+                    BaseSha = request.BaseSha ?? string.Empty,
+                    Actor = request.Actor ?? string.Empty
+                }));
+
+            Require(reply?.Status, $"write memory for agent {request.AgentId}");
+            return ToMemory(reply);
         }
 
         public async Task DeleteAsync(string id)
@@ -130,6 +178,24 @@ namespace ES.Web.Central.Harness
         }
 
         // ---------------------------------------------------------------- proto → page
+
+        private static AgentMemory ToMemory(AgentMemoryReply reply) => new()
+        {
+            Text = reply.Text ?? string.Empty,
+            Bytes = reply.Bytes,
+            Sha = reply.Sha ?? string.Empty,
+            CapBytes = reply.CapBytes,
+            CapSource = reply.CapSource ?? string.Empty,
+            LastChanged = reply.LastChanged ?? string.Empty,
+            LastActor = reply.LastActor ?? string.Empty,
+            History = reply.History.Select(h => new AgentMemoryWrite
+            {
+                At = h.At ?? string.Empty,
+                Actor = h.Actor ?? string.Empty,
+                Bytes = h.Bytes,
+                Sha = h.Sha ?? string.Empty
+            }).ToList()
+        };
 
         private static AgentDefinition ToDefinition(Agent agent) => new()
         {

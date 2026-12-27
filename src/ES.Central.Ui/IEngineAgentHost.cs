@@ -86,8 +86,8 @@ namespace ES.Central.Ui
 
         /// <summary>
         /// The owner's memory note. ⚠️ The engine STORES this in /rt/appData/memory/&lt;id&gt;.md and not on its
-        /// record, but it is carried here because the console edits it beside the prompt and the update call
-        /// is how an edit reaches that file.
+        /// record. It remains here because the whole-agent save is still a writer and the existing dirty check
+        /// compares it; the memory panel's narrow write uses the separate <see cref="AgentMemory"/> snapshot.
         /// </summary>
         public string Memory { get; set; } = string.Empty;
 
@@ -208,13 +208,62 @@ namespace ES.Central.Ui
     /// </summary>
     public sealed record AgentToolRow(string Name, string Description, string Source);
 
+    /// <summary>One write in an agent memory file's sidecar provenance history.</summary>
+    public sealed class AgentMemoryWrite
+    {
+        public string At { get; set; } = string.Empty;
+        public string Actor { get; set; } = string.Empty;
+        public int Bytes { get; set; }
+        public string Sha { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// An agent's memory FILE as the editor last read it, including the digest both write paths must echo.
+    /// The page keeps this snapshot separate from the editable definition: its Sha is the base the next write
+    /// claims, not a digest the page re-derives from text somebody may have changed since the read.
+    /// </summary>
+    public sealed class AgentMemory
+    {
+        public string Text { get; set; } = string.Empty;
+        public int Bytes { get; set; }
+        public string Sha { get; set; } = string.Empty;
+        public int CapBytes { get; set; }
+        public string CapSource { get; set; } = string.Empty;
+        public string LastChanged { get; set; } = string.Empty;
+        public string LastActor { get; set; } = string.Empty;
+        public List<AgentMemoryWrite> History { get; set; } = new();
+
+        /// <summary>An absent file and an empty file are both the normal "no memory yet" state.</summary>
+        public bool IsEmpty => string.IsNullOrWhiteSpace(Text);
+    }
+
+    /// <summary>The page-side input to the narrow memory write; deliberately not an engine proto type.</summary>
+    public sealed class AgentMemoryWriteRequest
+    {
+        /// <summary>Required by the wire request; kept here because this host method has no separate id argument.</summary>
+        public string AgentId { get; set; } = string.Empty;
+        public string Text { get; set; } = string.Empty;
+        public string BaseSha { get; set; } = string.Empty;
+        public string Actor { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// What a whole-agent save returned. MemoryBaseSha is the sha the engine read back after writing, so the
+    /// page can refresh its snapshot without guessing a digest or making another RPC.
+    /// </summary>
+    public sealed class AgentSaveResult
+    {
+        public AgentDefinition Agent { get; set; }
+        public string MemoryBaseSha { get; set; } = string.Empty;
+    }
+
     /// <summary>
     /// An agent's DEFINITION: list, read, save, delete, and the tools its connection offers.
     ///
     /// ⚠️ ONLY WHAT IS GENUINELY MISSING. The session and live-run surface is <see cref="ICentralHost"/>
     /// (StartAgentAsync, GetSessionAsync, StopOperationAsync — moved with the Sessions page), the skill list is
     /// <see cref="ICentralHost.ListSkillsAsync"/>, and the proxy catalogue is <see cref="IProxyHost"/>. This
-    /// interface exists for the four definition calls and the tool list, which nothing else answers.
+    /// interface exists for the definition calls, the memory file and the tool list, which nothing else answers.
     ///
     /// Mirrors the engine's RPCs one-for-one, deliberately: the engine's rules about what a caller may do stay
     /// in one place per host rather than being re-derived in a page.
@@ -230,10 +279,24 @@ namespace ES.Central.Ui
         /// <summary>
         /// UpdateAgentInfo — the engine REPLACES the definition, so the caller sends a whole one. Returns what
         /// the engine stored, which is what the editor then treats as unmodified.
+        ///
+        /// ⚠️ memoryBaseSha is ALWAYS sent, including an empty string: presence, not its value, is what makes
+        /// the engine check for a writer that moved the file. The page gets it from its AgentMemory snapshot,
+        /// refreshed on load and after each successful narrow or whole-agent write. The reply's new sha is
+        /// returned here so the next save is based on what the engine actually left on disk.
         /// </summary>
-        Task<AgentDefinition> SaveAsync(AgentDefinition agent);
+        Task<AgentSaveResult> SaveAsync(AgentDefinition agent, string memoryBaseSha);
 
         Task DeleteAsync(string id);
+
+        /// <summary>GetAgentMemory — the file, its resolved cap and its sidecar provenance.</summary>
+        Task<AgentMemory> MemoryAsync(string id);
+
+        /// <summary>
+        /// WriteAgentMemory — replace only the memory file. A cap or conflict refusal is thrown with the
+        /// engine's own Status.Messages, never re-derived in the page.
+        /// </summary>
+        Task<AgentMemory> WriteMemoryAsync(AgentMemoryWriteRequest request);
 
         /// <summary>GetToolList — the tools the agent's own proxy connection offers. Empty is a real answer.</summary>
         Task<List<AgentToolRow>> ToolsAsync(string agentId);
