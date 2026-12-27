@@ -103,17 +103,70 @@ namespace ES.Engine.Service
         }
 
         /// <summary>
-        /// Write the memory file. Empty text DELETES it, because an emptied textarea means "no memory",
-        /// not "a memory consisting of whitespace" — and a blank file would still be loaded every run.
+        /// Write the memory file, with no override from the agent: the engine's own cap decides.
+        ///
+        /// Kept so a caller that has no agent to resolve an override against (and every caller that predates
+        /// the cap) still goes through the one write path rather than reaching for File.WriteAllText.
         /// </summary>
         internal static bool WriteMemory(string agentId, string text)
         {
+            // No agent, so no override: the engine setting falls back to the literal default inside the
+            // resolver. Same three levels the tool and the owner's save use, so there is one ceiling.
+            return WriteMemory(agentId, text,
+                               AgentLimits.MemoryMaxBytes(null, MemoryMaxBytesSetting()),
+                               out _);
+        }
+
+        /// <summary>
+        /// Write the memory file under a ceiling, in BYTES. Empty text DELETES it, because an emptied
+        /// textarea means "no memory", not "a memory consisting of whitespace" — and a blank file would
+        /// still be loaded every run.
+        ///
+        /// ⚠️ THE CEILING IS AN ARGUMENT, NOT SOMETHING READ HERE. The caller resolves it (agent override →
+        /// engine setting → literal default, see <see cref="AgentLimits.MemoryMaxBytes"/>), because this
+        /// method is the WRITE and must not be the thing that decides policy — and because the two callers
+        /// hold the agent definition in hand already (the run's own agent, or the definition being saved)
+        /// while reading the roster back here would be a second lookup of a value they are holding.
+        ///
+        /// ⚠️ THE CAP COVERS BOTH WRITERS ON PURPOSE. Two things produce a memory file: the agent's own
+        /// write_memory tool, and the owner editing it on the agent page. The ceiling lives HERE so neither
+        /// can walk around it — the owner's edit is the one that is meant to WIN, and a rule enforced only
+        /// in the tool is a rule that half the estate ignores.
+        ///
+        /// ⚠️ AN OVER-CAP WRITE IS REFUSED WHOLE, NEVER TRIMMED. A memory cut to fit ends mid-sentence and
+        /// reads as a memory the agent was handed corrupted, and the agent cannot tell — so the refusal
+        /// names the sizes and the writer decides.
+        /// </summary>
+        /// <param name="maxBytes">The resolved ceiling in bytes for this writer.</param>
+        /// <param name="refusal">Why the write was refused, naming the current size, the attempted size and the cap.</param>
+        internal static bool WriteMemory(string agentId, string text, int maxBytes, out string refusal)
+        {
+            refusal = null;
+
             string path = MemoryPath(agentId);
 
             if (path == null)
             {
                 // No logging here on purpose: this is the RULE, and the estate's rules are pure so they can
                 // be tested without an engine around them. The caller reports the refusal to whoever asked.
+                refusal = $"Refused: [{agentId}] is not a plain agent id, so it has no memory file.";
+
+                return false;
+            }
+
+            // Deleting is not writing, so no ceiling applies to it — see the comment on the whitespace case
+            // below. Without this, a confused agent could never empty its own memory.
+            bool overCap = maxBytes > 0
+                        && !string.IsNullOrWhiteSpace(text)
+                        && EngineMemory.ByteCount(text) > maxBytes;
+
+            if (overCap)
+            {
+                int currentBytes = EngineMemory.ByteCount(ReadMemory(agentId));
+                int attemptedBytes = EngineMemory.ByteCount(text);
+
+                refusal = EngineMemory.Refusal(currentBytes, attemptedBytes, maxBytes);
+
                 return false;
             }
 
@@ -127,14 +180,20 @@ namespace ES.Engine.Service
                     return true;
                 }
 
+                // AtomicFile.Write, not File.WriteAllText: memory is READ at the start of every run, so a
+                // half-written file does not merely look wrong for a moment — it begins a run with
+                // truncated instructions, and the agent acts on them believing them. Staged beside the
+                // file and moved over it, so the previous memory survives a crash mid-write.
                 Directory.CreateDirectory(MEMORY_DIRECTORY);
-                File.WriteAllText(path, text);
+                AtomicFile.Write(path, text);
 
                 return true;
             }
             catch (Exception exc)
             {
                 Logging.Error($"Could not write the memory file for agent [{agentId}]", exc);
+
+                refusal = $"The memory file for [{agentId}] could not be written: {exc.Message}";
 
                 return false;
             }

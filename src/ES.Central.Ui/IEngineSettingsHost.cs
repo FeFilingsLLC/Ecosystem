@@ -61,6 +61,15 @@ namespace ES.Central.Ui
             new("IMAGEMAXBYTES", "Image cap",
                 "The largest image an agent may be handed. Blank means no cap.", "1048576", "bytes"),
 
+            // The ceiling on an agent's MEMORY FILE, in BYTES. Beside the image cap because it is the same
+            // kind of judgement — how much of the estate's budget one agent may spend on itself — but it is
+            // a per-run cost rather than a one-off one: memory is re-sent on the first call of EVERY run.
+            new("MEMORYMAXBYTES", "Memory cap",
+                "The default ceiling on an agent's memory file, in BYTES. It applies to the agent's own "
+                + "write_memory tool and to your edit on the agent page alike, and an agent's own memory cap "
+                + "field overrides it. Memory is re-sent at the start of every run, so the size of the file "
+                + "is a cost paid on every run rather than once.", "4096", "bytes"),
+
             new("AGENTLLMFALLBACK", "Proxy fallback",
                 "Whether an agent moves to the next proxy in its chain when one stops answering. Off means a "
                 + "failing proxy fails the run.", "on"),

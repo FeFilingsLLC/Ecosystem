@@ -178,6 +178,21 @@ service esengine {
   // Import a package into this engine's skill library. The skill arrives UNGRANTED:
   // no agent may load it until its own SkillIds names it.
   rpc ImportSkillPackage (SkillPackageImportRequest) returns (SkillPackageImportReply);
+
+  // Read an agent's memory AS A FILE: its text, its size against its cap, the ceiling that
+  // decided and where that ceiling came from, and who wrote it and when.
+  //
+  // Separate from UpdateAgentInfo on purpose: reading memory through the whole agent definition
+  // means a client that only wants to look at it has to hold every other field of the agent
+  // correctly as well.
+  rpc GetAgentMemory (AgentMemoryRequest) returns (AgentMemoryReply);
+
+  // Write an agent's memory file WITHOUT saving the whole agent definition.
+  //
+  // Wholesale, like the write_memory tool: the text is the WHOLE new memory, never an append.
+  // Optimistic on base_sha, so a writer that read a memory and then wrote over somebody else's
+  // newer write is refused rather than merged.
+  rpc WriteAgentMemory (AgentMemoryWriteRequest) returns (AgentMemoryReply);
 }
 
 // Operation info
@@ -249,9 +264,47 @@ message AgentResponse {
 
 }
 
+/* The whole-agent envelope — both directions of UpdateAgentInfo and the reply of GetAgentInfo.
+ *
+ * ⚠️ WHY memory_base_sha LIVES HERE AND NOT ONLY ON THE NARROW RPC. The owner's Save button is an
+ * UpdateAgentInfo carrying a whole definition with the memory textarea in it, and that save writes the
+ * memory file too. So the hazard on this card — an agent calling write_memory while the owner's editor
+ * is open, then being silently overwritten by that Save — arrives through THIS message, and the narrow
+ * WriteAgentMemory RPC cannot close it. The conflict rule has to be reachable from here as well.
+ */
+
 // Agent response
 message AgentInfo {
 	Agent agentDefinition = 1;
+
+	/* The sha256 of the memory this client last READ, lowercase hex; "" means "no memory".
+	 *
+	 * On a REQUEST (UpdateAgentInfo): the console echoes back the sha it got from GetAgentInfo's reply or
+	 * from GetAgentMemory, so the engine can tell whether the file moved under the open editor before it
+	 * writes the memory out of the textarea.
+	 *
+	 * ⚠️ THIS FIELD IS `optional` AND PRESENCE, NOT VALUE, IS THE RULE. proto3 cannot tell an unset plain
+	 * string apart from "", so an earlier version of this rule encoded presence IN THE VALUE: "" meant
+	 * "this writer does not track the file", skip the check. That had a hole exactly where this card
+	 * cares most — an agent whose memory file does not exist yet digests to "" too, so an owner opening
+	 * an empty editor, an agent calling write_memory behind them, then Save would echo "" and the engine
+	 * could not tell that from an old client. It skipped the check and silently clobbered the agent's
+	 * write. A value that has to mean two things cannot refuse the case that matters, and an EMPTY MEMORY
+	 * is the normal first state a person sees, not an edge case.
+	 *
+	 * `optional` (proto3 field presence) makes the three cases distinct and honest:
+	 *   - HasMemoryBaseSha == false    → no field was sent = an OLD client = untracked = SKIP the check.
+	 *                                    Exactly today's behaviour for existing consoles, phones and
+	 *                                    routines, so nothing already deployed starts being refused.
+	 *   - HasMemoryBaseSha == true, "" → "I read this file and it had NO memory" → CHECKED as a claim:
+	 *                                    if the file now holds memory, REFUSE.
+	 *   - HasMemoryBaseSha == true, sha → "I read this sha" → CHECKED against the file as it stands now.
+	 *
+	 * ⚠️ ON A REPLY the engine sets it to the sha of the memory the write just left behind, so the console
+	 * always has a value to echo. With `optional`, SETTING it always marks it present — which is what we
+	 * want on a reply: the reply claims something about the file, so it must arrive claiming it.
+	 */
+	optional string memory_base_sha = 2;
 }
 
 // Start agent request
@@ -684,4 +737,97 @@ message TlsTrustListReply {
   Status status = 1;
   repeated TlsCertificate peers = 2;
   bool restartrequired = 3;   // true after a change: the TLS server reads this list at start-up only
+}
+
+
+/* The agent's memory file, as a client reads and writes it.
+ *
+ * ⚠️ Sizes are BYTES and never characters. Memory is re-sent in full on the first call of every run,
+ * so what a memory costs is what it occupies on the wire and in the context window — and the two stop
+ * being the same number the moment a line is non-ASCII. A cap counted in characters would let a CJK or
+ * emoji memory occupy roughly three times the size the owner allowed, on every call of every run, and
+ * the owner would never see it because the number they typed and the number the engine enforced would
+ * be measuring different things.
+ *
+ * ⚠️ WHY base_sha. A memory is edited by TWO kinds of writer: the owner in the console, and the agent
+ * itself through write_memory. A last-write-wins save loses whichever writer was slower to finish — and
+ * the lost write is invisible, because both writers saw a successful save. So a write carries the sha
+ * of the text the writer last READ, and a mismatch means somebody wrote the memory in between: the
+ * write is REFUSED and nothing is merged. This is the estate's existing convention (ES.KB/Repo/
+ * KbWriteService.cs), reused rather than invented a second time, so a console page and a KB document
+ * behave the same way when two hands reach for the same thing. An empty base_sha means "this writer
+ * saw no memory at all", which is refused too when a memory has since appeared.
+ *
+ * ⚠️ WHY provenance is a SIDECAR and not part of `text`. The memory text is loaded wholesale into the
+ * model's context at the start of every run and is phrased as instructions the model believes. A line
+ * reading "written by owner (console) at 2026-10-06" placed in that text would be read as an
+ * instruction about the agent, acted on, and counted against its cap on every run forever. So the
+ * audit trail lives beside the file in <agent id>.history.jsonl and is never loaded into a context:
+ * the memory stays clean text, and the trace stays readable.
+ */
+
+// Read an agent's memory file. Nothing but the id is needed: a reader is not a writer.
+message AgentMemoryRequest {
+  ClientId clientid = 1;
+  string agentid = 2;
+  TimeStamp timestamp = 3;
+}
+
+// Replace an agent's memory file. The whole text, the sha the writer read, and who is writing.
+message AgentMemoryWriteRequest {
+  ClientId clientid = 1;
+  string agentid = 2;
+  TimeStamp timestamp = 3;
+
+  // The WHOLE new memory — a wholesale write, exactly as the write_memory tool writes it. Empty or
+  // whitespace means "no memory" and deletes the file, which is never refused.
+  string text = 4;
+
+  // The sha256 of the text this writer last READ, empty when it saw no memory. A mismatch with the
+  // file as it stands is refused, not merged — see the block comment above.
+  string base_sha = 5;
+
+  // Who is writing, for the provenance line, e.g. "owner (console)". The agent's own tool writes are
+  // attributed to the agent itself.
+  string actor = 6;
+}
+
+// One write of an agent's memory, as recorded in the sidecar history file.
+message AgentMemoryProvenance {
+  string at = 1;     // ISO-8601 UTC
+  string actor = 2;  // who wrote it
+  int32 bytes = 3;   // the size the write left behind, UTF-8
+  string sha = 4;    // sha256 hex of the text that write produced; "" for "no memory"
+}
+
+// What the file holds now, the ceiling that bounds it, and who has written it.
+message AgentMemoryReply {
+  Status status = 1;
+
+  // What the file holds now: the whole memory, or empty for "no memory".
+  string text = 2;
+
+  // How many bytes that text occupies (UTF-8) — the number the cap is measured against.
+  int32 bytes = 3;
+
+  // sha256 hex of the text, lowercase; the empty string means "no memory". A writer echoes this back
+  // as base_sha on its next write.
+  string sha = 4;
+
+  // The resolved ceiling in bytes — agent override, then the engine setting, then the literal default.
+  int32 cap_bytes = 5;
+
+  // WHICH level decided: exactly one of "agent", "engine", "default". Said out loud because a number
+  // on its own sends the owner to edit a field that was never the one in force.
+  string cap_source = 6;
+
+  // ISO-8601 UTC of the newest provenance entry, "" when there is none.
+  string last_changed = 7;
+
+  // The actor of the newest provenance entry, "" when there is none.
+  string last_actor = 8;
+
+  // Every write this engine can still account for, NEWEST LAST — the order a person reads a
+  // history in. Empty when the history file is missing or corrupt, which is never an error.
+  repeated AgentMemoryProvenance history = 9;
 }

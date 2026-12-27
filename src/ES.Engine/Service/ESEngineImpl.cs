@@ -397,6 +397,14 @@ namespace ES.Engine.Service
         }
 
         /// <summary>
+        /// The actor named in the provenance trail for a whole-agent save: a person pressing Save in the
+        /// agent editor. Named as a constant because it has to read IDENTICALLY on every one of those lines
+        /// — "who wrote this" is only useful if the same hand is always spelled the same way, and a
+        /// literal repeated at the call site is how two spellings get into an audit trail.
+        /// </summary>
+        internal const string OWNER_EDITOR_ACTOR = "owner (agent editor)";
+
+        /// <summary>
         /// Update agent info
         /// </summary>
         public override async Task<AgentResponse> UpdateAgentInfo(AgentInfo request, ServerCallContext context)
@@ -444,22 +452,85 @@ namespace ES.Engine.Service
                     };
                 }
 
-                // The memory is a FILE the owner keeps, not a field of the roster: stored here it would
-                // have two homes and drift. Take it off the definition before it is stored, and put it
-                // back on the reply so the console's draft keeps what was just saved.
-                if (!WriteMemory(agentId, newAgentDefinition.Memory))
+                /* ⚠️ THE CONFLICT CHECK, AND IT RUNS BEFORE THE ROSTER IS TOUCHED. This whole-agent save
+                 * writes the agent's memory file out of the textarea, so it is a SECOND writer of that file
+                 * — the other being the agent's own write_memory tool (#38). An owner who opened the editor
+                 * before an agent wrote its memory and presses Save afterwards must be REFUSED, not allowed
+                 * to clobber silently; that is exactly the hazard this card exists for, and the narrow
+                 * WriteAgentMemory RPC does not close it because the Save button never goes through it.
+                 *
+                 * Checked against the file as it stands NOW, using the one rule (AgentMemory.CheckConflict)
+                 * rather than a second comparison, and refused with the same shape as every other refusal
+                 * here: Status.Success false and ONE readable line in Messages. Nothing above has yet been
+                 * applied — the roster below is untouched, so the definition is not half-saved.
+                 *
+                 * Back-compatibility lives in the rule's `tracked` argument, and its input is the wire's
+                 * FIELD PRESENCE rather than the field's value: HasMemoryBaseSha false means an old console,
+                 * MAUI phone or routine that has never heard of the field sent nothing at all, so those
+                 * clients keep saving exactly as they always have. HasMemoryBaseSha true with an empty value
+                 * means "I read this file and it had no memory" — which is CHECKED, because that is precisely
+                 * the state a person sees before any agent has written anything and the state the card exists
+                 * to protect. Encoding that distinction in the value instead would have skipped the check for
+                 * the empty-memory case too.
+                 */
+                string currentMemory = ReadMemory(agentId);
+
+                if (!AgentMemory.CheckConflict(request.MemoryBaseSha, AgentMemory.Sha256Hex(currentMemory),
+                                               EngineMemory.ByteCount(currentMemory),
+                                               request.HasMemoryBaseSha, out string conflict))
                 {
-                    Logging.Warn($"Refused a memory write for agent [{agentId}]: that is not a plain agent id.");
+                    Logging.Warn($"Refused an agent save whose memory base sha had moved for agent [{agentId}]: {conflict}");
 
                     return new AgentResponse()
                     {
                         Status = new FPC.Status()
                         {
                             Success = false,
-                            Messages = { $"The agent was not saved: its memory could not be written for id [{agentId}]" }
+                            Messages = { $"The agent was not saved: {conflict}" }
                         }
                     };
                 }
+
+                // The memory is a FILE the owner keeps, not a field of the roster: stored here it would
+                // have two homes and drift. Take it off the definition before it is stored, and put it
+                // back on the reply so the console's draft keeps what was just saved.
+                //
+                // ⚠️ The ceiling is resolved HERE and passed in, because the definition being saved holds
+                // the agent's own override and the engine holds the setting — this is the one place that
+                // has both, and the write itself must not go looking for policy. The refusal is passed
+                // back through so the owner sees the SIZES rather than "could not be written", which sends
+                // them to the wrong fix.
+                if (!WriteMemory(agentId, newAgentDefinition.Memory,
+                                 AgentLimits.MemoryMaxBytes(newAgentDefinition, MemoryMaxBytesSetting()),
+                                 out string memoryRefusal))
+                {
+                    Logging.Warn($"Refused a memory write for agent [{agentId}]: {memoryRefusal}");
+
+                    return new AgentResponse()
+                    {
+                        Status = new FPC.Status()
+                        {
+                            Success = false,
+                            Messages = { $"The agent was not saved: {memoryRefusal}" }
+                        }
+                    };
+                }
+
+                /* ⚠️ PROVENANCE FOR THE MOST COMMON WRITER OF ALL. Every other writer of a memory traces
+                 * itself (the agent's tool records actor = its own id; the console's memory panel names
+                 * itself), so without this line these are the ONLY lines in the audit trail with nobody
+                 * named beside them — and "every line traceable to who wrote it" would be false for the
+                 * path most saves take.
+                 *
+                 * The actor reads "owner (agent editor)" because that is literally what happened: a person
+                 * pressed Save in the agent editor, which is distinct from the memory panel's narrow write,
+                 * where the console labels itself and could name any page it came from.
+                 *
+                 * ⚠️ A DELETION IS TRACED TOO. Whitespace text deletes the file (see ESEngineImpl.
+                 * WriteMemory), so this records bytes 0 and sha "" — an emptied memory shows up in the
+                 * history as the deletion it was instead of the trail simply stopping.
+                 */
+                RecordMemoryWrite(agentId, OWNER_EDITOR_ACTOR, newAgentDefinition.Memory);
 
                 newAgentDefinition.Memory = string.Empty;
 
@@ -482,7 +553,22 @@ namespace ES.Engine.Service
                     Status = new FPC.Status() { Success = true },
                     Info = new AgentInfo()
                     {
-                        AgentDefinition = WithMemory(newAgentDefinition)
+                        AgentDefinition = WithMemory(newAgentDefinition),
+
+                        /* ⚠️ THE REPLY CARRIES THE NEW BASE. It is the sha of the memory this save just left
+                         * behind, read back OFF DISK rather than digested from what we meant to write, so a
+                         * console that stores it and echoes it on its next save can tell "nobody moved it"
+                         * from "somebody did". That round trip through the reply is what makes read → edit
+                         * → save → edit again work without a second GetAgentMemory call.
+                         *
+                         * Old clients ignore an unknown field, so setting it costs them nothing.
+                         *
+                         * ⚠️ The field is `optional`, so assigning it above MARKS IT PRESENT on the reply.
+                         * That is wanted here: a reply always claims something about the file, so it should
+                         * arrive claiming it — and the console can then echo a present field back verbatim,
+                         * including when the memory was emptied (the sha of "no memory").
+                         */
+                        MemoryBaseSha = AgentMemory.Sha256Hex(ReadMemory(agentId)),
                     }
                 };
             }

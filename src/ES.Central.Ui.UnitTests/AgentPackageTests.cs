@@ -20,6 +20,7 @@ public sealed class AgentPackageTests
         RunDeadlineSeconds = 900,
         RunWallCapSeconds = 3600,
         MaxConsecutiveFailures = 5,
+        MemoryMaxBytes = 8192,
         SystemPrompt = new AgentPrompt
         {
             Id = "sysPrompt",
@@ -68,6 +69,11 @@ public sealed class AgentPackageTests
         // (a) The image connection SURVIVES the round trip by name, not only through SameAs: a save that
         // drops it here is a save that silently takes an agent's image generation away.
         Assert.Equal("a1b2c3d4-0000-4000-8000-000000000001", read.Agent.ImageProxyConnectionId);
+
+        // (c) The agent's OWN memory cap survives the file too. ⚠️ Losing it is not a loud failure: the field
+        // comes back 0, which means "use the engine-level setting", so an owner who set a ceiling of their own
+        // is quietly reverted and only hears about it at the next over-cap write. Same trap as (a), one hop on.
+        Assert.Equal(8192, read.Agent.MemoryMaxBytes);
         Assert.Contains("\"formatVersion\": 1", json);
         Assert.Contains("\"kind\": \"ecosystem-agent\"", json);
         Assert.DoesNotContain("apikey", json, StringComparison.OrdinalIgnoreCase);
@@ -136,6 +142,37 @@ public sealed class AgentPackageTests
     /// </summary>
     public sealed class ImageProxyConnectionFieldTests
     {
+        /// <summary>
+        /// What BOTH agent hosts do with the cap going page -> proto. ⚠️ Clamped, not cast: the proto side is
+        /// a uint32 and casting a negative straight across would give ~4 billion bytes of "override". This is
+        /// the shape of ServerEngineAgentHost.ToWire / DeviceEngineAgentHost.ToWire.
+        /// </summary>
+        static uint CapToWire(int bytes)
+        {
+            if (bytes <= 0)
+                return 0u;
+
+            return bytes > int.MaxValue ? (uint)int.MaxValue : (uint)bytes;
+        }
+
+        /// <summary>And proto -> page, where a huge uint must not land on a NEGATIVE int cap.</summary>
+        static int CapFromWire(uint bytes) => bytes > int.MaxValue ? int.MaxValue : (int)bytes;
+
+        /// <summary>The cap alone, both directions — exactly the line each host adds beside its other fields.</summary>
+        static Agent MemoryCapToProto(AgentDefinition agent) => new()
+        {
+            Id = agent.Id ?? string.Empty,
+            Name = agent.Name ?? string.Empty,
+            MemoryMaxBytes = CapToWire(agent.MemoryMaxBytes)
+        };
+
+        static AgentDefinition MemoryCapToDefinition(Agent agent) => new()
+        {
+            Id = agent.Id ?? string.Empty,
+            Name = agent.Name ?? string.Empty,
+            MemoryMaxBytes = CapFromWire(agent.MemoryMaxBytes)
+        };
+
         /// <summary>Exactly what both hosts' ToProto set for this field.</summary>
         static Agent ToProto(AgentDefinition agent) => new()
         {
@@ -171,6 +208,70 @@ public sealed class AgentPackageTests
 
             Assert.Equal("a1b2c3d4-0000-4000-8000-000000000001", read.ImageProxyConnectionId);
             Assert.True(original.SameAs(read));
+        }
+
+        /// <summary>
+        /// The memory cap's half of the same trap. ⚠️ A definition that loses <c>MemoryMaxBytes</c> anywhere
+        /// between the form and the record comes back carrying 0, which does not fail loudly — it quietly
+        /// reverts the agent to the ENGINE-level cap, and only the next over-cap write says anything at all.
+        /// So the cap is pinned here at every hop it makes: JSON out, JSON in, then proto out and back.
+        /// </summary>
+        [Fact]
+        public void A_save_does_not_delete_the_memory_cap()
+        {
+            AgentDefinition original = new()
+            {
+                Id = "software-1",
+                Name = "Software I",
+                MemoryMaxBytes = 8192
+            };
+
+            // export -> import (the package file), which is where Clone() could drop it.
+            AgentPackageRead imported = AgentPackage.Read(
+                Encoding.UTF8.GetBytes(AgentPackage.ToJson(original)));
+            Assert.True(imported.Ok, imported.Error);
+            Assert.Equal(8192, imported.Agent.MemoryMaxBytes);
+
+            // then the wire: definition -> proto -> agents.json -> proto -> definition.
+            AgentList list = new AgentList();
+            list.Agents.Add(MemoryCapToProto(imported.Agent).Clone());
+
+            AgentList reloaded = AgentList.Parser.ParseJson(list.ToString());
+            AgentDefinition read = MemoryCapToDefinition(reloaded.Agents[0]);
+
+            Assert.Equal(8192, read.MemoryMaxBytes);
+            Assert.True(original.SameAs(read));
+            Assert.Contains("\"memoryMaxBytes\": 8192", list.ToString());
+        }
+
+        /// <summary>An empty cap stays empty rather than becoming a nonsense uint32 on the way out.</summary>
+        [Fact]
+        public void No_memory_cap_means_no_cap_field_and_never_an_absurd_uint()
+        {
+            AgentDefinition original = new() { Id = "software-1", Name = "Software I" };
+
+            // 0 means "use the engine-level memory cap" — it must NOT wrap to uint.MaxValue (-1 cast), which
+            // the resolver would read as an enormous override instead of "say nothing".
+            Agent message = MemoryCapToProto(original);
+            Assert.Equal(0u, message.MemoryMaxBytes);
+            Assert.DoesNotContain("memoryMaxBytes", message.ToString());
+        }
+
+        /// <summary>
+        /// The cap lives at a stable proto number under a key a person can find in agents.json, which a
+        /// hand-edited record depends on. Looked up by NAME so a rename breaks it rather than slipping past.
+        /// </summary>
+        [Fact]
+        public void The_memory_cap_is_a_uint_named_memory_max_bytes_at_number_16()
+        {
+            var field = Agent.Descriptor.FindFieldByName("memory_max_bytes");
+
+            Assert.NotNull(field);
+            Assert.Equal(16, field!.FieldNumber);
+            // A uint32 on the wire, which is what lets an agent's own cap exceed int.MaxValue at all; the
+            // hosts clamp it on the way in rather than letting the engine see a negative.
+            Assert.Equal(Google.Protobuf.Reflection.FieldType.UInt32, field.FieldType);
+            Assert.Equal("memoryMaxBytes", field.JsonName);
         }
 
         [Fact]

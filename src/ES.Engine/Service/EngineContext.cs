@@ -53,6 +53,21 @@ namespace ES.Engine.Service
         public const string IMAGE_MAX_SETTING = "IMAGEMAXBYTES";
 
         /// <summary>
+        /// The default ceiling on an agent's MEMORY FILE, in BYTES.
+        ///
+        /// ⚠️ BYTES, not characters: memory is re-sent in full on the first call of EVERY run, so the size of
+        /// the file is a per-run cost — and characters stop being bytes the moment a line is non-ASCII. A
+        /// cap counted in characters would let a CJK memory grow to roughly three times what the owner
+        /// allowed, on every call of every run.
+        ///
+        /// Small on purpose: memory is what the agent believes about itself and its owner, and the moment it
+        /// grows to a transcript it has stopped being a memory and become a second context window.
+        /// </summary>
+        public const int DEFAULT_MEMORY_MAX_BYTES = 4096;
+
+        public const string MEMORY_MAX_SETTING = "MEMORYMAXBYTES";
+
+        /// <summary>
         /// How many recent messages are kept verbatim.
         ///
         /// Not configurable on purpose: a run that cannot see what it just did will do it again, and six

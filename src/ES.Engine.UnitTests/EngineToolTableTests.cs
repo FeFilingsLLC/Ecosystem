@@ -1,5 +1,7 @@
 using ES.Engine.Service;
+using ES.Proto.Agents;
 using System.Collections.Generic;
+using System.Reflection;
 using Xunit;
 
 namespace ES.Engine.UnitTests
@@ -15,11 +17,20 @@ namespace ES.Engine.UnitTests
     /// </summary>
     public class EngineToolTableTests
     {
+        /// <summary>
+        /// How many tools the table holds on a skill-less engine, written down once.
+        ///
+        /// ⚠️ This is the absolute pin — the derived counts above prove the table and the list agree, and
+        /// this one proves the list is the right SIZE. Ten acting tools plus nothing else: an eleventh
+        /// appearing here means a tool was added that this file does not know about.
+        /// </summary>
+        private const int EXPECTED_SKILL_LESS_TOOLS = 11;
+
         /// <summary>Tools that exist whatever the skill library looks like.</summary>
         private static readonly string[] AlwaysBuilt =
         {
             "run_command", "run_on_host", "patch_on_host", "dispatch_agent", "wait", "generate_image",
-            "read_file", "search_files", "write_file", "patch"
+            "write_memory", "read_file", "search_files", "write_file", "patch"
         };
 
         private static readonly string[] SkillTools = { "load_skill", "run_skill_script" };
@@ -39,6 +50,11 @@ namespace ES.Engine.UnitTests
             foreach (string tool in SkillTools)
                 Assert.False(local.ContainsKey(tool), $"[{tool}] should not be offered with no library");
 
+            // ⚠️ The three count assertions below are DERIVED from AlwaysBuilt.Length on purpose: a
+            // hand-written number would keep passing while the table drifted, and it would also fail every
+            // time a tool is added for a reason unrelated to this test. Adding a tool to AlwaysBuilt is the
+            // whole edit — the counts follow. The absolute pin lives in the last test below, where the
+            // number is worth writing down.
             Assert.Equal(AlwaysBuilt.Length, local.Count);
         }
 
@@ -60,6 +76,34 @@ namespace ES.Engine.UnitTests
         }
 
         [Fact]
+        public void The_skill_less_table_is_the_size_we_say_it_is()
+        {
+            Assert.Equal(EXPECTED_SKILL_LESS_TOOLS, AgentWorkerThread.LocalToolBindings(false, false).Count);
+        }
+
+        [Fact]
+        public void The_memory_tool_description_says_the_cap_is_in_BYTES_and_names_no_number()
+        {
+            // ⚠️ The description is built ONCE with no agent in scope, so a per-agent number in it would be
+            // a second source of truth that goes stale the moment an agent overrides the engine setting.
+            // What it may say is the UNIT and the rule; the refusal names the real numbers per call.
+            AgentWorkerThread.ToolBinding binding =
+                AgentWorkerThread.LocalToolBindings(false, false)[AgentWorkerThread.WRITE_MEMORY_TOOL];
+
+            Assert.Contains("BYTES", binding.Tool.Description, StringComparison.Ordinal);
+            Assert.Contains("refused WHOLE", binding.Tool.Description, StringComparison.Ordinal);
+            Assert.Contains("never trimmed", binding.Tool.Description, StringComparison.Ordinal);
+
+            // …and no byte count is baked in. "4096" is the engine default today; if it ever appears here
+            // the description has started promising a number this engine does not decide.
+            Assert.DoesNotContain("4096", binding.Tool.Description, StringComparison.Ordinal);
+
+            // One input, and it is NOT an agent id: the file written is always the caller's own.
+            Assert.Single(binding.Tool.Inputs.Pairs);
+            Assert.Equal("text", Assert.Single(binding.Tool.Inputs.Pairs).Key);
+        }
+
+        [Fact]
         public void The_file_grants_are_not_tool_names()
         {
             // Two grants cover four tools: the console ticks the GRANT, the model calls the TOOL. A
@@ -72,5 +116,74 @@ namespace ES.Engine.UnitTests
             Assert.True(local.ContainsKey(EngineFiles.READ_TOOL));
             Assert.True(local.ContainsKey(EngineFiles.WRITE_TOOL));
         }
+
+        #region Who may write memory
+
+        /// <summary>
+        /// Invoke the private PermittedTools on a worker built around a given agent.
+        ///
+        /// It is private because it is a property of a RUN, resolved once from the agent's own tool list —
+        /// reached by reflection here rather than widened to public for a test. Same helper shape as the
+        /// image-generation tests use.
+        /// </summary>
+        private static Dictionary<string, AgentWorkerThread.ToolBinding> Permit(Agent agent,
+            Dictionary<string, AgentWorkerThread.ToolBinding> table)
+        {
+            AgentWorkerThread worker = new AgentWorkerThread(agent, null, null);
+
+            MethodInfo permitted = typeof(AgentWorkerThread).GetMethod("PermittedTools",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+
+            Assert.NotNull(permitted);
+
+            return (Dictionary<string, AgentWorkerThread.ToolBinding>)permitted.Invoke(worker, new object[] { table });
+        }
+
+        [Fact]
+        public void Write_memory_is_withheld_from_an_agent_that_did_not_tick_it()
+        {
+            Dictionary<string, AgentWorkerThread.ToolBinding> table = AgentWorkerThread.LocalToolBindings(true, true);
+
+            Agent agent = new Agent() { Id = "worker", Name = "Worker", ToolIds = { "read_file" } };
+
+            Dictionary<string, AgentWorkerThread.ToolBinding> kept = Permit(agent, table);
+
+            Assert.False(kept.ContainsKey("write_memory"));
+        }
+
+        [Fact]
+        public void Write_memory_is_present_for_an_agent_that_ticked_it()
+        {
+            Dictionary<string, AgentWorkerThread.ToolBinding> table = AgentWorkerThread.LocalToolBindings(true, true);
+
+            Agent agent = new Agent() { Id = "keeper", Name = "Keeper", ToolIds = { "read_file", "write_memory" } };
+
+            Dictionary<string, AgentWorkerThread.ToolBinding> kept = Permit(agent, table);
+
+            Assert.True(kept.ContainsKey("write_memory"));
+        }
+
+        [Fact]
+        public void An_empty_tool_list_does_NOT_grant_write_memory()
+        {
+            // ⚠️ The regression this pins: "an empty list means all of them" is what every agent had before
+            // grants existed, so a tool added without an explicit refusal here would hand itself to the
+            // whole roster — including the agents that only read mail. An agent that writes what every
+            // future run of itself BELIEVES is a decision the owner makes, so it is ticked or it is not.
+            Dictionary<string, AgentWorkerThread.ToolBinding> table = AgentWorkerThread.LocalToolBindings(true, true);
+
+            Agent agent = new Agent() { Id = "nobody", Name = "Nobody" };
+
+            Dictionary<string, AgentWorkerThread.ToolBinding> kept = Permit(agent, table);
+
+            Assert.False(kept.ContainsKey("write_memory"));
+
+            // …and the same for the other nine, so this one case cannot drift on its own.
+            Assert.False(kept.ContainsKey("run_command"));
+            Assert.False(kept.ContainsKey("dispatch_agent"));
+            Assert.False(kept.ContainsKey("generate_image"));
+        }
+
+        #endregion
     }
 }

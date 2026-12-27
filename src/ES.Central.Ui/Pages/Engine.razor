@@ -202,14 +202,105 @@ else
                 </b>
             </div>
 
-            <div class="kv">
+            <div class="kv" id="agent-memory-panel">
                 @{
-                    string memoryTip = "Loaded at the start of every run, like the system prompt — so this agent believes it unconditionally. Stored in its own file (/rt/appData/memory/" + _draft.Id + ".md) and editable on disk as well as here. A stale line is worse than no line.";
+                    string memoryTip = "Memory is read at the START of a run. A continued thread keeps the memory it began with, so a change reaches NEW sessions only. Stored in its own file and editable on disk as well as here. A stale line is worse than no line.";
                 }
-                <span class="has-tip" title="@memoryTip">Memory</span>
+                <span class="has-tip" title="@memoryTip">Memory file</span>
                 <b>
-                    <textarea class="prompt" @bind="_draft.Memory" @bind:event="oninput"
-                              placeholder="Nothing yet. Short, dated, and only what should be believed every run."></textarea>
+                    <div class="small mono">/rt/appData/memory/@(_draft.Id).md</div>
+
+                    <textarea class="prompt" aria-label="Agent memory file" @bind="_draft.Memory" @bind:event="oninput"
+                              placeholder="Short, dated, and only what should be believed at the start of a run."></textarea>
+
+                    @if (_memory == null)
+                    {
+                        <div class="small muted" role="status" style="margin-top:6px">
+                            @(_isNew
+                                ? "This agent has no memory yet. Save the agent to create its memory file."
+                                : string.IsNullOrWhiteSpace(_memoryError)
+                                    ? "Loading this agent's memory file…"
+                                    : "Memory details are unavailable. Reload the agent before writing memory or saving the definition.")
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="small" style="margin-top:6px">
+                            <strong>@AgentMemoryPanel.ByteCount(_draft.Memory).ToString("N0") / @_memory.CapBytes.ToString("N0") bytes</strong>
+                            — @AgentMemoryPanel.CapSourceLabel(_memory.CapSource, _memory.CapBytes).
+                        </div>
+
+                        @if (_memory.IsEmpty && string.IsNullOrWhiteSpace(_draft.Memory))
+                        {
+                            <div class="small muted" style="margin-top:4px">This agent has no memory yet. That is normal; add a line below when there is something worth remembering.</div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(_memory.LastChanged) || !string.IsNullOrWhiteSpace(_memory.LastActor))
+                        {
+                            <div class="small muted" style="margin-top:4px">
+                                Last changed @(_memory.LastChanged ?? "at an unknown time") by @(_memory.LastActor ?? "an unknown writer").
+                            </div>
+                        }
+
+                        string capWarning = AgentMemoryPanel.OverCapWarning(_memory.Bytes, _draft.Memory, _memory.CapBytes);
+                        if (capWarning != null)
+                        {
+                            <div class="notice bad" role="alert" style="margin-top:6px">@capWarning</div>
+                        }
+
+                        @if (_memory.History.Count > 0)
+                        {
+                            <details style="margin-top:6px">
+                                <summary class="small">Recent writes (@_memory.History.Count)</summary>
+                                <ul class="small muted" style="margin-top:4px">
+                                    @foreach (AgentMemoryWrite write in _memory.History.TakeLast(5).Reverse())
+                                    {
+                                        <li>@write.At — @write.Actor — @write.Bytes.ToString("N0") bytes</li>
+                                    }
+                                </ul>
+                            </details>
+                        }
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_memoryError))
+                    {
+                        <div class="notice bad" role="alert" style="margin-top:6px">@_memoryError</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_memoryStatus))
+                    {
+                        <div class="small saved" role="status" style="margin-top:6px">@_memoryStatus</div>
+                    }
+
+                    @if (!_isNew)
+                    {
+                        <div class="row" style="margin-top:6px">
+                            <button type="button" class="btn" @onclick="SaveMemoryAsync"
+                                    disabled="@(_memory == null || _memorySaving || _saving)">
+                                @(_memorySaving ? "Saving memory…" : "Save memory file")
+                            </button>
+                            <span class="small muted">This saves only the file, not the agent definition.</span>
+                        </div>
+                    }
+
+                    <div class="small muted" style="margin-top:6px">
+                        Memory is read at the <strong>start</strong> of a run. A continued thread keeps the memory it began with;
+                        a change reaches <strong>new sessions</strong> only. A stale line is worse than no line.
+                        The timing stays this way because inference continues a history on a longest-common-prefix match:
+                        changing its beginning forces a full re-prefill, and a memory change must not be appended to the end.
+                    </div>
+                </b>
+            </div>
+
+            @* The cap override remains part of the whole definition. The panel above reports the cap the engine
+               actually resolved, including when this field is empty and an engine/default level supplied it. *@
+            <div class="kv">
+                <span class="has-tip" title="How many bytes this agent's memory file may occupy. Memory is re-sent as part of the system preface on the FIRST call of every run, so its size is a cost paid on every run and not once — that is what the ceiling is for. It applies to BOTH paths into the file: this agent's own write_memory tool and the Save here. ⚠️ An over-cap save is REFUSED with both sizes named, never trimmed: quietly shortening the owner's memory would be worse than refusing. Empty or 0 means the engine-level memory cap. Measured in BYTES because characters and bytes stop being the same number as soon as a line is non-ASCII.">Memory cap (bytes)</span>
+                <b>
+                    <input type="number" min="0" step="512" style="width:110px"
+                           @bind="_draft.MemoryMaxBytes" @bind:event="oninput" />
+                    <span class="small muted" style="margin-left:8px">
+                        @MemoryCapHint()
+                    </span>
                 </b>
             </div>
 
@@ -693,6 +784,17 @@ else
     /// <summary>The agent as the engine has it, for the dirty check and Reset.</summary>
     private AgentDefinition _original;
 
+    /// <summary>
+    /// The memory FILE as last read, kept beside the editable draft. Its Sha is the base both writers echo;
+    /// it is refreshed on load and after each successful narrow or whole-agent write. Never derive this sha
+    /// from the textarea: that would hide a write somebody else made while the editor was open.
+    /// </summary>
+    private AgentMemory _memory;
+    private bool _memorySaving;
+    private string _memoryStatus;
+    private string _memoryError;
+    private int _memoryVersion;
+
     private bool _isNew;
     private bool _saving;
     private bool _confirmDelete;
@@ -1150,6 +1252,27 @@ else
     }
 
     /// <summary>
+    /// What the override field means beside the panel's engine-resolved readout. Once the memory reply has
+    /// arrived, use its cap_source rather than letting an empty override read as though the displayed number
+    /// belonged to this agent. Before that reply, say only that the engine supplies the cap; never guess 4096.
+    /// </summary>
+    private string MemoryCapHint()
+    {
+        if (_draft == null)
+            return string.Empty;
+
+        if (_memory != null && _original != null && _draft.MemoryMaxBytes == _original.MemoryMaxBytes)
+            return "= " + AgentMemoryPanel.CapSourceLabel(_memory.CapSource, _memory.CapBytes);
+
+        if (_memory != null)
+            return $"override edited to {_draft.MemoryMaxBytes:N0} bytes; the panel's number is the currently enforced cap until this definition is saved";
+
+        return _draft.MemoryMaxBytes > 0
+            ? $"override = {_draft.MemoryMaxBytes:N0} bytes; the panel shows the cap once the engine answers"
+            : "empty = the engine supplies the cap; the panel shows its level and number once it answers";
+    }
+
+    /// <summary>
     /// Tick or untick a tool. The selection is written into the draft, which is what
     /// the dirty check compares, so Save lights up immediately.
     /// </summary>
@@ -1282,6 +1405,11 @@ else
     {
         _draft = null;
         _original = null;
+        _memory = null;
+        _memoryStatus = null;
+        _memoryError = null;
+        _memorySaving = false;
+        int memoryVersion = ++_memoryVersion;
         _isNew = false;
         _confirmDelete = false;
         _status = null;
@@ -1299,8 +1427,31 @@ else
             if (_loading)
                 await NotifyAsync();
 
+            // The definition supplies the other fields; the separate memory reply below supplies the text
+            // and the sha that text was actually read under.
             _original = await Agents.GetAsync(agentId);
             _draft = _original.Clone();
+
+            // Memory has its own read surface and its own error line. A failure there must not throw away an
+            // otherwise readable definition; the null snapshot keeps both memory write paths safely closed.
+            try
+            {
+                AgentMemory read = await Agents.MemoryAsync(agentId);
+                if (memoryVersion != _memoryVersion)
+                    return;
+
+                _memory = read;
+                _draft.Memory = read.Text ?? string.Empty;
+                _original.Memory = _draft.Memory;
+            }
+            catch (Exception exc)
+            {
+                if (memoryVersion == _memoryVersion)
+                    _memoryError = "Could not read the memory file: " + AgentMemoryPanel.RefusalLine(exc.Message);
+            }
+
+            if (memoryVersion != _memoryVersion)
+                return;
 
             // The editor binds straight into these; a null from the wire would
             // throw on render rather than showing an empty field.
@@ -1330,6 +1481,11 @@ else
         _confirmDelete = false;
         _status = null;
         _error = null;
+        _memory = null;
+        _memoryStatus = null;
+        _memoryError = null;
+        _memorySaving = false;
+        _memoryVersion++;
         _toolsVersion++;
 
         _draft = new AgentDefinition
@@ -1556,10 +1712,64 @@ else
         }
 
         _draft = _original.Clone();
+        _draft.Memory = _memory?.Text ?? _original.Memory ?? string.Empty;
+        _original.Memory = _draft.Memory;
+        _memoryStatus = null;
+        _memoryError = null;
 
         // Ticked boxes follow the draft, so restoring the draft restores them.
         _status = null;
         _error = null;
+    }
+
+    /// <summary>
+    /// Save ONLY the memory file through its narrow RPC. The engine checks the snapshot sha and the byte cap;
+    /// this method neither trims nor pre-decides a conflict. Its thrown Status.Messages are shown verbatim as
+    /// one line, and the draft keeps the owner's attempted text so nothing is lost on a refusal.
+    /// </summary>
+    private async Task SaveMemoryAsync()
+    {
+        if (_draft == null || _memory == null || _memorySaving || _saving || _isNew)
+            return;
+
+        string agentId = _draft.Id;
+        string attemptedText = _draft.Memory ?? string.Empty;
+        int version = _memoryVersion;
+        _memorySaving = true;
+        _memoryStatus = null;
+        _memoryError = null;
+
+        try
+        {
+            AgentMemory saved = await Agents.WriteMemoryAsync(
+                AgentMemoryPanel.WriteRequest(agentId, attemptedText, _memory));
+
+            if (version != _memoryVersion || !string.Equals(agentId, _draft?.Id, StringComparison.Ordinal))
+                return;
+
+            _memory = saved;
+            _original.Memory = saved.Text ?? string.Empty;
+
+            // Do not replace text typed while the RPC was in flight. The snapshot now describes the version
+            // that was saved, while the newer textarea text remains visibly dirty for the next write.
+            bool typedWhileSaving = !string.Equals(_draft.Memory ?? string.Empty, attemptedText, StringComparison.Ordinal);
+            if (!typedWhileSaving)
+                _draft.Memory = saved.Text ?? string.Empty;
+
+            _memoryStatus = typedWhileSaving
+                ? "The earlier memory text was saved; text typed during the save is still unsaved."
+                : "Memory file saved. It reaches new sessions; a continued thread keeps the memory it began with.";
+        }
+        catch (Exception exc)
+        {
+            if (version == _memoryVersion)
+                _memoryError = AgentMemoryPanel.RefusalLine(exc.Message);
+        }
+        finally
+        {
+            if (version == _memoryVersion)
+                _memorySaving = false;
+        }
     }
 
     private async Task SaveAsync()
@@ -1570,6 +1780,7 @@ else
         _saving = true;
         _status = null;
         _error = null;
+        int saveVersion = _memoryVersion;
 
         try
         {
@@ -1578,6 +1789,12 @@ else
             if (string.IsNullOrEmpty(id))
             {
                 _error = "An agent needs an id.";
+                return;
+            }
+
+            if (!_isNew && _memory == null)
+            {
+                _memoryError = "The memory file has not been read, so this save cannot prove what it is based on. Reload the agent before saving.";
                 return;
             }
 
@@ -1596,17 +1813,74 @@ else
             // the draft as boxes are ticked — nothing to parse here, and the draft
             // is what the dirty check compares, so what you see is what is sent.
 
-            _original = await Agents.SaveAsync(_draft);
+            string savedText = _draft.Memory ?? string.Empty;
+            AgentMemory previousMemory = _memory;
+            AgentSaveResult saved = await Agents.SaveAsync(_draft, _memory?.Sha ?? string.Empty);
+
+            // The RPC may finish after the owner selected another agent. It still saved the old definition,
+            // but none of its reply state may be published into the new editor.
+            if (saveVersion != _memoryVersion)
+                return;
+
+            _original = saved.Agent;
             _draft = _original.Clone();
+            _draft.Memory = savedText;
+            _original.Memory = savedText;
             _status = _isNew ? "created" : "saved";
             _isNew = false;
+            _memoryStatus = null;
+            _memoryError = null;
+
+            // The reply sha is the engine's read-back of what this save left on disk. Keep it immediately,
+            // even if the provenance refresh fails: retaining the old sha would falsely refuse the next save.
+            _memory = new AgentMemory
+            {
+                Text = savedText,
+                Bytes = AgentMemoryPanel.ByteCount(savedText),
+                Sha = saved.MemoryBaseSha ?? string.Empty,
+                CapBytes = previousMemory?.CapBytes ?? 0,
+                CapSource = previousMemory?.CapSource ?? string.Empty,
+                History = previousMemory?.History ?? new List<AgentMemoryWrite>()
+            };
+
+            // Refresh cap and provenance too, but publish that read only while it still matches the reply sha:
+            // another writer in between must remain visible as a conflict, never be adopted silently here.
+            int version = _memoryVersion;
+            try
+            {
+                AgentMemory refreshed = await Agents.MemoryAsync(id);
+                if (version == _memoryVersion
+                    && string.Equals(refreshed.Sha ?? string.Empty, saved.MemoryBaseSha ?? string.Empty, StringComparison.Ordinal))
+                {
+                    _memory = refreshed;
+                    _draft.Memory = refreshed.Text ?? string.Empty;
+                    _original.Memory = _draft.Memory;
+                }
+                else if (version == _memoryVersion)
+                {
+                    _memoryError = "Memory changed again after this save. Reload the agent before writing it again; your saved definition is intact.";
+                }
+            }
+            catch (Exception exc)
+            {
+                // The definition save succeeded; do not report it as failed because the provenance refresh did not.
+                if (version == _memoryVersion)
+                {
+                    _memoryError = "The agent was saved, but its memory details could not be refreshed: "
+                                   + AgentMemoryPanel.RefusalLine(exc.Message);
+                }
+            }
+
+            if (saveVersion != _memoryVersion)
+                return;
 
             await LoadAgentIdsAsync();
             _selectedId = id;
         }
         catch (Exception exc)
         {
-            _error = $"Could not save the agent: {exc.Message}";
+            if (saveVersion == _memoryVersion)
+                _error = "Could not save the agent: " + AgentMemoryPanel.RefusalLine(exc.Message);
         }
         finally
         {
@@ -1797,7 +2071,18 @@ else
             _status = null;
             _error = null;
 
-            AgentDefinition saved = await Agents.SaveAsync(candidate);
+            // A replace is an explicit choice to overwrite the definition AND memory shown in this panel.
+            // Read the current file first so even that path carries a real, checked base sha; for rename/create
+            // the empty sha truthfully says this new id had no memory when the import began.
+            string importBaseSha = string.Empty;
+            if (ImportIdExists() && _importConflict == "replace")
+            {
+                AgentMemory current = await Agents.MemoryAsync(candidate.Id);
+                importBaseSha = current.Sha ?? string.Empty;
+            }
+
+            AgentSaveResult saveResult = await Agents.SaveAsync(candidate, importBaseSha);
+            AgentDefinition saved = saveResult.Agent;
 
             _importAgent = null;
             _importError = null;

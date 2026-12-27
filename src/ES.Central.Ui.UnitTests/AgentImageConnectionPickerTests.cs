@@ -116,6 +116,7 @@ public sealed class AgentImageConnectionPickerTests
         SetProperty(page, "Agents", agents);
         SetField(page, "_original", original);
         SetField(page, "_draft", original.Clone());
+        SetField(page, "_memory", new AgentMemory());
         SetField(page, "_isNew", false);
 
         AgentDefinition draft = (AgentDefinition)GetField(page, "_draft");
@@ -131,6 +132,7 @@ public sealed class AgentImageConnectionPickerTests
         await (Task)save.Invoke(page, null);
 
         Assert.NotNull(agents.Saved);
+        Assert.Equal(string.Empty, agents.LastMemoryBaseSha);
         Assert.Equal("image-1", agents.Saved.ImageProxyConnectionId);
         Assert.Equal("image-1", draft.ImageProxyConnectionId);
         Assert.False((bool)GetProperty(page, "Dirty"));
@@ -265,12 +267,20 @@ public sealed class AgentImageConnectionPickerTests
         public Task<List<string>> ListIdsAsync() => Task.FromResult(new List<string> { Definition.Id });
         public Task<AgentDefinition> GetAsync(string id) => Task.FromResult(Definition.Clone());
 
-        public Task<AgentDefinition> SaveAsync(AgentDefinition agent)
+        public Task<AgentSaveResult> SaveAsync(AgentDefinition agent, string memoryBaseSha)
         {
             Saved = agent.Clone();
-            return Task.FromResult(agent.Clone());
+            LastMemoryBaseSha = memoryBaseSha;
+            return Task.FromResult(new AgentSaveResult
+            {
+                Agent = agent.Clone(),
+                MemoryBaseSha = memoryBaseSha ?? string.Empty
+            });
         }
 
+        public string LastMemoryBaseSha { get; private set; }
+        public Task<AgentMemory> MemoryAsync(string id) => Task.FromResult(new AgentMemory());
+        public Task<AgentMemory> WriteMemoryAsync(AgentMemoryWriteRequest request) => Task.FromResult(new AgentMemory());
         public Task DeleteAsync(string id) => throw new NotSupportedException();
         public Task<List<AgentToolRow>> ToolsAsync(string agentId) => Task.FromResult(new List<AgentToolRow>());
     }
