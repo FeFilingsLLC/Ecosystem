@@ -267,6 +267,65 @@ else
             </div>
 
             <div class="kv">
+                <span class="has-tip" title="The connection this agent uses to generate images. Every reported connection is your choice, whether or not it declares image output; the labels describe it but do not filter the list. Empty means the engine-level fallback, never this agent's chat connection.">Image generation connection</span>
+                <b>
+                    @{
+                        var imageConnections = ImageConnectionOptions();
+                        bool imageChoiceIsUnoffered = !string.IsNullOrWhiteSpace(_draft.ImageProxyConnectionId)
+                            && !imageConnections.Any(option => string.Equals(option.ConnectionId, _draft.ImageProxyConnectionId, StringComparison.OrdinalIgnoreCase));
+                        bool imageChoiceIsStale = imageChoiceIsUnoffered && ImageConnectionChoiceIsStale(imageConnections);
+                    }
+                    <select id="image-proxy-connection" class="grow" value="@(_draft.ImageProxyConnectionId ?? string.Empty)"
+                            @onchange="OnImageConnectionChanged">
+                        <option value="" selected="@(string.IsNullOrEmpty(_draft.ImageProxyConnectionId))">Engine default — fall back to AGENTIMAGEFALLBACK</option>
+                        @if (imageChoiceIsUnoffered)
+                        {
+                            <option value="@_draft.ImageProxyConnectionId" selected>
+                                @_draft.ImageProxyConnectionId — @(imageChoiceIsStale ? "selected but not offered by this engine" : "saved; connection list unavailable or still loading")
+                            </option>
+                        }
+                        @foreach (var option in imageConnections)
+                        {
+                            <option value="@option.ConnectionId"
+                                    selected="@(string.Equals(option.ConnectionId, _draft.ImageProxyConnectionId, StringComparison.OrdinalIgnoreCase))">@option.Text</option>
+                        }
+                    </select>
+                    <div class="small muted" style="margin-top:4px">
+                        The empty choice uses the engine fallback configured as <span class="mono">AGENTIMAGEFALLBACK</span>
+                        (“Image connection fallback”) on the <a href="/proxyservers/settings">Engine behaviour settings</a> page;
+                        this page cannot read that setting's value. It never falls back to the agent's chat connection.
+                        Output labels are information only: every connection above remains selectable.
+                    </div>
+                    @if (imageChoiceIsUnoffered)
+                    {
+                        <div class="notice @(imageChoiceIsStale ? "bad" : "load")" style="margin-top:6px">
+                            The saved connection <span class="mono">@_draft.ImageProxyConnectionId</span>
+                            @(imageChoiceIsStale ? "is not currently offered." : "is not in the connection list read so far.")
+                            It is kept so saving another field does not silently drop it.
+                            <button type="button" class="btn small danger" @onclick="ClearImageConnection">Clear and use engine default</button>
+                        </div>
+                    }
+                    else if (_proxyServers.Count > 0 && imageConnections.Count == 0)
+                    {
+                        <div class="small muted" style="margin-top:6px">
+                            @if (!string.IsNullOrWhiteSpace(_proxyModelStatus) || _proxyServers.Any(IsModelsLoading))
+                            {
+                                <text>Connections will appear when the proxy model lists finish loading.</text>
+                            }
+                            else if (_proxyServers.Any(server => ModelErrorOf(server) != null))
+                            {
+                                <text>No connections could be read; see the proxy errors above. The engine default remains available.</text>
+                            }
+                            else
+                            {
+                                <text>The catalogued proxies report no connections. The engine default remains available.</text>
+                            }
+                        </div>
+                    }
+                </b>
+            </div>
+
+            <div class="kv">
                 <span class="has-tip" title="Tick a proxy service, then tick the model(s) on it this agent may use. The models come from the proxy itself, so whatever it offers is what can be chosen. Only services available to this engine appear here — that list is managed on the Proxy Servers page — and a run uses the first model ticked.">LLM proxy</span>
                 <b>
                     @if (_proxyServers.Count == 0)
@@ -1307,6 +1366,54 @@ else
 
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Every connection the catalogued proxy services report, with its service name for disambiguation.
+    /// Capabilities label the choices but deliberately do not filter them: this is the operator's choice.
+    /// </summary>
+    private List<ImageConnectionOption> ImageConnectionOptions() => _proxyServers
+        .Where(server => server != null)
+        .SelectMany(server => ModelsOf(server)
+            .Where(model => model != null && !string.IsNullOrWhiteSpace(model.ConnectionId))
+            .Select(model => new ImageConnectionOption(
+                model.ConnectionId,
+                $"{server.Id}: {ImageConnectionOptionText(model)}")))
+        .GroupBy(option => option.ConnectionId, StringComparer.OrdinalIgnoreCase)
+        .Select(group => group.First())
+        .ToList();
+
+    private sealed record ImageConnectionOption(string ConnectionId, string Text);
+
+    /// <summary>
+    /// An absent id is stale only after every catalogue URL has answered successfully. While a read is pending
+    /// or failed, keep the stored value in the draft without pretending the console knows it no longer exists.
+    /// </summary>
+    private bool ImageConnectionChoiceIsStale(List<ImageConnectionOption> options)
+    {
+        if (_draft == null || string.IsNullOrWhiteSpace(_draft.ImageProxyConnectionId)
+            || options.Any(option => string.Equals(option.ConnectionId, _draft.ImageProxyConnectionId, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        return _proxyServers.Count > 0
+            && _proxyServers.All(server => server != null
+                && !string.IsNullOrWhiteSpace(server.Url)
+                && _modelsByUrl.ContainsKey(server.Url)
+                && !_modelsLoadingByUrl.Contains(server.Url)
+                && !_modelErrorByUrl.ContainsKey(server.Url));
+    }
+
+    /// <summary>The option's visible text; the stored value remains the connection id, not this label.</summary>
+    private static string ImageConnectionOptionText(ProxyModelRow model)
+    {
+        string modelName = string.IsNullOrWhiteSpace(model.Model) ? model.ConnectionId : model.Model;
+        return $"{modelName} ({model.ConnectionId}) — {model.ImageOutputLabel}";
+    }
+
+    private void OnImageConnectionChanged(ChangeEventArgs args) =>
+        _draft.ImageProxyConnectionId = args.Value?.ToString() ?? string.Empty;
+
+    /// <summary>Only an explicit action clears an unoffered saved choice; rendering never mutates the draft.</summary>
+    private void ClearImageConnection() => _draft.ImageProxyConnectionId = string.Empty;
 
     /// <summary>
     /// The models this console can see on a proxy service.

@@ -46,8 +46,17 @@ namespace ES.Central.Ui
     ///
     /// ⚠️ The id is what an agent selects, not the name — the proxy asks the connection's own model, so
     /// re-pointing a connection at a different model must not require editing every agent that uses it.
+    /// The optional output flags describe THAT connection; a false GeneratesImages means nothing unless
+    /// OutputDeclared is true, because an undeclared output side is unknown rather than text-only.
     /// </summary>
-    public sealed record ProxyModelRow(string ConnectionId, string Model);
+    public sealed record ProxyModelRow(string ConnectionId, string Model,
+                                       bool OutputDeclared = false, bool GeneratesImages = false)
+    {
+        /// <summary>The operator-facing output label; silence about output must remain visibly unknown.</summary>
+        public string ImageOutputLabel => !OutputDeclared
+            ? "output unknown"
+            : GeneratesImages ? "generates images" : "does not generate images";
+    }
 
     /// <summary>
     /// A proxy being edited. A class with settable properties: the form edits it in place.
