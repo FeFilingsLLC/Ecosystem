@@ -18,19 +18,15 @@ namespace ES.LLM.ProxyTests
     /// Every refusal runs against a live loopback listener that counts requests: a probe that ran and then
     /// threw its answer away would still register one, so "no HTTP call was made" is asserted, not assumed.
     /// </summary>
+    /// <summary>
+    /// In the existing "Proxy tests" collection, whose fixture registers the single ILogger the probes
+    /// need — a per-class registration would fight that one (ClassRegistry refuses a second) and take the
+    /// whole assembly's logging tests down with it.
+    /// </summary>
+    [Collection("Proxy tests")]
     public sealed class ImageProbeDeclineTests
     {
         const string REFUSAL = "Not applicable to an image connection";
-
-        static ImageProbeDeclineTests()
-        {
-            // The probes log, and Logging needs a registered ILogger. Registered here rather than via
-            // IClassFixture so it cannot be built twice if xUnit initialises two classes at once (which is
-            // what TestLoggingFixture exists for); guarded, because the registry refuses a second
-            // registration of the same interface.
-            try { ClassRegistry.RegisterSingleton<Fe.Core.Interfaces.Logging.ILogger>(typeof(Fe.Linux.LinuxLogger)); }
-            catch (Exception) { }
-        }
 
         static Capabilities Declared(bool generatesImages) =>
             new Capabilities() { Declared = true, OutputDeclared = true, GeneratesImages = generatesImages };
