@@ -47,9 +47,17 @@
             <button class="btn small ghost" @onclick="Cancel" style="margin-left:auto">cancel</button>
         </div>
 
+        @* ⚠️ THE PLACEHOLDER MUST NOT BE THE ONLY SHAPED URL (card #32). It read as the one right answer, but
+           an image connection's address is …/v1/images/generations and it will not chat there. The hint says
+           which shape belongs to a generation model rather than letting the operator find out by a failed call. *@
         <div class="row">
             <span class="lbl">URL</span>
-            <input class="grow mono" @bind="_draft.Url" placeholder="https://api.example.com/v1/chat/completions" />
+            <input class="grow mono" @bind="_draft.Url"
+                   placeholder="@(_generatesImages ? "https://api.example.com/v1/images/generations" : "https://api.example.com/v1/chat/completions")" />
+            <span class="pill off" title="@UrlHintTitle">@UrlHintLabel</span>
+        </div>
+        <div class="muted small" style="margin-left:7em">
+            @_urlHint@(ImageEndpoint() ? " — this address names an image endpoint; a fetch of models from it would be declined." : string.Empty)
         </div>
 
         <div class="row">
@@ -64,20 +72,46 @@
             <input class="grow mono" @bind="_draft.Model" placeholder="the provider's model id" />
         </div>
 
+        @* ⚠️ RECOGNITION AND DISPLAY ONLY (card #32). Nothing selects a connection by capability — the operator
+           picks the connection by hand — so this control exists to make the card SAY what a connection is, not to
+           filter anything. Its meaning mirrors the legacy console page (ES.Web.Central/Pages/LlmProxy.razor):
+           ticking GENERATES IMAGES also declares OUTPUT, and clearing it returns output to UNKNOWN. There is no
+           third state and the two bits are never collapsed into one. *@
+        <div class="row">
+            <span class="lbl has-tip" title="RECOGNITION / DISPLAY ONLY: nothing selects a connection by capability. The flag list says what a model is; which connection an agent uses is chosen by hand on the engine's routing page.">Capability</span>
+            <label class="lbl" title="RECOGNITION / DISPLAY ONLY: tick for a model whose endpoint generates images. Ticking it also DECLARES that its output was answered — exactly as the legacy page does. Clearing it returns the connection's output to unknown, never to 'text-only'."><input type="checkbox" @bind="_generatesImages" /> generates images</label>
+            <span class="muted small">@_outputState</span>
+        </div>
+
         @if (_models.Count > 0)
         {
             <div class="row">
                 <span class="lbl">Offered</span>
                 <div style="flex:1">
-                    @foreach (RemoteModelRow model in _models.Take(40))
+                    @foreach (RemoteModelRow model in ImageGenerators().Concat(ChatModels()).Take(40))
                     {
-                        <button class="btn small ghost" style="margin:1px" @onclick="() => PickModel(model)"
-                                title="@(model.ContextWindow > 0 ? $"{model.ContextWindow:N0} tokens" : "no window declared")">
-                            @model.Id
+                        @* ⚠️ LABELLED, NOT HIDDEN (card #32). A provider that publishes input modalities or
+                           supported parameters lets us SEE that this model emits images. Hiding it would be
+                           quieter than the truth; naming it means an operator cannot add a generation model as a
+                           chat connection by accident while still being able to see what the provider listed. *@
+                        <button class="btn small @(model.GeneratesImages ? "warn" : "ghost")" style="margin:1px"
+                                @onclick="() => PickModel(model)"
+                                title="@ModelTip(model)">
+                            @model.Id@(model.GeneratesImages ? " · generates images · NOT a chat model" : string.Empty)
                         </button>
                     }
                 </div>
             </div>
+
+            @if (ImageGenerators().Count() > 0)
+            {
+                <div class="notice bad" style="margin:4px 0">
+                    @ImageGenerators().Count() of these are DECLARED IMAGE GENERATORS. They are kept in the list so
+                    the provider's own answer stays visible, but picking one puts a generation model into a chat
+                    connection: its endpoint takes a prompt array and answers with an image, not tokens. Choose a
+                    plain chat model here, or tick “generates images” below and save this connection as an image one.
+                </div>
+            }
         }
 
         <div class="row">
@@ -132,6 +166,13 @@ else
                 </div>
 
                 <div class="muted small mono">@row.Url</div>
+
+                @* ⚠️ The card repeats what the form declares (card #32): after adding a "generates images"
+                   connection, the page must SAY IT, or the operator has no way to tell from here whether the
+                   flag reached the proxy. Same wording as the engine's proxy services page. *@
+                <div class="muted small">
+                    <text>@string.Join(" · ", Flags(row.Capabilities))</text>
+                </div>
 
                 <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
                     <span class="lbl">Models</span>
@@ -204,7 +245,8 @@ else
     {
         _models.Clear();
         _models.Clear();
-        _draft = new ProxyDraft { IsNew = true };
+        // A brand-new connection starts undeclared: false is UNDETERMINED for both capability sides.
+        _draft = new ProxyDraft { IsNew = true, Capabilities = new ProxyCapabilities() };
         _editing = true;
     }
 
@@ -236,12 +278,128 @@ else
         _draft = new ProxyDraft();
     }
 
+    /// <summary>
+    /// The offered models the provider DECLARED to generate images. Kept in a method rather than a field so it
+    /// is recomputed from whatever list the last fetch produced.
+    /// </summary>
+    private IEnumerable<RemoteModelRow> ImageGenerators() => _models.Where(m => m.GeneratesImages);
+
+    /// <summary>Everything else — including the UNDETERMINED ones, which must not read as "not an image model".</summary>
+    private IEnumerable<RemoteModelRow> ChatModels() => _models.Where(m => !m.GeneratesImages);
+
     private void PickModel(RemoteModelRow model)
     {
+        // ⚠️ Choosing a DECLARED image generator declares the connection as one, the same way ticking the box
+        // does (card #32): the operator picked the id with their eyes open, so the record says what it is and
+        // the probe refusal that follows is correct rather than surprising.
+        if (model.GeneratesImages)
+        {
+            _draft.Capabilities.OutputDeclared = true;
+            _draft.Capabilities.GeneratesImages = true;
+        }
+
         _draft.Model = model.Id;
 
         if (model.ContextWindow > 0)
             _draft.ContextWindow = model.ContextWindow.ToString();
+    }
+
+    /// <summary>
+    /// What the URL field means right now, stated where the operator is typing. An IMAGE endpoint gets its own
+    /// placeholder and this line beside it; a chat-shaped address says so too, so neither shape reads as the
+    /// only valid one.
+    /// </summary>
+    private string _urlHint =>
+        ImageEndpoint()
+            ? "An image connection's address ends /v1/images/generations."
+            : (_generatesImages
+                ? "A generation endpoint, e.g. …/v1/images/generations — the address you are typing looks like a chat one."
+                : "A chat connection's address normally ends /v1/chat/completions.");
+
+    /// <summary>
+    /// The "generates images" box, as a two-way bound property rather than a bare field read.
+    ///
+    /// ⚠️ Semantics copied from the legacy console page (ES.Web.Central/Pages/LlmProxy.razor:1014): TICKING this
+    /// also sets <c>OutputDeclared</c>, because saying "it emits images" IS an answer about what the model emits —
+    /// storing the tick with output undeclared would print "output unknown" straight after the operator said
+    /// otherwise. CLEARING it clears both, so output goes back to UNDETERMINED ("unknown"), NOT to "text-only":
+    /// proto3 cannot tell false from "nobody said", and a cleared box means nobody is saying now.
+    /// </summary>
+    private bool _generatesImages
+    {
+        get => _draft?.Capabilities != null && _draft.Capabilities.GeneratesImages;
+        set
+        {
+            if (_draft == null || _draft.Capabilities == null) return;
+
+            _draft.Capabilities.GeneratesImages = value;
+            _draft.Capabilities.OutputDeclared = value;
+        }
+    }
+
+    /// <summary>What the form currently asserts about output, in words, beside the box.</summary>
+    private string _outputState =>
+        _generatesImages
+            ? "output declared · images"
+            : (_draft != null && _draft.Capabilities != null && _draft.Capabilities.OutputDeclared
+                ? "output declared · text or vision"
+                : "output unknown");
+
+    private string UrlHintLabel => ImageEndpoint() ? "image endpoint" : (_generatesImages ? "chat-shaped address" : "chat");
+
+    private string UrlHintTitle =>
+        "The proxy stores the URL exactly as typed. Fetch-models derives a listing from it, and an address naming " +
+        "/images… declines that fetch because there is no chat catalogue behind it.";
+
+    /// <summary>
+    /// The URL rule this form warns with, read against what is typed. See <see cref="ImageEndpointRule"/> for why
+    /// it is weaker evidence than a capability record.
+    /// </summary>
+    private bool ImageEndpoint() => ImageEndpointRule.IsImage(_draft?.Url);
+
+    /// <summary>
+    /// The tri-state output wording, same as the engine's proxy services page (ProxyServers.Flags). Output is
+    /// its own answer: silence stays "unknown" and is never printed as "text-only".
+    /// </summary>
+    private static IEnumerable<string> Flags(ProxyCapabilities capabilities)
+    {
+        ProxyCapabilities caps = capabilities ?? new ProxyCapabilities();
+
+        if (!caps.OutputDeclared)
+            yield return "output unknown";
+        else if (caps.GeneratesImages)
+            yield return "generates images";
+        else
+            yield return "text-only output";
+
+        if (caps.Declared)
+        {
+            if (caps.Vision) yield return "vision";
+            if (caps.Reasoning) yield return "reasoning";
+            if (caps.Tools) yield return "tools";
+            if (caps.JsonSchema) yield return "json";
+        }
+        else
+        {
+            yield return "capabilities not declared";
+        }
+    }
+
+    private string ModelTip(RemoteModelRow model)
+    {
+        List<string> parts = new();
+
+        parts.Add(model.ContextWindow > 0 ? $"{model.ContextWindow:N0} tokens" : "no window declared");
+
+        // Three answers, not two: declared-image, declared-not-image, and NOT ASKED. Collapsing the third into
+        // "chat" would print a provider's silence as an answer about the model.
+        parts.Add(!model.OutputIsDeclared
+            ? "what it emits was not declared by the provider"
+            : model.GeneratesImages
+                ? "GENERATES IMAGES — adding it as a chat connection will fail"
+                : "declared text/vision output");
+
+        return string.Join(" · ", parts);
     }
 
     private async Task FetchModelsAsync()
