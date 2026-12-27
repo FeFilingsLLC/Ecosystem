@@ -5,6 +5,7 @@ using Fe.Proto.Config;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -24,6 +25,7 @@ namespace ES.Engine.Service
         public const int MIN_IMAGES = 1;
         public const int MAX_IMAGES = 10;
         public const int MAX_DIMENSION = 8192;
+        public const string GENERATED_IMAGES_DIR = "generated-images";
 
         /// <summary>
         /// The refusal said when neither configuration place names an image connection. Both places are
@@ -48,7 +50,9 @@ namespace ES.Engine.Service
                     Name = TOOL_NAME,
                     Description = "Generate one or more images through the image connection assigned to this agent, "
                                   + "or the engine's image fallback when the agent has none. The connection is chosen "
-                                  + "by configuration and cannot be named here. Returns a summary, not image bytes.",
+                                  + "by configuration and cannot be named here. Each image is written into the fixed "
+                                  + "generated-images directory under the engine's terminal roots, and its absolute path, "
+                                  + "mime and byte count are returned; image bytes are never returned.",
                     Inputs = new Configuration()
                     {
                         Pairs =
@@ -148,6 +152,16 @@ namespace ES.Engine.Service
         /// <summary>Call the already-resolved image client, which is distinct from the agent's chat proxy.</summary>
         public static bool Run(ILLMProxyClient imageClient, string connectionId, Configuration inputs, out string output)
         {
+            return Run(imageClient, connectionId, inputs, null, out output);
+        }
+
+        /// <summary>
+        /// Run with an injectable directory for tests. A null directory is the production choice: the ONE fixed
+        /// generated-images directory under the first terminal root, never a path supplied by the model.
+        /// </summary>
+        internal static bool Run(ILLMProxyClient imageClient, string connectionId, Configuration inputs,
+            string directory, out string output)
+        {
             output = string.Empty;
 
             if (!TryParseInputs(inputs, out string prompt, out string size, out int count, out string refusal))
@@ -173,14 +187,48 @@ namespace ES.Engine.Service
                 return false;
             }
 
-            return Summarize(reply, out output);
+            string requestedDirectory = directory;
+
+            if (requestedDirectory == null)
+            {
+                List<string> roots = EngineTerminal.Roots();
+
+                if (roots.Count == 0)
+                {
+                    output = "Cannot write generated images because no terminal roots are available. "
+                             + "Set TERMINALROOTS to at least one existing directory, or restore the default roots.";
+                    return false;
+                }
+
+                requestedDirectory = Path.Combine(roots[0], GENERATED_IMAGES_DIR);
+            }
+
+            if (!ResolveDirectory(requestedDirectory, out string resolvedDirectory, out refusal))
+            {
+                output = refusal;
+                return false;
+            }
+
+            return WriteImages(reply, resolvedDirectory, out output);
         }
 
         /// <summary>
-        /// Return only an honest summary: image count, byte count and revised prompts. Persisting the image
-        /// bytes to a file and returning its path is card #30; this focused seam is where that work belongs.
+        /// Resolve the destination through the same root policy as the file tools and shell. This follows the
+        /// one-file policy reasoned about in EngineAttachments.cs:18-29: generated files use the door that
+        /// already exists rather than introducing a second path policy.
         /// </summary>
-        public static bool Summarize(GenerateImageReply reply, out string output)
+        internal static bool ResolveDirectory(string requested, out string resolved, out string error)
+        {
+            return EngineTerminal.TryResolveWithinRoots(requested, out resolved, out error);
+        }
+
+        internal static bool WriteImages(GenerateImageReply reply, string directory, out string output)
+        {
+            return WriteImages(reply, directory, DateTime.UtcNow, out output);
+        }
+
+        /// <summary>Write provider images without returning their bytes through the truncated tool message.</summary>
+        internal static bool WriteImages(GenerateImageReply reply, string directory, DateTime utcNow, out string output)
         {
             output = string.Empty;
 
@@ -190,26 +238,114 @@ namespace ES.Engine.Service
                 return false;
             }
 
-            long bytes = 0;
-            StringBuilder revised = new StringBuilder();
-
-            for (int index = 0; index < reply.Images.Count; index++)
+            try
             {
-                GeneratedImage image = reply.Images[index];
-
-                if (image == null)
-                    continue;
-
-                bytes += image.Data?.Length ?? 0;
-
-                if (!string.IsNullOrWhiteSpace(image.Revisedprompt))
-                    revised.AppendLine($"Image {index + 1} revised prompt: {image.Revisedprompt.Trim()}");
+                if (!Directory.Exists(directory))
+                    Directory.CreateDirectory(directory);
+            }
+            catch (Exception exc)
+            {
+                output = $"Could not create the generated-images directory [{directory}]: {exc.Message}";
+                return false;
             }
 
-            // Card #30 writes these bytes under the engine roots and returns the path instead of this summary.
-            output = $"Generated {reply.Images.Count} image(s), {bytes} bytes in total."
-                + (revised.Length == 0 ? string.Empty : Environment.NewLine + revised.ToString().TrimEnd());
-            return true;
+            List<string> report = new List<string>();
+            bool success = true;
+            string timestamp = utcNow.ToUniversalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+
+            // Partial failure is explicit: files already written remain on disk and their paths stay in the
+            // report, while any refused or unwritable image makes the whole call return false. Nothing paid for
+            // is silently skipped or deleted because a later image was bad.
+            for (int index = 0; index < reply.Images.Count; index++)
+            {
+                int number = index + 1;
+                GeneratedImage image = reply.Images[index];
+                byte[] bytes = image?.Data?.ToByteArray();
+
+                if (bytes == null || bytes.Length == 0)
+                {
+                    report.Add($"Image {number}: the provider returned no image bytes; no file was written.");
+                    success = false;
+                    continue;
+                }
+
+                string mime = EngineAttachments.SniffMime(bytes);
+                string extension = ImageExtension(mime);
+
+                // CanSend also permits application/pdf for INBOUND attachments. A generated file must be an
+                // image a model can be shown, so require both CanSend and the image-only extension mapping.
+                if (extension == null || !EngineAttachments.CanSend(mime))
+                {
+                    string found = string.IsNullOrEmpty(mime) ? "unknown mime" : mime;
+                    report.Add($"Image {number}: refused because the bytes sniffed as {found}, not an image "
+                               + "a model can be shown; no file was written.");
+                    success = false;
+                    continue;
+                }
+
+                try
+                {
+                    // Owner's size decision: a GENERATED image is written BYTE-FOR-BYTE as the provider sent it.
+                    // EngineAttachments.DEFAULT_IMAGE_MAX_BYTES / ESEngineImpl.ImageMaxBytesSetting and
+                    // tools/resize_image.py exist for INBOUND attachments that must fit a token/byte budget.
+                    // There is no outbound budget to meet; re-encoding would change the paid-for artefact.
+                    // Do not call the resize helper here or make this write conditional on that setting.
+                    string path = WriteNewFile(directory, timestamp, number, extension, bytes);
+                    report.Add($"Image {number}: {path} ({mime}, {bytes.Length} bytes)");
+
+                    if (!string.IsNullOrWhiteSpace(image.Revisedprompt))
+                        report.Add($"Image {number} revised prompt: {image.Revisedprompt.Trim()}");
+                }
+                catch (Exception exc)
+                {
+                    report.Add($"Image {number}: could not write the generated image: {exc.Message}");
+                    success = false;
+                }
+            }
+
+            // Paths and metadata only: image bytes, including their base64 representation, never enter this string.
+            output = string.Join(Environment.NewLine, report);
+            return success;
+        }
+
+        private static string ImageExtension(string mime)
+        {
+            switch (mime)
+            {
+                case "image/png": return ".png";
+                case "image/jpeg": return ".jpg";
+                case "image/gif": return ".gif";
+                case "image/bmp": return ".bmp";
+                case "image/webp": return ".webp";
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// Use a timestamp-first, sortable name and CreateNew so a same-second call can never overwrite an
+        /// existing image. Collisions receive a deterministic numeric suffix, starting with -2.
+        /// </summary>
+        private static string WriteNewFile(string directory, string timestamp, int number,
+            string extension, byte[] bytes)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                string suffix = attempt == 0 ? string.Empty : "-" + (attempt + 1).ToString(CultureInfo.InvariantCulture);
+                string path = Path.Combine(directory,
+                    $"generated-{timestamp}-{number}{suffix}{extension}");
+
+                try
+                {
+                    using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        stream.Write(bytes, 0, bytes.Length);
+
+                    return Path.GetFullPath(path);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    // The name lost a race or an earlier call used this second; try the next deterministic name.
+                }
+            }
         }
 
         private static bool ValidSize(string size)
