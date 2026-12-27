@@ -35,8 +35,23 @@ html[data-theme="dark"] {
     --radius: 12px;
     --radius-sm: 8px;
     --panel-shadow: none;
+    /* Every texture slot defaults to `none`: a theme whose asset has not been copied still paints its
+       flat colour rather than an empty box. Sizes/repeats describe how a real layer stack behaves when
+       a theme does supply one (tint covers, tile repeats). */
     --panel-bg-image: none;
     --body-bg-image: none;
+    --sidebar-bg-image: none;
+    --btn-bg-image: none;
+    --brand-bg-image: none;
+    --body-bg-size: auto;
+    --body-bg-repeat: repeat;
+    --panel-bg-size: auto;
+    --panel-bg-repeat: repeat;
+    --sidebar-bg-size: cover;
+    --sidebar-bg-repeat: repeat;
+    /* A 512 px tile cropped onto a 40 px chip reads as one part of the material, not as four tiles. */
+    --btn-bg-size: cover;
+    --brand-bg-size: cover;
     --heading-font: inherit;
     --heading-transform: none;
     --heading-spacing: 0;
@@ -44,6 +59,32 @@ html[data-theme="dark"] {
     --btn-bg: linear-gradient(180deg, #2b6cff, #1f4fd0);
     --btn-text: #ffffff;
     --btn-edge: none;
+}
+
+/* Dark's textures live in their own block instead of inside the shared `:root, html[data-theme="dark"]`
+   defaults above. A later declaration in the SAME rule set would win over the `none` fallback declared
+   there, so a theme that does not define its own image variables would paint dark's steel tile rather
+   than the flat colour docs/theme-assets.md §3 promises. Values unchanged — only the home moved. */
+html[data-theme="dark"] {
+    /* Dark wears the slate/concrete material it always implied. Body tint is heavy (.86→.94) because
+       the texture sits UNDER page text: contrast comes from the tint, not the tile. */
+    --body-bg-image:
+        linear-gradient(180deg, rgba(15, 17, 21, .86), rgba(15, 17, 21, .94)),
+        url("../themes/dark/body.webp");
+    --body-bg-size: auto, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(23, 26, 33, .58), rgba(23, 26, 33, .76)),
+        url("../themes/dark/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(23, 26, 33, .55), rgba(23, 26, 33, .74)),
+        url("../themes/dark/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/dark/btn.webp");
+    --brand-bg-image: url("../themes/dark/btn.webp");
 }
 
 * { box-sizing: border-box; }
@@ -54,6 +95,7 @@ html, body {
     background-color: var(--bg);
     background-image: var(--body-bg-image);
     background-size: var(--body-bg-size, auto);
+    background-repeat: var(--body-bg-repeat, repeat);
     background-attachment: fixed;
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -83,6 +125,8 @@ html { scrollbar-gutter: stable; }
     overflow-y: auto;
     background-color: var(--sidebar-bg, var(--panel));
     background-image: var(--sidebar-bg-image, none);
+    background-size: var(--sidebar-bg-size, auto);
+    background-repeat: var(--sidebar-bg-repeat, repeat);
     border-right: 1px solid var(--border);
     padding: 20px 16px;
     display: flex;
@@ -97,6 +141,9 @@ html { scrollbar-gutter: stable; }
     display: grid; place-items: center;
     border-radius: var(--radius-sm);
     background: var(--brand-bg, linear-gradient(180deg, #2b6cff, #1f4fd0));
+    /* After the shorthand: a `background:` declared later would reset background-image and wipe the tile. */
+    background-image: var(--brand-bg-image, none);
+    background-size: var(--brand-bg-size, cover);
     color: var(--brand-text, #fff);
     box-shadow: var(--btn-edge);
     font-weight: 700;
@@ -318,6 +365,11 @@ textarea.prompt-input {
 
 .btn {
     background: var(--btn-bg);
+    /* Over the gradient, never under it: --btn-bg stays the fallback for a theme with no btn tile.
+       These must come AFTER the shorthand — a `background:` written later silently resets them. */
+    background-image: var(--btn-bg-image, none);
+    background-size: var(--btn-bg-size, auto);
+    background-repeat: no-repeat;
     color: var(--btn-text);
     box-shadow: var(--btn-edge);
     border: none;
@@ -334,6 +386,7 @@ textarea.prompt-input {
 
 .btn:hover { filter: brightness(1.08); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
+/* Both are a flat fill by design, so their shorthand resetting background-image is the intent. */
 .btn.ghost { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
 .btn.danger { background: linear-gradient(180deg, #e5484d, #c93a3f); }
 .btn.small { padding: 5px 9px; font-size: 12.5px; }
@@ -342,6 +395,8 @@ textarea.prompt-input {
 .panel {
     background-color: var(--panel);
     background-image: var(--panel-bg-image);
+    background-size: var(--panel-bg-size, auto);
+    background-repeat: var(--panel-bg-repeat, repeat);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--panel-shadow);
@@ -370,7 +425,11 @@ table.grid th {
     text-transform: uppercase;
     letter-spacing: .04em;
     color: var(--muted);
-    background: var(--panel-2);
+    /* Not the `background:` shorthand — it resets background-image and would drop the header's texture. */
+    background-color: var(--panel-2);
+    background-image: var(--panel-bg-image);
+    background-size: var(--panel-bg-size, auto);
+    background-repeat: var(--panel-bg-repeat, repeat);
     padding: 10px 12px;
     border-bottom: 1px solid var(--border);
 }
@@ -619,7 +678,11 @@ td.detail { background: var(--panel-2); }
 
 .card {
     display: block;
-    background: var(--panel);
+    /* Split out of the `background:` shorthand: a card is a panel, so it wears the panel texture. */
+    background-color: var(--panel);
+    background-image: var(--panel-bg-image);
+    background-size: var(--panel-bg-size, auto);
+    background-repeat: var(--panel-bg-repeat, repeat);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 16px;
@@ -937,8 +1000,24 @@ html[data-theme="light"] {
     --radius: 12px;
     --radius-sm: 8px;
     --panel-shadow: 0 1px 2px rgba(20, 30, 50, .06), 0 2px 8px rgba(20, 30, 50, .05);
-    --body-bg-image: linear-gradient(180deg, #ffffff 0%, #f2f5f9 42%, #e9eef5 100%);
-    --btn-bg: linear-gradient(180deg, #2f6fdd, #1f56bd);
+    /* Paper is near-white and dark ink sits on it: the tint has to be almost opaque or the page grain
+       turns into grey noise under 13 px body copy. */
+    --body-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.86)),
+        url("../themes/light/body.webp");
+    --body-bg-size: auto, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .74), rgba(255, 255, 255, .82)),
+        url("../themes/light/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .78), rgba(242, 245, 249, .86)),
+        url("../themes/light/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/light/btn.webp");
     --btn-text: #fff;
 }
 
@@ -970,13 +1049,25 @@ html[data-theme="steel"] {
     --radius: 4px;
     --radius-sm: 3px;
     --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 0 rgba(0, 0, 0, .55), 0 6px 18px rgba(0, 0, 0, .35);
+    /* Brushed plate reads as brushed plate now; the vignette from the top is kept as the tint layer so
+       the head of the page still lights up. */
     --body-bg-image:
-        repeating-linear-gradient(180deg, rgba(255, 255, 255, .035) 0 1px, transparent 1px 3px),
-        repeating-linear-gradient(90deg, rgba(255, 255, 255, .022) 0 2px, transparent 2px 41px),
-        radial-gradient(ellipse at 50% -25%, #2b333d, #12161a 72%);
+        radial-gradient(ellipse at 50% -25%, rgba(43, 51, 61, .55), rgba(18, 22, 26, .92) 72%),
+        url("../themes/steel/body.webp");
+    --body-bg-size: cover, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
     --panel-bg-image:
-        repeating-linear-gradient(180deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 4px),
-        linear-gradient(180deg, #222831, #1b2027);
+        linear-gradient(180deg, rgba(22, 28, 37, 0.62), rgba(22, 28, 37, 0.78)),
+        url("../themes/steel/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(25, 29, 35, .60), rgba(25, 29, 35, .78)),
+        url("../themes/steel/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/steel/btn.webp");
+    --brand-bg-image: url("../themes/steel/btn.webp");
     --heading-font: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     --heading-transform: uppercase;
     --heading-spacing: .09em;
@@ -988,7 +1079,8 @@ html[data-theme="steel"] {
 
 html[data-theme="steel"] h1 { font-size: 24px; }
 html[data-theme="steel"] .panel { border-color: #414a57; }
-html[data-theme="steel"] table.grid th { background: #222831; letter-spacing: .12em; }
+/* The header keeps its own colour but must not drop the texture it now inherits. */
+html[data-theme="steel"] table.grid th { background-color: #222831; letter-spacing: .12em; }
 
 /* ---- WOOD: walnut, leather and brass ------------------------------------------------------------- */
 html[data-theme="wood"] {
@@ -1018,27 +1110,37 @@ html[data-theme="wood"] {
     --radius: 8px;
     --radius-sm: 6px;
     --panel-shadow: inset 0 1px 0 rgba(255, 220, 170, .06), 0 8px 22px rgba(0, 0, 0, .45);
+    /* Warm interior light is a CSS layer over the walnut, which is the material itself now. */
     --body-bg-image:
-        repeating-linear-gradient(90deg, rgba(0, 0, 0, .30) 0 1px, transparent 1px 9px, rgba(0, 0, 0, .13) 9px 11px, transparent 11px 26px),
-        repeating-linear-gradient(90deg, rgba(255, 190, 120, .045) 0 1px, transparent 1px 15px),
-        radial-gradient(ellipse at 22% 8%, rgba(150, 90, 45, .45), transparent 58%),
-        linear-gradient(180deg, #2c1c12, #170f0a);
+        radial-gradient(ellipse at 22% 8%, rgba(150, 90, 45, .38), transparent 58%),
+        linear-gradient(180deg, rgba(28, 18, 12, 0.84), rgba(28, 18, 12, 0.92)),
+        url("../themes/wood/body.webp");
+    --body-bg-size: auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, repeat;
     --panel-bg-image:
-        repeating-linear-gradient(90deg, rgba(255, 210, 150, .028) 0 2px, transparent 2px 7px),
-        linear-gradient(180deg, #33241a, #2a1d14);
+        linear-gradient(180deg, rgba(51, 36, 26, .58), rgba(42, 29, 20, .76)),
+        url("../themes/wood/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
     --heading-spacing: .01em;
     --btn-bg: linear-gradient(180deg, #a8762c, #7d5418);
     --btn-text: #fff6e2;
+    --btn-bg-image: url("../themes/wood/btn.webp");
     --btn-edge: inset 0 1px 0 rgba(255, 226, 170, .35), 0 2px 0 rgba(0, 0, 0, .45);
     --sidebar-bg: #241811;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(0, 0, 0, .25), rgba(0, 0, 0, .55));
+    /* The sidebar is bookmatched walnut: the same panel tile, darkened so the brass accent stays loud. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.58)),
+        url("../themes/wood/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
     --brand-bg: linear-gradient(180deg, #b98a3d, #8a6220);
     --brand-text: #2a1c0f;
 }
 
 html[data-theme="wood"] a { color: var(--accent-2); }
-html[data-theme="wood"] table.grid th { background: #2a1d14; color: #cbb391; }
+html[data-theme="wood"] table.grid th { background-color: #2a1d14; color: #cbb391; }
 
 /* ---- MARBLE: pale stone, thin veins, teal ink ---------------------------------------------------- */
 html[data-theme="marble"] {
@@ -1068,12 +1170,27 @@ html[data-theme="marble"] {
     --radius: 3px;
     --radius-sm: 3px;
     --panel-shadow: 0 1px 0 #fff inset, 0 1px 3px rgba(30, 40, 55, .07), 0 8px 24px rgba(30, 40, 55, .06);
+    /* Veins come from the stone now. Two soft highlight blobs stay as CSS — they are lighting, not
+       material — and the veil is nearly opaque: dark serif ink on moving stone is unreadable. */
     --body-bg-image:
-        repeating-linear-gradient(118deg, transparent 0 78px, rgba(120, 132, 148, .12) 78px 80px, transparent 80px 190px),
-        repeating-linear-gradient(64deg, transparent 0 120px, rgba(120, 132, 148, .09) 120px 121px, transparent 121px 260px),
-        radial-gradient(circle at 18% 22%, rgba(255, 255, 255, .9), transparent 46%),
-        radial-gradient(circle at 82% 78%, rgba(214, 220, 228, .8), transparent 42%),
-        linear-gradient(180deg, #f4f6f8, #e6e9ee);
+        radial-gradient(circle at 18% 22%, rgba(255, 255, 255, .55), transparent 46%),
+        radial-gradient(circle at 82% 78%, rgba(214, 220, 228, .45), transparent 42%),
+        linear-gradient(180deg, rgba(246, 247, 249, 0.88), rgba(246, 247, 249, 0.84)),
+        url("../themes/marble/body.webp");
+    --body-bg-size: auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .80), rgba(255, 255, 255, .86)),
+        url("../themes/marble/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(250, 251, 252, .82), rgba(243, 244, 246, .88)),
+        url("../themes/marble/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/marble/btn.webp");
+    --brand-bg-image: url("../themes/marble/btn.webp");
     --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
     --heading-spacing: .02em;
     --btn-bg: linear-gradient(180deg, #14827a, #0b5f59);
@@ -1118,13 +1235,26 @@ html[data-theme="minecraft"] {
         inset 2px 2px 0 #6f6f6f, inset -2px -2px 0 #1b1b1b,
         inset 4px 4px 0 #575757, inset -4px -4px 0 #2b2b2b,
         0 0 0 2px #101010;
+    /* Blocks instead of a conic checkerboard. One tile at 512 px scaled DOWN to a blocky 256 px cell:
+       the art is 512 x 512, but four blocks read better than sixteen, and pixel-art edges survive the
+       downscale because it is an integer ratio. */
     --body-bg-image:
-        repeating-conic-gradient(from 0deg, #2f2f2f 0 25%, #282828 0 50%),
-        repeating-linear-gradient(0deg, rgba(255, 255, 255, .04) 0 2px, transparent 2px 32px);
-    --body-bg-size: 32px 32px, 32px 32px;
+        linear-gradient(180deg, rgba(42, 42, 42, 0.55), rgba(42, 42, 42, 0.68)),
+        url("../themes/minecraft/body.webp");
+    --body-bg-size: auto, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
     --panel-bg-image:
-        repeating-linear-gradient(45deg, rgba(255, 255, 255, .03) 0 4px, transparent 4px 8px),
-        linear-gradient(180deg, #434343, #383838);
+        linear-gradient(180deg, rgba(67, 67, 67, .42), rgba(56, 56, 56, .58)),
+        url("../themes/minecraft/panel.webp");
+    --panel-bg-size: auto, 256px 256px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(51, 51, 51, .48), rgba(51, 51, 51, .62)),
+        url("../themes/minecraft/panel.webp");
+    --sidebar-bg-size: auto, 256px 256px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/minecraft/btn.webp");
+    --brand-bg-image: url("../themes/minecraft/btn.webp");
     --heading-font: "Consolas", "DejaVu Sans Mono", ui-monospace, monospace;
     --heading-transform: uppercase;
     --heading-spacing: .06em;
@@ -1138,9 +1268,10 @@ html[data-theme="minecraft"] {
 
 /* A grass edge on the sidebar and a blocky frame on the content, which is the joke of the theme. */
 html[data-theme="minecraft"] .sidebar { border-top: 8px solid #6aa84f; border-right: 2px solid #101010; }
-html[data-theme="minecraft"] .content { background-image: repeating-conic-gradient(from 0deg, rgba(255,255,255,.014) 0 25%, transparent 0 50%); background-size: 24px 24px; }
+/* A faint weave over the body texture only — the content column used to paint its own checker. */
+html[data-theme="minecraft"] .content { background-image: var(--body-bg-image); background-size: var(--body-bg-size); background-repeat: var(--body-bg-repeat); }
 html[data-theme="minecraft"] .btn { border: 2px solid #101010; }
-html[data-theme="minecraft"] table.grid th { background: #4e4e4e; text-transform: uppercase; }
+html[data-theme="minecraft"] table.grid th { background-color: #4e4e4e; text-transform: uppercase; }
 html[data-theme="minecraft"] h1::after { content: " ⛏"; font-size: .8em; opacity: .55; }
 
 /* ---- CYBERPUNK: neon on glass ------------------------------------------------------------------- */
@@ -1171,20 +1302,36 @@ html[data-theme="cyberpunk"] {
     --radius: 2px;
     --radius-sm: 2px;
     --panel-shadow: 0 0 0 1px rgba(255, 46, 136, .12), 0 0 24px rgba(255, 46, 136, .10), inset 0 0 30px rgba(34, 211, 238, .04);
+    /* Scanline grid and the two neon pools stay as CSS (they are the city, not the surface); what was
+       flat black is now the wet asphalt tile under them. */
     --body-bg-image:
         repeating-linear-gradient(0deg, rgba(34, 211, 238, .075) 0 1px, transparent 1px 44px),
         repeating-linear-gradient(90deg, rgba(255, 46, 136, .075) 0 1px, transparent 1px 44px),
         radial-gradient(circle at 12% -6%, rgba(255, 46, 136, .22), transparent 42%),
         radial-gradient(circle at 88% 104%, rgba(34, 211, 238, .20), transparent 42%),
-        linear-gradient(180deg, #06060c, #04040a);
+        linear-gradient(180deg, rgba(5, 5, 10, 0.8), rgba(5, 5, 10, 0.88)),
+        url("../themes/cyberpunk/body.webp");
+    --body-bg-size: auto, auto, auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(14, 10, 24, .70), rgba(14, 10, 24, .84)),
+        url("../themes/cyberpunk/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
     --heading-transform: uppercase;
     --heading-spacing: .16em;
     --btn-bg: linear-gradient(180deg, #ff4d9a, #c9115f);
     --btn-text: #0a0210;
+    --btn-bg-image: url("../themes/cyberpunk/btn.webp");
     --btn-edge: 0 0 14px rgba(255, 46, 136, .45);
     --sidebar-bg: #0a0714;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(255, 46, 136, .10), transparent 40%, rgba(34, 211, 238, .10));
+    /* Glass with neon bleed at both ends, over the same tile the panels wear. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(5, 5, 10, 0.66), rgba(5, 5, 10, 0.8)),
+        url("../themes/cyberpunk/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
     --brand-bg: linear-gradient(180deg, #22d3ee, #0e8fa6);
     --brand-text: #04121a;
 }
@@ -1226,18 +1373,32 @@ html[data-theme="forest"] {
     --radius: 10px;
     --radius-sm: 7px;
     --panel-shadow: inset 0 1px 0 rgba(180, 240, 170, .06), 0 6px 18px rgba(0, 0, 0, .4);
+    /* Canopy light kept as a wash above the leaf litter; understory is the tile now. */
     --body-bg-image:
-        repeating-linear-gradient(102deg, rgba(255, 255, 255, .02) 0 1px, transparent 1px 34px),
-        radial-gradient(circle at 78% 10%, rgba(220, 255, 190, .16), transparent 44%),
-        linear-gradient(180deg, #101a13, #0a100c);
-    --panel-bg-image: linear-gradient(180deg, #172420, #121d17);
+        radial-gradient(circle at 78% 10%, rgba(220, 255, 190, .14), transparent 44%),
+        linear-gradient(180deg, rgba(10, 16, 12, 0.84), rgba(10, 16, 12, 0.92)),
+        url("../themes/forest/body.webp");
+    --body-bg-size: auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(23, 36, 32, .62), rgba(18, 29, 23, .78)),
+        url("../themes/forest/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
     --heading-spacing: .01em;
     --btn-bg: linear-gradient(180deg, #4f9440, #35682a);
     --btn-text: #f2fff0;
+    --btn-bg-image: url("../themes/forest/btn.webp");
     --btn-edge: inset 0 1px 0 rgba(200, 255, 190, .28), 0 1px 0 rgba(0, 0, 0, .5);
     --sidebar-bg: #0f1811;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(120, 200, 120, .08), transparent 45%);
+    /* Bark-lit wash over the panel tile: a green glow that fades into moss. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(10, 16, 12, 0.7), rgba(10, 16, 12, 0.84)),
+        url("../themes/forest/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+
     --brand-bg: linear-gradient(180deg, #6aa84f, #3d6b30);
     --brand-text: #0d1a0c;
 }
@@ -1273,27 +1434,40 @@ html[data-theme="steampunk"] {
     --radius-sm: 6px;
     /* Riveted plate: a studded border drawn as dots around each panel. */
     --panel-shadow: inset 0 0 0 1px rgba(255, 220, 150, .10), 0 6px 16px rgba(0, 0, 0, .5);
+    /* Rivet dots and the lamp glow are kept; the rivets tile over the tile so `--body-bg-size` has to
+       describe every layer in order. */
     --body-bg-image:
-        radial-gradient(circle at 6px 6px, rgba(255, 224, 170, .14) 0 1.5px, transparent 2px),
-        radial-gradient(ellipse at 50% -10%, rgba(120, 80, 30, .35), transparent 60%),
-        linear-gradient(180deg, #1c150e, #120d08);
-    --body-bg-size: 26px 26px, auto, auto;
+        radial-gradient(circle at 6px 6px, rgba(255, 224, 170, .13) 0 1.5px, transparent 2px),
+        radial-gradient(ellipse at 50% -10%, rgba(120, 80, 30, .32), transparent 60%),
+        linear-gradient(180deg, rgba(23, 17, 11, 0.84), rgba(23, 17, 11, 0.92)),
+        url("../themes/steampunk/body.webp");
+    --body-bg-size: auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, repeat;
     --panel-bg-image:
-        repeating-linear-gradient(45deg, rgba(255, 210, 140, .03) 0 3px, transparent 3px 9px),
-        linear-gradient(180deg, #2a1f15, #1f1710);
+        linear-gradient(180deg, rgba(42, 31, 21, .58), rgba(31, 23, 16, .76)),
+        url("../themes/steampunk/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
     --heading-transform: uppercase;
     --heading-spacing: .08em;
     --btn-bg: linear-gradient(180deg, #b8862f, #855d1c);
     --btn-text: #fff4dd;
+    --btn-bg-image: url("../themes/steampunk/btn.webp");
     --btn-edge: inset 0 1px 0 rgba(255, 232, 180, .4), 0 2px 0 rgba(0, 0, 0, .55);
     --sidebar-bg: #1d150e;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(217, 164, 65, .10), transparent 40%);
+    /* Brass-warm cast at the top of the riveted wall. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(23, 17, 11, 0.68), rgba(23, 17, 11, 0.82)),
+        url("../themes/steampunk/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+
     --brand-bg: linear-gradient(180deg, #c9942f, #8a6220);
     --brand-text: #241705;
 }
 
-html[data-theme="steampunk"] table.grid th { background: #2a1f15; color: #dcc79a; }
+html[data-theme="steampunk"] table.grid th { background-color: #2a1f15; color: #dcc79a; }
 
 /* ---- KAWAII: pastel pink, bows and kittens ------------------------------------------------------ */
 html[data-theme="kawaii"] {
@@ -1325,11 +1499,25 @@ html[data-theme="kawaii"] {
     --radius: 20px;
     --radius-sm: 12px;
     --panel-shadow: 0 2px 0 #ffd9e7, 0 8px 20px rgba(224, 85, 154, .10);
+    /* Sprinkles were doing the confetti job the pastel tile does now; the veil is deliberately strong,
+       this is the palest theme and its ink (#4a2338) needs a calm field. */
     --body-bg-image:
-        radial-gradient(circle at 14px 14px, rgba(255, 255, 255, .9) 0 3px, transparent 4px),
-        radial-gradient(circle at 40px 44px, rgba(255, 214, 232, .8) 0 3px, transparent 4px),
-        linear-gradient(180deg, #fff6fa, #ffeaf2);
-    --body-bg-size: 56px 56px, 56px 56px, auto;
+        linear-gradient(180deg, rgba(255, 244, 249, 0.9), rgba(255, 244, 249, 0.86)),
+        url("../themes/kawaii/body.webp");
+    --body-bg-size: auto, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .72), rgba(255, 234, 243, .80)),
+        url("../themes/kawaii/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(255, 246, 250, .76), rgba(255, 242, 247, .84)),
+        url("../themes/kawaii/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/kawaii/btn.webp");
+    --brand-bg-image: url("../themes/kawaii/btn.webp");
     --heading-font: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
     --btn-bg: linear-gradient(180deg, #ff8fc0, #c2185b);
     --btn-text: #ffffff;
@@ -1371,21 +1559,36 @@ html[data-theme="alien"] {
     --radius-sm: 10px;
     --accent-glow: 0 0 14px rgba(86, 227, 159, .35);
     --panel-shadow: inset 0 1px 0 rgba(185, 255, 216, .07), 0 0 26px rgba(86, 227, 159, .07);
+    /* The beam and three fixed stars are the scene, so they stay CSS above the surface tile. The star
+       dots do NOT tile anymore — one placement each, painted over the field below. */
     --body-bg-image:
-        /* the beam: a widening cone of light from the top of the page */
         linear-gradient(180deg, rgba(86, 227, 159, .16), transparent 55%),
         radial-gradient(circle at 20% 18%, rgba(255, 255, 255, .55) 0 1px, transparent 1.5px),
         radial-gradient(circle at 66% 62%, rgba(255, 255, 255, .40) 0 1px, transparent 1.5px),
         radial-gradient(circle at 88% 24%, rgba(255, 255, 255, .35) 0 1px, transparent 1.5px),
-        linear-gradient(180deg, #061110, #030708);
-    --panel-bg-image: linear-gradient(180deg, #0b1a17, #081412);
+        linear-gradient(180deg, rgba(4, 9, 10, 0.84), rgba(4, 9, 10, 0.9)),
+        url("../themes/alien/body.webp");
+    --body-bg-size: auto, auto, auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(11, 26, 23, .66), rgba(8, 20, 18, .80)),
+        url("../themes/alien/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
     --heading-spacing: .1em;
     --btn-bg: linear-gradient(180deg, #2f9e72, #1c6c4c);
     --btn-text: #041410;
+    --btn-bg-image: url("../themes/alien/btn.webp");
     --btn-edge: 0 0 12px rgba(86, 227, 159, .3);
     --sidebar-bg: #071211;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(86, 227, 159, .10), transparent 35%);
+    /* Tractor-light spill at the head of the nav wall. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(4, 9, 10, 0.66), rgba(4, 9, 10, 0.8)),
+        url("../themes/alien/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+
     --brand-bg: linear-gradient(180deg, #56e39f, #238f66);
     --brand-text: #041410;
 }
@@ -1421,22 +1624,38 @@ html[data-theme="space"] {
     --radius-sm: 10px;
     --accent-glow: 0 0 12px rgba(143, 168, 255, .28);
     --panel-shadow: inset 0 1px 0 rgba(205, 216, 255, .06), 0 8px 26px rgba(0, 0, 0, .55);
+    /* Stars are placed by hand, not tiled: a repeating starfield reads as wallpaper after the second
+       screen. The nebula and the vacuum colour ride over the deep-field tile. */
     --body-bg-image:
         radial-gradient(circle at 12% 22%, rgba(255, 255, 255, .55) 0 1px, transparent 1.6px),
         radial-gradient(circle at 72% 14%, rgba(255, 255, 255, .45) 0 1px, transparent 1.6px),
         radial-gradient(circle at 44% 78%, rgba(255, 255, 255, .40) 0 1px, transparent 1.6px),
         radial-gradient(circle at 86% 62%, rgba(255, 255, 255, .35) 0 1px, transparent 1.6px),
-        radial-gradient(ellipse at 78% 8%, rgba(96, 74, 190, .28), transparent 46%),
-        linear-gradient(180deg, #070a16, #04050b);
-    --panel-bg-image: linear-gradient(180deg, #0d1120, #090c18);
+        radial-gradient(ellipse at 78% 8%, rgba(96, 74, 190, .26), transparent 46%),
+        linear-gradient(180deg, rgba(5, 6, 15, 0.82), rgba(5, 6, 15, 0.9)),
+        url("../themes/space/body.webp");
+    --body-bg-size: auto, auto, auto, auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(13, 17, 32, .68), rgba(9, 12, 24, .82)),
+        url("../themes/space/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
     --heading-transform: uppercase;
     --heading-spacing: .14em;
     --btn-bg: linear-gradient(180deg, #3f5bb5, #2a3d86);
     --btn-text: #eef2ff;
+    --btn-bg-image: url("../themes/space/btn.webp");
     --btn-edge: inset 0 1px 0 rgba(205, 216, 255, .22), 0 1px 0 rgba(0, 0, 0, .6);
     --sidebar-bg: #080b16;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(143, 168, 255, .10), transparent 40%);
+    /* Instrument-blue wash at the top of the hull wall. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(5, 6, 15, 0.66), rgba(5, 6, 15, 0.8)),
+        url("../themes/space/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+
     --brand-bg: linear-gradient(180deg, #6f8bff, #3b52a8);
     --brand-text: #060a18;
 }
@@ -1469,18 +1688,32 @@ html[data-theme="cobalt"] {
     --radius: 6px;
     --radius-sm: 4px;
     --panel-shadow: inset 0 1px 0 rgba(168, 206, 255, .10), 0 6px 20px rgba(0, 0, 0, .45);
+    /* Lacquer sheen kept as CSS above the cobalt cloth tile. */
     --body-bg-image:
-        repeating-linear-gradient(135deg, rgba(255, 255, 255, .022) 0 2px, transparent 2px 12px),
-        radial-gradient(ellipse at 30% 0%, rgba(43, 108, 196, .5), transparent 62%),
-        linear-gradient(180deg, #071a33, #04101f);
-    --panel-bg-image: linear-gradient(180deg, #0d2748, #091d3a);
+        radial-gradient(ellipse at 30% 0%, rgba(43, 108, 196, .42), transparent 62%),
+        linear-gradient(180deg, rgba(6, 22, 44, 0.82), rgba(6, 22, 44, 0.9)),
+        url("../themes/cobalt/body.webp");
+    --body-bg-size: auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(13, 39, 72, .62), rgba(9, 29, 58, .78)),
+        url("../themes/cobalt/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     --heading-transform: uppercase;
     --heading-spacing: .06em;
     --btn-bg: linear-gradient(180deg, #2f7ad6, #1c4f96);
     --btn-text: #f2f7ff;
+    --btn-bg-image: url("../themes/cobalt/btn.webp");
     --btn-edge: inset 0 1px 0 rgba(200, 226, 255, .3), 0 1px 0 rgba(0, 0, 0, .5);
     --sidebar-bg: #08203f;
-    --sidebar-bg-image: linear-gradient(180deg, rgba(79, 157, 255, .12), transparent 40%);
+    /* Cold sheen off the top rail of the lacquered wall. */
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(6, 22, 44, 0.64), rgba(6, 22, 44, 0.8)),
+        url("../themes/cobalt/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+
     --brand-bg: linear-gradient(180deg, #2f7ad6, #16407c);
     --brand-text: #f2f7ff;
 }
@@ -1514,14 +1747,30 @@ html[data-theme="xp"] {
     --radius: 14px;
     --radius-sm: 4px;
     --panel-shadow: inset 0 1px 0 #fff, 0 3px 10px rgba(30, 60, 110, .14);
+    /* Sky-over-hillside stays the desktop wallpaper it always was; the XP tile goes underneath so the
+       horizon has some grain to it. */
     --body-bg-image:
-        radial-gradient(ellipse at 74% 6%, rgba(255, 255, 255, .85), transparent 42%),
-        radial-gradient(ellipse at 18% 92%, rgba(120, 200, 130, .55), transparent 52%),
-        linear-gradient(180deg, #5a8ed6 0%, #cfe0f5 45%, #cfe4cd 100%);
+        radial-gradient(ellipse at 74% 6%, rgba(255, 255, 255, .75), transparent 42%),
+        radial-gradient(ellipse at 18% 92%, rgba(120, 200, 130, .48), transparent 52%),
+        linear-gradient(180deg, rgba(214, 230, 247, 0.8), rgba(214, 230, 247, 0.74)),
+        url("../themes/xp/body.webp");
+    --body-bg-size: auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .78), rgba(234, 241, 251, .84)),
+        url("../themes/xp/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --sidebar-bg-image:
+        linear-gradient(180deg, #c3d8f2, #dce9f8),
+        url("../themes/xp/panel.webp");
+    --sidebar-bg-size: cover, 512px 512px;
+    --sidebar-bg-repeat: no-repeat, repeat;
     --heading-font: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
     --heading-spacing: .01em;
     --btn-bg: linear-gradient(180deg, #ffffff, #dfeaf9);
     --btn-text: #16233a;
+    --btn-bg-image: url("../themes/xp/btn.webp");
     --btn-edge: inset 0 1px 0 #ffffff, 0 0 0 1px #8ab0dd;
     --sidebar-bg: #dce9f8;
     /* A pale blue wash, NOT the dark Luna gradient this theme first shipped with: every string in the
@@ -1543,6 +1792,195 @@ html[data-theme="xp"] .brand,
 html[data-theme="xp"] .sidebar a { color: #0d2a4d; }
 html[data-theme="xp"] .sidebar { --muted: #33507a; --accent: #1c57b0; }
 html[data-theme="xp"] table.grid th { background: #dfeaf9; }
+
+/* ---- MASONRY: dry-stone wall, warm grey limestone, deep mortar ------------------------------------ */
+html[data-theme="masonry"] {
+    --accent-soft: #4a3a22;
+    --bg: #38352f;
+    --panel: #47433a;
+    --panel-2: #524d42;
+    --border: #211f1b;
+    --text: #f0e9dc;
+    --muted: #bdb2a0;
+    --accent: #c98a3c;
+    --accent-2: #e8b672;
+    --ok: #8fae62;
+    --bad: #c95c4c;
+    --warn: #d9a441;
+
+    --ok-soft: rgba(143, 174, 98, .16);
+    --ok-line: rgba(143, 174, 98, .45);
+    --bad-soft: rgba(201, 92, 76, .16);
+    --bad-line: rgba(201, 92, 76, .45);
+    --warn-soft: rgba(217, 164, 65, .16);
+    --warn-line: rgba(217, 164, 65, .45);
+    --ok-text: #dbecc0;
+    --bad-text: #ffd2c9;
+    --warn-text: #ffeab8;
+
+    /* Chiselled, not rounded: a stone face has a hard edge and casts a heavy shadow onto the wall. */
+    --radius: 3px;
+    --radius-sm: 2px;
+    --panel-shadow: 0 2px 0 #2a2722, 0 8px 20px rgba(0, 0, 0, .45);
+    /* NOT marble: no teal, no polish. Mortar shadows go into the tint so cream type keeps its contrast
+       over a busy stone field — .86 → .92 is the same band the dark themes use. */
+    --body-bg-image:
+        linear-gradient(180deg, rgba(56, 53, 47, .86), rgba(56, 53, 47, .92)),
+        url("../themes/masonry/body.webp");
+    --body-bg-size: auto, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(71, 67, 58, .62), rgba(71, 67, 58, .78)),
+        url("../themes/masonry/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --heading-transform: uppercase;
+    --heading-spacing: .08em;
+    --btn-bg: linear-gradient(180deg, #cf9450, #9a6a2c);
+    --btn-text: #241a0c;
+    --btn-edge: inset 0 1px 0 rgba(255, 232, 190, .30), 0 2px 0 #211f1b;
+    --sidebar-bg: #2f2c26;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(33, 31, 27, .62), rgba(33, 31, 27, .80)),
+        url("../themes/masonry/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/masonry/btn.webp");
+    --brand-bg: linear-gradient(180deg, #cf9450, #9a6a2c);
+    --brand-text: #241a0c;
+}
+
+html[data-theme="masonry"] table.grid th { background-color: #3a362f; letter-spacing: .1em; }
+
+/* ---- CARTOON: flat cel-shaded colour, thick outlines, hard offset shadows ------------------------- */
+html[data-theme="cartoon"] {
+    --accent-soft: #ffd9d9;
+    --bg: #f7f3e8;
+    --panel: #ffffff;
+    --panel-2: #fff2f2;
+    --border: #101010;
+    --text: #141414;
+    --muted: #4d4d4d;
+    --accent: #ff3b3b;
+    --accent-2: #d61f1f;
+    --ok: #17924f;
+    --bad: #ff3b3b;
+    --warn: #b8791a;
+
+    --ok-soft: #ddf5e7;
+    --ok-line: #17924f;
+    --bad-soft: #ffe0e0;
+    --bad-line: #ff3b3b;
+    --warn-soft: #fdf1da;
+    --warn-line: #b8791a;
+    --ok-text: #0f6b39;
+    --bad-text: #a81414;
+    --warn-text: #7a4f0e;
+
+    /* Cel shading has NO blur anywhere: the only soft values allowed are none and a hard offset. */
+    --radius: 14px;
+    --radius-sm: 8px;
+    --panel-shadow: 4px 4px 0 #101010;
+    /* Flat paper, flat fill: the halftone tile is barely there and the veil is nearly opaque, because
+       a dot pattern behind body copy at full strength is exactly what §6 of docs/theme-assets.md warns
+       against. No gradients below but the one that carries the tint. */
+    --body-bg-image:
+        linear-gradient(180deg, rgba(247, 243, 232, .94), rgba(247, 243, 232, .90)),
+        url("../themes/cartoon/body.webp");
+    --body-bg-size: auto, 512px 512px;
+    --body-bg-repeat: no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .92), rgba(255, 255, 255, .92)),
+        url("../themes/cartoon/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --heading-font: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+    --heading-spacing: .01em;
+    --btn-bg: linear-gradient(180deg, #ff4d4d, #e01f1f);
+    --btn-text: #ffffff;
+    /* The outline IS the border: 3 px of ink and a hard shadow, matching --panel-shadow. */
+    --btn-edge: 3px 3px 0 #101010;
+    --sidebar-bg: #fffdf6;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(255, 255, 255, .90), rgba(255, 255, 255, .90)),
+        url("../themes/cartoon/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/cartoon/btn.webp");
+    --brand-bg: #ff3b3b;
+    --brand-text: #ffffff;
+}
+
+/* Panels, cards, buttons and headers all wear the same 3px ink outline — this is the whole look. */
+html[data-theme="cartoon"] .panel,
+html[data-theme="cartoon"] .card,
+html[data-theme="cartoon"] table.grid { border-width: 3px; }
+html[data-theme="cartoon"] .btn { border: 3px solid #101010; box-shadow: var(--panel-shadow); }
+html[data-theme="cartoon"] .btn:hover { filter: none; transform: translate(-1px, -1px); box-shadow: 5px 5px 0 #101010; }
+html[data-theme="cartoon"] .btn:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #101010; }
+html[data-theme="cartoon"] .sidebar { border-right: 3px solid #101010; }
+html[data-theme="cartoon"] h1,
+html[data-theme="cartoon"] h2 { text-shadow: 2px 2px 0 rgba(16, 16, 16, .12); }
+
+/* ---- CHRISTMAS: pine green, red lacquer, gold trim, cold snow light ------------------------------- */
+html[data-theme="christmas"] {
+    --accent-soft: #16323f;
+    --bg: #0e2a1c;
+    --panel: #143524;
+    --panel-2: #1a4030;
+    --border: #0a1f14;
+    --text: #eaf3ea;
+    --muted: #9db8a6;
+    --accent: #d62828;
+    --accent-2: #e8c14a;   /* gold secondary: links and focus states read as trim, not as the alert red */
+    --ok: #4fbf7d;
+    --bad: #d62828;
+    --warn: #e8c14a;
+    --snow: #dbe9f5;       /* the cold blue-white used for glows only */
+
+    --ok-soft: rgba(79, 191, 125, .14);
+    --ok-line: rgba(79, 191, 125, .45);
+    --bad-soft: rgba(214, 40, 40, .16);
+    --bad-line: rgba(214, 40, 40, .5);
+    --warn-soft: rgba(232, 193, 74, .16);
+    --warn-line: rgba(232, 193, 74, .5);
+    --ok-text: #cdeecf;
+    --bad-text: #ffd0d0;
+    --warn-text: #ffeab8;
+
+    --radius: 10px;
+    --radius-sm: 6px;
+    --panel-shadow: inset 0 1px 0 rgba(219, 233, 245, .08), 0 6px 18px rgba(0, 0, 0, .45);
+    /* Dark theme: the tint carries the snow-dusted evergreen at .84 → .92 so #eaf3ea never fights a
+       bright needle highlight. The cold glow is a layer ABOVE the tint, which is where it belongs. */
+    --body-bg-image:
+        radial-gradient(circle at 82% 4%, rgba(219, 233, 245, .16), transparent 42%),
+        linear-gradient(180deg, rgba(14, 42, 28, .84), rgba(14, 42, 28, .92)),
+        url("../themes/christmas/body.webp");
+    --body-bg-size: auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(20, 53, 36, .60), rgba(20, 53, 36, .76)),
+        url("../themes/christmas/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
+    --heading-font: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    --heading-spacing: .01em;
+    --btn-bg: linear-gradient(180deg, #e03a3a, #a81c1c);
+    --btn-text: #fff4ee;
+    --btn-edge: inset 0 1px 0 rgba(232, 193, 74, .40), 0 1px 0 rgba(0, 0, 0, .5);
+    --sidebar-bg: #0b2418;
+    --sidebar-bg-image:
+        linear-gradient(180deg, rgba(232, 193, 74, .10), transparent 40%),
+        url("../themes/christmas/panel.webp");
+    --sidebar-bg-size: auto, 512px 512px;
+    --sidebar-bg-repeat: repeat;
+    --btn-bg-image: url("../themes/christmas/btn.webp");
+    --brand-bg: linear-gradient(180deg, #d62828, #971717);
+    --brand-text: #fff4ee;
+}
+
+html[data-theme="christmas"] a { color: var(--accent-2); }
 
 /* ---- DOS: black screen, phosphor type, 80x25 blocky chrome -------------------------------------- */
 html[data-theme="dos"] {
@@ -1572,10 +2010,20 @@ html[data-theme="dos"] {
     --radius: 0px;
     --radius-sm: 0px;
     --panel-shadow: 0 0 0 1px #0c2a12, 0 0 18px rgba(51, 255, 102, .12);
+    /* Scanlines and the tube glow are kept verbatim — they are the monitor, not the screen's material.
+       What changed is the black they sit on, which is phosphor-dead CRT glass now. */
     --body-bg-image:
-        /* scanlines: the CRT the terminal is drawn on */
         repeating-linear-gradient(180deg, rgba(51, 255, 102, .05) 0 1px, transparent 1px 3px),
-        radial-gradient(ellipse at 50% 40%, rgba(51, 255, 102, .07), transparent 65%);
+        radial-gradient(ellipse at 50% 40%, rgba(51, 255, 102, .07), transparent 65%),
+        linear-gradient(180deg, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.92)),
+        url("../themes/dos/body.webp");
+    --body-bg-size: auto, auto, auto, 512px 512px;
+    --body-bg-repeat: no-repeat, no-repeat, no-repeat, repeat;
+    --panel-bg-image:
+        linear-gradient(180deg, rgba(4, 8, 4, .84), rgba(3, 6, 3, .90)),
+        url("../themes/dos/panel.webp");
+    --panel-bg-size: auto, 512px 512px;
+    --panel-bg-repeat: no-repeat, repeat;
     /* Both of these are consumed by `background-image` (site.css:55 and :341), which accepts only an
        <image>: a bare colour makes the declaration invalid at computed-value time and the whole layer
        stack — scanlines included — falls back to `none`. `none` / a gradient only. */
@@ -1586,6 +2034,7 @@ html[data-theme="dos"] {
     --accent-glow: 0 0 10px rgba(51, 255, 102, .35);
     --btn-bg: #061006;
     --btn-text: #b8f7c4;
+    --btn-bg-image: url("../themes/dos/btn.webp");
     --btn-edge: 0 0 0 1px #1f5c2a;
     --sidebar-bg: #030603;
     --sidebar-bg-image: none;
@@ -1600,18 +2049,22 @@ html[data-theme="dos"] .btn { font-family: "Consolas", "DejaVu Sans Mono", ui-mo
 html[data-theme="light"] .pill.role-user,
 html[data-theme="marble"] .pill.role-user,
 html[data-theme="kawaii"] .pill.role-user,
+html[data-theme="cartoon"] .pill.role-user,
 html[data-theme="xp"] .pill.role-user { color: #1b4fa8; }
 html[data-theme="light"] .pill.role-agent,
 html[data-theme="marble"] .pill.role-agent,
 html[data-theme="kawaii"] .pill.role-agent,
+html[data-theme="cartoon"] .pill.role-agent,
 html[data-theme="xp"] .pill.role-agent { color: #14603a; }
 html[data-theme="light"] .pill.role-tool,
 html[data-theme="marble"] .pill.role-tool,
 html[data-theme="kawaii"] .pill.role-tool,
+html[data-theme="cartoon"] .pill.role-tool,
 html[data-theme="xp"] .pill.role-tool { color: #6f4c0c; }
 html[data-theme="light"] .pill.role-plan,
 html[data-theme="marble"] .pill.role-plan,
 html[data-theme="kawaii"] .pill.role-plan,
+html[data-theme="cartoon"] .pill.role-plan,
 html[data-theme="xp"] .pill.role-plan { color: #5b3a8a; }
 
 /* The service pickers at the top of a page had NO styling at all — three <select>s and their labels ran
