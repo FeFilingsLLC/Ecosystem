@@ -154,6 +154,14 @@ message LLMConnection {
 // Until this existed the only way to tell a vision model from a text one was to read its NAME —
 // and the estate learned the cost of that: a text-only tier handed an image does not fail, it
 // answers about nothing, and the answer gets indexed.
+//
+// Input and output have SEPARATE declaration bits. `declared` keeps its original meaning: an
+// input-modality or supported-parameters answer set it, and an output-modalities answer does not.
+// ⚠️ If output rode on that shared bit, a provider that published input_modalities but said nothing
+// about output would read as declared=true / generates_images=false — "cannot generate images"
+// when the truth is "nobody said". `output_declared` therefore makes output an honest tri-state:
+// false is UNDETERMINED, true with generates_images=false is text-only output, and true with
+// generates_images=true is an image-generation model. Absence means UNDETERMINED, never "no".
 message Capabilities {
 	// ⚠️ `declared` is not decoration: proto3 cannot tell `false` from "nobody said", so without it
 	// a consumer that selects by capability would treat every connection added before this field
@@ -164,6 +172,8 @@ message Capabilities {
 	bool reasoning = 3;    // emits a chain of thought
 	bool tools = 4;        // function calling
 	bool json_schema = 5;  // structured output / response_format
+	bool generates_images = 6;  // emits images; meaningful only when output_declared is true
+	bool output_declared = 7;   // provider or operator answered what this model emits
 }
 
 // Per-token price in USD, as the provider quotes it.
@@ -187,6 +197,8 @@ message RemoteModelsRequest {
 }
 
 // One model, as its provider described it. A zero value means "the provider did not say".
+// In particular, capabilities.output_declared=false means output is UNDETERMINED even when
+// capabilities.declared=true records an input-modality or supported-parameters answer.
 message RemoteModel {
 	string id = 1;
 	int32 contextwindow = 2;

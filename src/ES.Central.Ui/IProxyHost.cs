@@ -7,9 +7,10 @@ namespace ES.Central.Ui
     /// <summary>
     /// What a model can do.
     ///
-    /// ⚠️ <see cref="Declared"/> IS NOT DECORATION. Proto3 cannot tell `false` from "nobody said", so without it a
-    /// consumer that selects by capability treats every connection added before the field existed as a model that
-    /// can do nothing at all. Absence means UNDETERMINED, never "no".
+    /// ⚠️ <see cref="Declared"/> and <see cref="OutputDeclared"/> are separate answers, not decoration. The first
+    /// covers input modalities and supported parameters; the second covers what the model emits. Proto3 cannot tell
+    /// `false` from "nobody said", so an undeclared side is UNDETERMINED, never "no". In particular, an input answer
+    /// must not make a silent output side read as text-only.
     /// </summary>
     public sealed class ProxyCapabilities
     {
@@ -18,6 +19,8 @@ namespace ES.Central.Ui
         public bool Reasoning { get; set; }
         public bool Tools { get; set; }
         public bool JsonSchema { get; set; }
+        public bool OutputDeclared { get; set; }
+        public bool GeneratesImages { get; set; }
     }
 
     /// <summary>

@@ -227,12 +227,18 @@
         </div>
 
         <div class="row">
-            <label class="lbl has-tip" title="Off = UNDETERMINED: nobody has confirmed what this model can do, so nothing will select it for a demanding job on its own. On = the ticks beside it ARE the answer, including all of them empty, which says 'text only'.">Declared</label>
+            <label class="lbl has-tip" title="Off = UNDETERMINED for input and supported parameters: nobody has confirmed what this model accepts or can do. On = the ticks beside it ARE the answer, including all of them empty, which says 'text only'. Output has its own declaration below.">Input declared</label>
             <input type="checkbox" @bind="_draftCapabilities.Declared" />
             <label class="lbl" title="Accepts image input. This is what the knowledge base reads when it needs a model to look at a picture — and the estate's own vLLM publishes nothing about itself, so its vision has to be declared here."><input type="checkbox" @bind="_draftCapabilities.Vision" /> vision</label>
             <label class="lbl" title="Emits a chain of thought. ⚠️ Keep the estate's fallback tiers on a plain chat model: reasoning restores the latency a fallback exists to avoid, and a token cap can make it answer nothing at all."><input type="checkbox" @bind="_draftCapabilities.Reasoning" /> reasoning</label>
             <label class="lbl" title="Function / tool calling."><input type="checkbox" @bind="_draftCapabilities.Tools" /> tools</label>
             <label class="lbl" title="Structured output (response_format / a JSON schema)."><input type="checkbox" @bind="_draftCapabilities.JsonSchema" /> json</label>
+        </div>
+
+        <div class="row">
+            <label class="lbl has-tip" title="Off = output UNKNOWN, not text-only. On = the output tick beside it is the answer: generates images, or text-only output when that tick is empty. Clear both ticks to return output to unknown.">Output declared</label>
+            <input type="checkbox" @bind="_draftCapabilities.OutputDeclared" title="Tick to state what this model emits. Unticked = output unknown." />
+            <label class="lbl" title="RECOGNITION / DISPLAY ONLY: this identifies an image-generation model; nothing selects a connection by capability. Ticking it also declares output. Clear it and Output declared to return output to unknown."><input type="checkbox" @bind="_draftCapabilities.GeneratesImages" /> generates images</label>
         </div>
 
         <div class="row">
@@ -736,17 +742,37 @@
     /// <summary>What the provider published, for the import table — never a guess.</summary>
     private static string DescribeCapabilities(RemoteModel model)
     {
-        if (model.Capabilities == null || !model.Capabilities.Declared)
+        Capabilities capabilities = model.Capabilities;
+
+        if (capabilities == null)
             return "not published";
 
         List<string> found = new List<string>();
 
-        if (model.Capabilities.Vision) found.Add("vision");
-        if (model.Capabilities.Reasoning) found.Add("reasoning");
-        if (model.Capabilities.Tools) found.Add("tools");
-        if (model.Capabilities.JsonSchema) found.Add("json");
+        // Input and output are separate answers: an output-only image model must not disappear just
+        // because the shared input Declared bit is false.
+        if (capabilities.Declared)
+        {
+            if (capabilities.Vision) found.Add("vision");
+            if (capabilities.Reasoning) found.Add("reasoning");
+            if (capabilities.Tools) found.Add("tools");
+            if (capabilities.JsonSchema) found.Add("json");
 
-        return found.Count == 0 ? "text only" : string.Join(", ", found);
+            if (found.Count == 0) found.Add("text-only input");
+        }
+        else
+        {
+            found.Add("input not published");
+        }
+
+        if (!capabilities.OutputDeclared)
+            found.Add("output not published");
+        else if (capabilities.GeneratesImages)
+            found.Add("generates images");
+        else
+            found.Add("text-only output");
+
+        return string.Join(", ", found);
     }
 
     private static string DescribePrice(RemoteModel model)
@@ -980,9 +1006,12 @@
             // look like the feature had failed — and the row would read "unknown" right after they
             // said otherwise. The flag stays switchable on its own for the two cases that need it:
             // declaring a model text-only (flag on, nothing ticked), and returning a record to unknown.
+            // Output has its OWN declaration: an image tick must not change the shared input bit.
             bool declaredCapabilities = _draftCapabilities.Declared
                 || _draftCapabilities.Vision || _draftCapabilities.Reasoning
                 || _draftCapabilities.Tools || _draftCapabilities.JsonSchema;
+
+            bool outputDeclared = _draftCapabilities.OutputDeclared || _draftCapabilities.GeneratesImages;
 
             bool declaredPricing = _draftPricing.Declared
                 || !string.IsNullOrWhiteSpace(_draftPromptPrice)
@@ -1004,7 +1033,9 @@
                 Vision = _draftCapabilities.Vision,
                 Reasoning = _draftCapabilities.Reasoning,
                 Tools = _draftCapabilities.Tools,
-                JsonSchema = _draftCapabilities.JsonSchema
+                JsonSchema = _draftCapabilities.JsonSchema,
+                OutputDeclared = outputDeclared,
+                GeneratesImages = _draftCapabilities.GeneratesImages
             };
 
             Pricing pricing = new Pricing
@@ -1074,18 +1105,34 @@
     /// </summary>
     private static string DescribeStoredCapabilities(LLMConnection connection)
     {
-        if (connection.Capabilities == null || !connection.Capabilities.Declared)
+        Capabilities capabilities = connection.Capabilities;
+
+        if (capabilities == null)
             return "unknown";
 
         List<string> found = new List<string>();
 
-        if (connection.Capabilities.Vision) found.Add("vision");
-        if (connection.Capabilities.Reasoning) found.Add("reasoning");
-        if (connection.Capabilities.Tools) found.Add("tools");
-        if (connection.Capabilities.JsonSchema) found.Add("json");
+        if (capabilities.Declared)
+        {
+            if (capabilities.Vision) found.Add("vision");
+            if (capabilities.Reasoning) found.Add("reasoning");
+            if (capabilities.Tools) found.Add("tools");
+            if (capabilities.JsonSchema) found.Add("json");
 
-        if (found.Count == 0)
-            found.Add("text only");
+            if (found.Count == 0) found.Add("text-only input");
+        }
+        else
+        {
+            found.Add("input unknown");
+        }
+
+        // Do not let the input bit hide an output-only answer, or read output silence as "no".
+        if (!capabilities.OutputDeclared)
+            found.Add("output unknown");
+        else if (capabilities.GeneratesImages)
+            found.Add("generates images");
+        else
+            found.Add("text-only output");
 
         if (connection.Pricing != null && connection.Pricing.Declared)
         {

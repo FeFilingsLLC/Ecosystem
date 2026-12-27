@@ -122,7 +122,7 @@ else
                 }
 
                 <div class="muted small">
-                    @if (row.Capabilities.Declared)
+                    @if (row.Capabilities.Declared || row.Capabilities.OutputDeclared)
                     {
                         <text>
                             @(string.Join(" · ", Flags(row.Capabilities)))
@@ -130,7 +130,7 @@ else
                     }
                     else
                     {
-                        <text>capabilities not declared</text>
+                        <text>capabilities not declared · output unknown</text>
                     }
                 </div>
 
@@ -344,10 +344,29 @@ else
 
     private static IEnumerable<string> Flags(ProxyCapabilities capabilities)
     {
-        if (capabilities.Vision) yield return "vision";
-        if (capabilities.Reasoning) yield return "reasoning";
-        if (capabilities.Tools) yield return "tools";
-        if (capabilities.JsonSchema) yield return "json";
+        if (capabilities.Declared)
+        {
+            if (capabilities.Vision) yield return "vision";
+            if (capabilities.Reasoning) yield return "reasoning";
+            if (capabilities.Tools) yield return "tools";
+            if (capabilities.JsonSchema) yield return "json";
+
+            if (!capabilities.Vision && !capabilities.Reasoning && !capabilities.Tools && !capabilities.JsonSchema)
+                yield return "text-only input";
+        }
+        else
+        {
+            yield return "capabilities not declared";
+        }
+
+        // ⚠️ Output is a separate answer. Never let an input declaration turn silence about output
+        // into "text-only", or hide an output-only image answer behind an undeclared input side.
+        if (!capabilities.OutputDeclared)
+            yield return "output unknown";
+        else if (capabilities.GeneratesImages)
+            yield return "generates images";
+        else
+            yield return "text-only output";
     }
 
     private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];

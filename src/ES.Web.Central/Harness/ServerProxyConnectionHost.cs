@@ -70,7 +70,7 @@ namespace ES.Web.Central.Harness
                     Apikey = draft.ApiKey ?? string.Empty,
                     Model = draft.Model ?? string.Empty,
                     Config = BuildConfig(draft),
-                    Capabilities = ToCapabilities(draft.Capabilities),
+                    Capabilities = ProxyCapabilitiesMapper.ToProto(draft.Capabilities),
                     Pricing = ToPricing(draft.Pricing),
 
                     // ⚠️ MUST BE SENT. Omitting it writes 0, and 0 means "not told" — so every save silently
@@ -88,7 +88,7 @@ namespace ES.Web.Central.Harness
                     Model = draft.Model ?? string.Empty,
                     Config = BuildConfig(draft),
                     Contextwindow = Window(draft),
-                    Capabilities = ToCapabilities(draft.Capabilities),
+                    Capabilities = ProxyCapabilitiesMapper.ToProto(draft.Capabilities),
                     Pricing = ToPricing(draft.Pricing)
                 }));
 
@@ -169,7 +169,7 @@ namespace ES.Web.Central.Harness
 
         private static ProxyRow ToRow(LLMConnection connection) => new(
             connection.Id, connection.Url, connection.Model, ReadDescription(connection),
-            connection.Contextwindow, ToRclCapabilities(connection.Capabilities), ToRclPricing(connection.Pricing),
+            connection.Contextwindow, ProxyCapabilitiesMapper.FromProto(connection.Capabilities), ToRclPricing(connection.Pricing),
             ReadTimeoutSeconds(connection));
 
         private static ProxyDraft ToDraft(LLMConnection connection) => new()
@@ -181,7 +181,7 @@ namespace ES.Web.Central.Harness
             Description = ReadDescription(connection),
             ContextWindow = connection.Contextwindow > 0 ? connection.Contextwindow.ToString() : string.Empty,
             TimeoutSeconds = ReadTimeout(connection),
-            Capabilities = ToRclCapabilities(connection.Capabilities),
+            Capabilities = ProxyCapabilitiesMapper.FromProto(connection.Capabilities),
             Pricing = ToRclPricing(connection.Pricing),
             OtherConfig = connection.Config?.Pairs
                 .Where(p => !string.Equals(p.Key, "description", StringComparison.OrdinalIgnoreCase)
@@ -205,29 +205,11 @@ namespace ES.Web.Central.Harness
         private static int ReadTimeoutSeconds(LLMConnection connection) =>
             int.TryParse(ReadTimeout(connection), out int seconds) && seconds > 0 ? seconds : 0;
 
-        private static Capabilities ToCapabilities(ProxyCapabilities capabilities) => new()
-        {
-            Declared = capabilities?.Declared ?? false,
-            Vision = capabilities?.Vision ?? false,
-            Reasoning = capabilities?.Reasoning ?? false,
-            Tools = capabilities?.Tools ?? false,
-            JsonSchema = capabilities?.JsonSchema ?? false
-        };
-
         private static Pricing ToPricing(ProxyPricing pricing) => new()
         {
             Declared = pricing?.Declared ?? false,
             PromptPerToken = pricing?.PromptPerToken ?? 0,
             CompletionPerToken = pricing?.CompletionPerToken ?? 0
-        };
-
-        private static ProxyCapabilities ToRclCapabilities(Capabilities capabilities) => new()
-        {
-            Declared = capabilities?.Declared ?? false,
-            Vision = capabilities?.Vision ?? false,
-            Reasoning = capabilities?.Reasoning ?? false,
-            Tools = capabilities?.Tools ?? false,
-            JsonSchema = capabilities?.JsonSchema ?? false
         };
 
         private static ProxyPricing ToRclPricing(Pricing pricing) => new()
