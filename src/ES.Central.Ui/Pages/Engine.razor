@@ -204,7 +204,12 @@ else
 
             <div class="kv" id="agent-memory-panel">
                 @{
-                    string memoryTip = "Memory is read at the START of a run. A continued thread keeps the memory it began with, so a change reaches NEW sessions only. Stored in its own file and editable on disk as well as here. A stale line is worse than no line.";
+                    // The paragraph that used to sit under the memory textarea now lives in this one tooltip: the
+                    // owner wants the field uncluttered, and why the timing is what it is is exactly the kind of
+                    // thing a hover is for. The wording is MERGED rather than appended twice — the start-of-run,
+                    // continued-thread and stale-line facts were already said once above, so only the part that
+                    // was new (the longest-common-prefix re-prefill reason) is added.
+                    string memoryTip = "Memory is read at the START of a run. A continued thread keeps the memory it began with, so a change reaches NEW sessions only. Stored in its own file and editable on disk as well as here. A stale line is worse than no line. The timing stays this way because inference continues a history on a longest-common-prefix match: changing its beginning forces a full re-prefill, and a memory change must not be appended to the end.";
                 }
                 <span class="has-tip" title="@memoryTip">Memory file</span>
                 <b>
@@ -281,13 +286,6 @@ else
                             <span class="small muted">This saves only the file, not the agent definition.</span>
                         </div>
                     }
-
-                    <div class="small muted" style="margin-top:6px">
-                        Memory is read at the <strong>start</strong> of a run. A continued thread keeps the memory it began with;
-                        a change reaches <strong>new sessions</strong> only. A stale line is worse than no line.
-                        The timing stays this way because inference continues a history on a longest-common-prefix match:
-                        changing its beginning forces a full re-prefill, and a memory change must not be appended to the end.
-                    </div>
                 </b>
             </div>
 
@@ -358,7 +356,7 @@ else
             </div>
 
             <div class="kv">
-                <span class="has-tip" title="The connection this agent uses to generate images. Every reported connection is your choice, whether or not it declares image output; the labels describe it but do not filter the list. Empty means the engine-level fallback, never this agent's chat connection.">Image generation connection</span>
+                <span class="has-tip" title="The connection this agent uses to generate images. Every reported connection is your choice, whether or not it declares image output; the labels are information only and do not filter the list, so every connection above remains selectable. Empty means the engine-level fallback configured as AGENTIMAGEFALLBACK (“Image connection fallback”) on the Engine behaviour settings page at /proxyservers/settings — which this page cannot read the value of. It never falls back to this agent's chat connection.">Image generation connection</span>
                 <b>
                     @{
                         var imageConnections = ImageConnectionOptions();
@@ -381,12 +379,6 @@ else
                                     selected="@(string.Equals(option.ConnectionId, _draft.ImageProxyConnectionId, StringComparison.OrdinalIgnoreCase))">@option.Text</option>
                         }
                     </select>
-                    <div class="small muted" style="margin-top:4px">
-                        The empty choice uses the engine fallback configured as <span class="mono">AGENTIMAGEFALLBACK</span>
-                        (“Image connection fallback”) on the <a href="/proxyservers/settings">Engine behaviour settings</a> page;
-                        this page cannot read that setting's value. It never falls back to the agent's chat connection.
-                        Output labels are information only: every connection above remains selectable.
-                    </div>
                     @if (imageChoiceIsUnoffered)
                     {
                         <div class="notice @(imageChoiceIsStale ? "bad" : "load")" style="margin-top:6px">
