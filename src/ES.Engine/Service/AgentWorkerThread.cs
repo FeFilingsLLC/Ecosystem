@@ -2330,9 +2330,13 @@ namespace ES.Engine.Service
                 history.Messages.Add(new ChatMessage()
                 {
                     Role = "user",
-                    Content = $"You generated {what}, but you cannot look at it on this run: {vision.Reason}. "
-                              + "The file(s) are on disk and their paths are in the tool result above — work from "
-                              + "that, or ask the owner to declare this connection's capabilities."
+                    // ⚠️ The PATHS are named here because they are nowhere else a model can read them from: with
+                    // the gate shut there is no part carrying them, and an agent told only "you cannot see it" has
+                    // nothing to describe from and nothing to show a person.
+                    Content = $"You generated {what} ({string.Join(", ", paths)}), but you cannot look at "
+                              + $"{(paths.Count == 1 ? "it" : "them")} on this run: {vision.Reason}. The file(s) "
+                              + "are on disk — describe from those names, or ask the owner to declare this "
+                              + "connection's capabilities."
                 });
 
                 await ReportAsync($"Generated {what} are on disk, but this connection declares no usable vision so "

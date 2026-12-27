@@ -1,4 +1,4 @@
-using ES.Engine.Service;
+﻿using ES.Engine.Service;
 using ES.Proto.Agents;
 using ES.Proto.Chat;
 using ES.Proto.LLM;
@@ -200,11 +200,14 @@ namespace ES.Engine.UnitTests
             });
             image.Reply.Images.Add(new GeneratedImage { Data = ByteString.CopyFrom(JpegBytes) });
 
+            // Card #31 added a seventh parameter — `producedPaths`, an out list of what the call WROTE so the run
+            // loop can show the agent its picture without re-parsing this text. The reflection below pins that
+            // shape rather than guessing it.
             object[] arguments = { image, EngineImageGeneration.TOOL_NAME,
                 Inputs(("prompt", "a fox"), ("size", "1024x1024"), ("n", "2")),
-                CancellationToken.None, null, "image-connection" };
+                CancellationToken.None, null, null, "image-connection" };
             MethodInfo dispatch = typeof(AgentWorkerThread).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-                .Single(method => method.Name == "ExecuteLocalTool" && method.GetParameters().Length == 6);
+                .Single(method => method.Name == "ExecuteLocalTool" && method.GetParameters().Length == 7);
 
             // Exercise the unchanged production dispatch, with its fixed root redirected to this temp fixture.
             WithTerminalRoots(_directory, () =>
@@ -225,6 +228,13 @@ namespace ES.Engine.UnitTests
                 Assert.Contains("Image 1 revised prompt: a red fox in snow", output);
                 Assert.DoesNotContain(Convert.ToBase64String(PngBytes), output);
                 Assert.DoesNotContain(Convert.ToBase64String(JpegBytes), output);
+
+                // And the SAME two files come back structurally, not only as prose: that is what card #31 attaches.
+                List<string> produced = arguments[5] as List<string>;
+
+                Assert.NotNull(produced);
+                Assert.Equal(2, produced.Count);
+                Assert.All(produced, path => Assert.Contains(path, files));
             });
         }
 
@@ -236,8 +246,11 @@ namespace ES.Engine.UnitTests
 
             // Without this, a resize or re-encode could silently change an artefact somebody paid for.
             Assert.False(Directory.Exists(_imagesDirectory));
-            Assert.True(EngineImageGeneration.Run(image, "image-connection", Inputs(("prompt", "a fox")),
-                _imagesDirectory, out string output), output);
+            EngineImageGeneration.ImageRunResult produced = EngineImageGeneration.RunResult(
+                image, "image-connection", Inputs(("prompt", "a fox")), _imagesDirectory);
+            string output = produced.Output;
+
+            Assert.True(produced.Success, output);
 
             string path = Assert.Single(Directory.GetFiles(_imagesDirectory));
             Assert.Equal(_imagesDirectory, Path.GetDirectoryName(path));
@@ -249,7 +262,9 @@ namespace ES.Engine.UnitTests
 
             // Use the writer's clock seam to pin the sortable, timestamp-first name as well.
             string otherDirectory = Path.Combine(_directory, "named");
-            Assert.True(EngineImageGeneration.WriteImages(image.Reply, otherDirectory, timestamp, out output), output);
+            EngineImageGeneration.ImageRunResult named = EngineImageGeneration.WriteImages(image.Reply, otherDirectory, timestamp);
+
+            Assert.True(named.Success, named.Output);
             Assert.Equal(Path.Combine(otherDirectory, "generated-20261227-041530-1.png"),
                 Assert.Single(Directory.GetFiles(otherDirectory)));
         }
@@ -260,8 +275,11 @@ namespace ES.Engine.UnitTests
             FakeProxy image = ReplyWith(JpegBytes);
 
             // Without this, trusting a caller-chosen extension could name a JPEG as a PNG.
-            Assert.True(EngineImageGeneration.Run(image, "image-connection", Inputs(("prompt", "a fox")),
-                _imagesDirectory, out string output), output);
+            EngineImageGeneration.ImageRunResult produced = EngineImageGeneration.RunResult(
+                image, "image-connection", Inputs(("prompt", "a fox")), _imagesDirectory);
+            string output = produced.Output;
+
+            Assert.True(produced.Success, output);
 
             string path = Assert.Single(Directory.GetFiles(_imagesDirectory, "*.jpg"));
             Assert.Empty(Directory.GetFiles(_imagesDirectory, "*.png"));
@@ -278,8 +296,11 @@ namespace ES.Engine.UnitTests
             FakeProxy image = ReplyWith(bytes);
 
             // Without this, a provider error payload could become a dishonestly named image file.
-            Assert.False(EngineImageGeneration.Run(image, "image-connection", Inputs(("prompt", "a fox")),
-                _imagesDirectory, out string output));
+            EngineImageGeneration.ImageRunResult refused = EngineImageGeneration.RunResult(
+                image, "image-connection", Inputs(("prompt", "a fox")), _imagesDirectory);
+            string output = refused.Output;
+
+            Assert.False(refused.Success);
 
             Assert.Contains("Image 1", output);
             Assert.Contains(expectedMime, output);
@@ -294,8 +315,11 @@ namespace ES.Engine.UnitTests
             FakeProxy image = ReplyWith(PngBytes, JpegBytes);
 
             // Without this, a multi-image response could overwrite one path or report only the first image.
-            Assert.True(EngineImageGeneration.Run(image, "image-connection",
-                Inputs(("prompt", "a fox"), ("n", "2")), _imagesDirectory, out string output), output);
+            EngineImageGeneration.ImageRunResult pair = EngineImageGeneration.RunResult(
+                image, "image-connection", Inputs(("prompt", "a fox"), ("n", "2")), _imagesDirectory);
+            string output = pair.Output;
+
+            Assert.True(pair.Success, output);
 
             string[] files = Directory.GetFiles(_imagesDirectory);
             Assert.Equal(2, files.Length);
@@ -314,8 +338,11 @@ namespace ES.Engine.UnitTests
             // Without this, injection for tests could become a back door around the shared root policy.
             Assert.False(EngineImageGeneration.ResolveDirectory(outside, out string _, out string error));
             Assert.Contains("outside", error);
-            Assert.False(EngineImageGeneration.Run(image, "image-connection", Inputs(("prompt", "a fox")),
-                outside, out string output));
+            EngineImageGeneration.ImageRunResult outsideRun = EngineImageGeneration.RunResult(
+                image, "image-connection", Inputs(("prompt", "a fox")), outside);
+            string output = outsideRun.Output;
+
+            Assert.False(outsideRun.Success);
             Assert.Contains("outside", output);
             Assert.Null(image.Prompt); // a refused destination must not spend a provider generation
             Assert.False(Directory.Exists(outside));
@@ -329,14 +356,20 @@ namespace ES.Engine.UnitTests
             FakeProxy first = ReplyWith(PngBytes);
 
             // Without this, two paid-for images generated in one second could silently lose the first file.
-            Assert.True(EngineImageGeneration.WriteImages(first.Reply, _imagesDirectory, timestamp,
-                out string firstOutput), firstOutput);
+            EngineImageGeneration.ImageRunResult writtenFirst = EngineImageGeneration.WriteImages(
+                first.Reply, _imagesDirectory, timestamp);
+            string firstOutput = writtenFirst.Output;
+
+            Assert.True(writtenFirst.Success, firstOutput);
             string firstPath = Assert.Single(Directory.GetFiles(_imagesDirectory));
             byte[] original = File.ReadAllBytes(firstPath);
 
             FakeProxy collision = ReplyWith(PngBytes);
-            Assert.True(EngineImageGeneration.WriteImages(collision.Reply, _imagesDirectory, timestamp,
-                out string secondOutput), secondOutput);
+            EngineImageGeneration.ImageRunResult writtenCollision = EngineImageGeneration.WriteImages(
+                collision.Reply, _imagesDirectory, timestamp);
+            string secondOutput = writtenCollision.Output;
+
+            Assert.True(writtenCollision.Success, secondOutput);
 
             string originalName = Path.Combine(_imagesDirectory, "generated-20261227-041530-1.png");
             string collisionName = Path.Combine(_imagesDirectory, "generated-20261227-041530-1-2.png");
@@ -355,8 +388,11 @@ namespace ES.Engine.UnitTests
             FakeProxy image = ReplyWith(PngBytes, new byte[] { 0x25, 0x50, 0x44, 0x46 });
 
             // Without this, partial failure could throw away a valid paid-for image or hide the refusal.
-            Assert.False(EngineImageGeneration.Run(image, "image-connection",
-                Inputs(("prompt", "a fox"), ("n", "2")), _imagesDirectory, out string output));
+            EngineImageGeneration.ImageRunResult partial = EngineImageGeneration.RunResult(
+                image, "image-connection", Inputs(("prompt", "a fox"), ("n", "2")), _imagesDirectory);
+            string output = partial.Output;
+
+            Assert.False(partial.Success);
 
             string path = Assert.Single(Directory.GetFiles(_imagesDirectory));
             Assert.Equal(PngBytes, File.ReadAllBytes(path));
