@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using ES.Central.Ui;
 using ES.Central.Ui.Pages;
@@ -194,6 +195,96 @@ public sealed class ImagesTabRenderTests
         Assert.Null(GeneratedImages.ImageViewType(pdf));
     }
 
+    // ------------------------------------- 6. direct generation: the panel and the engine's own refusal
+
+    [Fact]
+    public async Task The_generation_panel_offers_prompt_size_count_and_reported_connections()
+    {
+        StubImagesHost host = new StubImagesHost(
+            rows: null, roots: new[] { "/root" });
+        StubProxyHost proxies = new StubProxyHost();
+
+        string html = System.Net.WebUtility.HtmlDecode(await RenderAsync(host, proxies));
+
+        Assert.Contains("image-generation-panel", html);
+        Assert.Contains("image-generation-prompt", html);
+        Assert.Contains("image-generation-size", html);
+        Assert.Contains("image-generation-count", html);
+        Assert.Contains("image-generation-connection", html);
+        Assert.Contains("image-generation-submit", html);
+        Assert.Contains("Engine default (AGENTIMAGEFALLBACK)", html);
+        Assert.Contains("image-model (image-connection) — generates images", html);
+        Assert.Contains("chat-model (chat-connection) — does not generate images", html);
+
+        // Recognition labels do not silently remove a connection the person may deliberately choose.
+        Assert.Contains("chat-connection", html);
+    }
+
+    [Fact]
+    public async Task A_host_refusal_is_shown_after_the_collection_is_listed_again()
+    {
+        const string refusal = "Invalid size 'wide'. Use WIDTHxHEIGHT with whole-number dimensions from 1 to 8192 pixels.";
+        StubImagesHost host = new StubImagesHost(rows: null, roots: new[] { "/root" })
+        {
+            GenerationResult = new ImageGenerationResult(false, refusal,
+                Array.Empty<GeneratedImageFile>(), null, "fallback-connection", FallbackRead: true)
+        };
+
+        string html = System.Net.WebUtility.HtmlDecode(
+            await RenderAndGenerateAsync(host, new StubProxyHost(), "a fox", "wide", "2", ""));
+
+        Assert.Contains("notice bad", html);
+        Assert.Contains(refusal, html);
+        Assert.Equal(1, host.GenerationCalls);
+        Assert.Equal("a fox", host.LastRequest.Prompt);
+        Assert.Equal("wide", host.LastRequest.Size);
+        Assert.Equal("2", host.LastRequest.Count);
+        Assert.Equal("", host.LastRequest.ConnectionId);
+
+        // Initial load: root probe + one absent generated-images probe. Refresh: the roots are cached, so
+        // exactly one more collection probe. Assert the delta's meaning, not an arbitrary larger total.
+        Assert.Equal(3, host.ListCalls);
+
+        // The answer also reports the fallback the engine actually read, rather than leaving the label guessed.
+        Assert.Contains("Engine default (AGENTIMAGEFALLBACK): fallback-connection", html);
+    }
+
+    [Fact]
+    public async Task A_success_report_survives_the_refresh_and_the_new_tile_is_listed()
+    {
+        const string path = "/root/generated-images/generated-20261227-041530-1.png";
+        const string report = "Image 1: " + path + " (image/png, 68 bytes)";
+        StubImagesHost host = new StubImagesHost(rows: null, roots: new[] { "/root" })
+        {
+            GenerationResult = new ImageGenerationResult(true, report,
+                new[] { new GeneratedImageFile(path, "image/png", 68, "") },
+                "image-connection", "fallback-connection", FallbackRead: true),
+            RowsAfterGeneration = new[]
+            {
+                Row("generated-20261227-041530-1.png", path, 68, "2026-12-27 04:15")
+            }
+        };
+
+        string html = System.Net.WebUtility.HtmlDecode(
+            await RenderAndGenerateAsync(host, new StubProxyHost(), "a fox", "", "1", "image-connection"));
+
+        Assert.Contains("Generated " + report, html);
+        Assert.Contains("generated-20261227-041530-1.png", html);
+        Assert.Contains("image-tile", html);
+        Assert.Equal("image-connection", host.LastRequest.ConnectionId);
+    }
+
+    [Fact]
+    public async Task The_device_state_does_not_draw_a_generation_form()
+    {
+        string html = await RenderAsync(
+            new StubImagesHost(null, Array.Empty<string>(), notWiredYet: true), new StubProxyHost());
+
+        Assert.Contains("The device console cannot show generated images yet", html);
+        Assert.DoesNotContain("image-generation-panel", html);
+        Assert.DoesNotContain("notice bad", html);
+    }
+
     // ------------------------------------------------------------------ the fixtures below
 
     private static FileRow Row(string name, string path, long size, string modified) => new()
@@ -204,10 +295,32 @@ public sealed class ImagesTabRenderTests
         Modified = modified
     };
 
-    private static async Task<string> RenderAsync(ICentralHost host)
+    private static Task<string> RenderAsync(ICentralHost host, IProxyHost proxies = null) =>
+        RenderCoreAsync(host, proxies ?? new StubProxyHost(), null);
+
+    private static Task<string> RenderAndGenerateAsync(StubImagesHost host, IProxyHost proxies,
+        string prompt, string size, string count, string connectionId) =>
+        RenderCoreAsync(host, proxies, page =>
+        {
+            Set(page, "_prompt", prompt);
+            Set(page, "_size", size);
+            Set(page, "_count", count);
+            Set(page, "_connectionId", connectionId);
+
+            MethodInfo generate = typeof(Images).GetMethod("GenerateAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(generate);
+            return (Task)generate.Invoke(page, null);
+        });
+
+    private static async Task<string> RenderCoreAsync(ICentralHost host, IProxyHost proxies,
+        Func<Images, Task> behaviour)
     {
+        CapturingActivator activator = new();
         ServiceCollection services = new();
         services.AddSingleton<ICentralHost>(host);
+        services.AddSingleton<IProxyHost>(proxies);
+        services.AddSingleton<IComponentActivator>(activator);
         services.AddSingleton<NavigationManager>(_ => new StubNavigationManager());
         services.AddSingleton<IJSRuntime, StubJs>();
 
@@ -216,13 +329,72 @@ public sealed class ImagesTabRenderTests
 
         return await renderer.Dispatcher.InvokeAsync(async () =>
         {
+            // Render Images DIRECTLY: a wrapper can capture an instance but this renderer does not serialize
+            // the wrapper's child markup. The activator captures that same direct instance for the behaviour half.
             HtmlRootComponent output = await renderer.RenderComponentAsync<Images>();
-
-            // OnInitializedAsync fills the grid after the first pass; settle before reading the markup.
             await output.QuiescenceTask;
+            Images page = Assert.IsType<Images>(activator.Instance);
 
-            return output.ToHtmlString();
+            if (behaviour != null)
+            {
+                await behaviour(page);
+
+                // A private method invoked by the test is not a Blazor event callback, so notify the same
+                // render handle explicitly; otherwise ToHtmlString correctly returns the pre-action markup.
+                MethodInfo redraw = typeof(ComponentBase).GetMethod("StateHasChanged",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(redraw);
+                redraw.Invoke(page, null);
+                await output.QuiescenceTask;
+            }
+
+            string html = output.ToHtmlString();
+
+            return html;
         });
+    }
+
+    private static void Set(Images page, string field, object value)
+    {
+        FieldInfo info = typeof(Images).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(info);
+        info.SetValue(page, value);
+    }
+
+    /// <summary>Captures the component the real renderer created, without a wrapper or a second page instance.</summary>
+    private sealed class CapturingActivator : IComponentActivator
+    {
+        public IComponent Instance { get; private set; }
+
+        public IComponent CreateInstance(Type componentType)
+        {
+            IComponent component = (IComponent)Activator.CreateInstance(componentType);
+
+            if (componentType == typeof(Images))
+                Instance = component;
+
+            return component;
+        }
+    }
+
+    private sealed class StubProxyHost : IProxyHost
+    {
+        public Task<List<ProxyRow>> ListAsync() => Task.FromResult(new List<ProxyRow>
+        {
+            new ProxyRow("proxy-one", "https://proxy.example", "", "", 0,
+                new ProxyCapabilities(), new ProxyPricing())
+        });
+
+        public Task<List<ProxyModelRow>> ModelsAsync(string url) => Task.FromResult(new List<ProxyModelRow>
+        {
+            new ProxyModelRow("image-connection", "image-model", true, true),
+            new ProxyModelRow("chat-connection", "chat-model", true, false)
+        });
+
+        public Task<ProxyDraft> DraftAsync(string id) => throw new NotSupportedException();
+        public Task<string> SaveAsync(ProxyDraft draft) => throw new NotSupportedException();
+        public Task DeleteAsync(string id) => throw new NotSupportedException();
+        public Task<ProbeResult> TestAsync(string url) => throw new NotSupportedException();
     }
 
     /// <summary>
@@ -231,10 +403,16 @@ public sealed class ImagesTabRenderTests
     /// </summary>
     private sealed class StubImagesHost : ICentralHost
     {
-        private readonly FileRow[] _rows;
+        private FileRow[] _rows;
         private readonly string[] _roots;
         private readonly bool _truncated;
         private readonly int _total;
+
+        public ImageGenerationResult GenerationResult { get; set; }
+        public FileRow[] RowsAfterGeneration { get; set; }
+        public ImageGenerationRequest LastRequest { get; private set; }
+        public int GenerationCalls { get; private set; }
+        public int ListCalls { get; private set; }
 
         public StubImagesHost(FileRow[] rows, string[] roots, bool truncated = false, int total = 0,
                               bool notWiredYet = false)
@@ -251,6 +429,8 @@ public sealed class ImagesTabRenderTests
 
         public Task<FileListing> ListDirectoryAsync(string path)
         {
+            ListCalls++;
+
             if (_notWiredYet)
                 throw new NotSupportedException("the file manager is not wired into the device host yet — the "
                                                 + "Overview page is the first surface, and the rest follow per page");
@@ -278,6 +458,17 @@ public sealed class ImagesTabRenderTests
         public Task<SkillSecretsSummary> GetSkillSecretsSummaryAsync() => throw new NotSupportedException();
         public Task<FileOpResult> UploadFileAsync(string path, byte[] content) => throw new NotSupportedException();
         public Task<FileOpResult> DeleteFileAsync(string path) => throw new NotSupportedException();
+        public Task<ImageGenerationResult> GenerateImagesAsync(ImageGenerationRequest request)
+        {
+            GenerationCalls++;
+            LastRequest = request;
+
+            if (RowsAfterGeneration != null)
+                _rows = RowsAfterGeneration;
+
+            return Task.FromResult(GenerationResult ?? new ImageGenerationResult(false, "not configured",
+                Array.Empty<GeneratedImageFile>(), null, null));
+        }
         public IBoardHost OpenBoard() => throw new NotSupportedException();
         public Task<ConnectionLocality> DescribeConnectionAsync(string connectionId) => throw new NotSupportedException();
         public Task<List<SkillRow>> ListSkillsAsync() => throw new NotSupportedException();

@@ -259,6 +259,7 @@ public sealed class LlmProxyImageRecognitionTests
         public Task<FileListing> ListDirectoryAsync(string path) => throw new NotSupportedException();
         public Task<FileOpResult> UploadFileAsync(string path, byte[] content) => throw new NotSupportedException();
         public Task<FileOpResult> DeleteFileAsync(string path) => throw new NotSupportedException();
+        public Task<ImageGenerationResult> GenerateImagesAsync(ImageGenerationRequest request) => throw new NotSupportedException();
         public IBoardHost OpenBoard() => throw new NotSupportedException();
         public Task<ConnectionLocality> DescribeConnectionAsync(string connectionId) => throw new NotSupportedException();
         public Task<List<SkillRow>> ListSkillsAsync() => throw new NotSupportedException();

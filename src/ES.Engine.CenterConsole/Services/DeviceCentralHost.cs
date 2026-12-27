@@ -403,6 +403,8 @@ namespace ES.Engine.CenterConsole.Services
         public Task<FileListing> ListDirectoryAsync(string path) => throw Later("the file manager");
         public Task<FileOpResult> UploadFileAsync(string path, byte[] content) => throw Later("file upload");
         public Task<FileOpResult> DeleteFileAsync(string path) => throw Later("file delete");
+        public Task<ImageGenerationResult> GenerateImagesAsync(ImageGenerationRequest request)
+            => throw Later("direct image generation");
 
         public IBoardHost OpenBoard() => throw Later("the project board");
         public Task<ConnectionLocality> DescribeConnectionAsync(string connectionId) => throw Later("the LLM proxy");
