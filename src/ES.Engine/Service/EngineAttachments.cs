@@ -72,35 +72,13 @@ namespace ES.Engine.Service
         /// <summary>
         /// The type taken from the BYTES, and never from the name.
         ///
-        /// A `.png` that is really a PDF is exactly the case an extension check gets wrong, and this is the
-        /// boundary where being wrong means handing a model something it will refuse — or worse, accepting
-        /// as an image a file that is not one.
+        /// ⚠️ **The rule lives in <see cref="ES.Proto.ContentTypeSniffer"/>, and this only delegates.** The
+        /// console's image viewer has to serve an image with an image content type — decided from these same
+        /// bytes — and ES.Web.Central cannot reference this assembly, so the sniffer moved to `ES.Proto` for
+        /// exactly the reason <see cref="IsLocalEndpoint"/> moved there. Do not re-implement it here: a rule
+        /// that exists twice drifts, and the copy that drifts is the one that stamps a PDF as an image.
         /// </summary>
-        internal static string SniffMime(byte[] bytes)
-        {
-            if (bytes == null || bytes.Length < 4)
-                return string.Empty;
-
-            if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
-                return "image/png";
-
-            if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
-                return "image/jpeg";
-
-            if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46)
-                return "image/gif";
-
-            if (bytes[0] == 0x42 && bytes[1] == 0x4D)
-                return "image/bmp";
-
-            if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46)
-                return "image/webp";
-
-            if (bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46)
-                return "application/pdf";
-
-            return string.Empty;
-        }
+        internal static string SniffMime(byte[] bytes) => ES.Proto.ContentTypeSniffer.SniffMime(bytes);
 
         /// <summary>Whether a sniffed type is one a model can be shown today.</summary>
         internal static bool CanSend(string mime) =>
