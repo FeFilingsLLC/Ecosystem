@@ -24,7 +24,9 @@ namespace ES.Central.Ui
     }
 
     /// <summary>
-    /// Per-token price in USD, as the provider quotes it.
+    /// Per-token price in USD, as the provider quotes it. This records a per-TOKEN price only: an image
+    /// model is billed per image and has no field to say so — see `Pricing` in src/ES.Proto/llm_proxy.proto
+    /// and board card 33.
     ///
     /// ⚠️ Same reason as <see cref="ProxyCapabilities.Declared"/>: 0/0 is "free" AND "nobody said", and the
     /// estate's "all free options before paid" rule turns on which one it is.

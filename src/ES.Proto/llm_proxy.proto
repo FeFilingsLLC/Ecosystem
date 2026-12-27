@@ -244,6 +244,27 @@ message Capabilities {
 }
 
 // Per-token price in USD, as the provider quotes it.
+//
+// ⚠️ THERE IS NO UNIT HERE FOR AN IMAGE. An image model is billed per IMAGE, sometimes with a
+// size/quality multiplier, and no field in this message can express that. So a generation connection
+// reads as price-unknown (declared = false) unless an operator types a per-token price that would not
+// mean anything — which IS the correct answer for the estate's "all free options before paid" rule as
+// it stands: silence is not free. That is deliberate, not an oversight — the owner deprioritised cost
+// management for image generation (board card 24, answer 3), because an image endpoint is either locally
+// hosted and free or hosted by someone like OpenRouter. While the gap is open, a generation connection
+// reads "price unknown" in every list that asks, and nothing can answer "what has this engine spent on
+// images": there is no per-image field, and GenerateImageReply carries no usage the way ChatReply
+// carries prompt_tokens.
+//
+// ⚠️ THE ONE OUTCOME THAT IS DEFINITELY WRONG is 0/0 being read as FREE, and it is reachable TODAY:
+// RemoteModelProbe.ParsePricing sets declared = true for any `pricing` block it finds, so an image model
+// whose provider publishes {"prompt":"0","completion":"0"} — which providers that charge per image do,
+// because they report no token cost — lands as declared=true / 0/0, which LlmConnectionInfo.IsPaid reads
+// as free. "All free options before paid" would then put a per-image-billed rung ahead of a genuinely
+// free one. It can be picked up two ways and no third: (a) a per-image price field on Pricing with its
+// OWN declaration bit — the same trap as Capabilities.output_declared, so that 0 is a price and absence
+// is not; or (b) do NOT model it at all and let the connection's config bag carry an operator-written
+// note — zero plumbing, and honest about being a note. Board card 33 records this decision.
 message Pricing {
 	// ⚠️ Same reason as Capabilities.declared: 0/0 is "free" AND "nobody said", and the estate's
 	// "all free options before paid" rule turns on which one it is.
