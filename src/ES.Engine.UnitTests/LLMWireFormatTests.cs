@@ -268,6 +268,72 @@ namespace ES.Engine.UnitTests
         }
 
         /// <summary>
+        /// Card #31: a part on a TOOL RESULT is refused before it can reach a backend. ToOpenAIBody rewrites
+        /// `content` into an OpenAI content-array for any message carrying parts whatever its role, and
+        /// `role="tool"` with array content is refused by OpenAI-compatible backends — so the shape must never be
+        /// built in the first place. An image travels on a FOLLOW-UP USER TURN instead (see EngineAgentImageTests).
+        /// </summary>
+        [Fact]
+        public void A_part_on_a_tool_result_is_refused_rather_than_sent_as_an_array_content()
+        {
+            OpenAIChatRequest request = new OpenAIChatRequest() { Model = "Qwen3.8-27B" };
+
+            ChatMessage result = new ChatMessage()
+            {
+                Role = "tool",
+                Content = "Image 1: /generated-images/generated-1.png",
+                ToolCallId = "call_1"
+            };
+
+            result.Parts.Add(new ContentPart()
+            {
+                Type = "image",
+                Path = "/generated-images/generated-1.png",
+                Mime = "image/png"
+            });
+
+            request.Messages.Add(result);
+
+            NotSupportedException thrown =
+                Assert.Throws<NotSupportedException>(() => WireFormat.ToOpenAIBody(request));
+
+            // Loud AND actionable: the refusal names both the wrong shape and the right one.
+            Assert.Contains("role=\"tool\"", thrown.Message);
+            Assert.Contains("follow-up user turn", thrown.Message);
+        }
+
+        /// <summary>
+        /// …while the same part on the USER turn that follows it is fine — which is the whole point of the guard
+        /// above rather than a blanket ban on parts.
+        /// </summary>
+        [Fact]
+        public void The_same_part_on_the_follow_up_user_turn_travels()
+        {
+            OpenAIChatRequest request = new OpenAIChatRequest() { Model = "Qwen3.8-27B" };
+
+            request.Messages.Add(new ChatMessage() { Role = "assistant", Content = "done", ToolCallId = string.Empty });
+            request.Messages.Add(new ChatMessage() { Role = "tool", Content = "Image 1: written", ToolCallId = "call_1" });
+
+            ChatMessage followUp = new ChatMessage() { Role = "user", Content = "The image you just generated is attached below." };
+
+            followUp.Parts.Add(new ContentPart()
+            {
+                Type = "image",
+                Path = "/generated-images/generated-1.png",
+                Mime = "image/png",
+                Content = Google.Protobuf.ByteString.CopyFrom(new byte[] { 0x89, 0x50 })
+            });
+
+            request.Messages.Add(followUp);
+
+            string body = WireFormat.ToOpenAIBody(request);
+
+            Assert.Contains("\"image_url\"", body);
+            Assert.Contains("data:image/png;base64", body);
+            Assert.Equal("user", request.Messages[2].Role);
+        }
+
+        /// <summary>
         /// The storage twin: the bytes go, the reference stays — a session is machine state we intend to
         /// keep, and a console drags it to a browser.
         /// </summary>

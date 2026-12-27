@@ -7,9 +7,10 @@ namespace ES.Central.Ui
     /// <summary>
     /// What a model can do.
     ///
-    /// ⚠️ <see cref="Declared"/> IS NOT DECORATION. Proto3 cannot tell `false` from "nobody said", so without it a
-    /// consumer that selects by capability treats every connection added before the field existed as a model that
-    /// can do nothing at all. Absence means UNDETERMINED, never "no".
+    /// ⚠️ <see cref="Declared"/> and <see cref="OutputDeclared"/> are separate answers, not decoration. The first
+    /// covers input modalities and supported parameters; the second covers what the model emits. Proto3 cannot tell
+    /// `false` from "nobody said", so an undeclared side is UNDETERMINED, never "no". In particular, an input answer
+    /// must not make a silent output side read as text-only.
     /// </summary>
     public sealed class ProxyCapabilities
     {
@@ -18,10 +19,14 @@ namespace ES.Central.Ui
         public bool Reasoning { get; set; }
         public bool Tools { get; set; }
         public bool JsonSchema { get; set; }
+        public bool OutputDeclared { get; set; }
+        public bool GeneratesImages { get; set; }
     }
 
     /// <summary>
-    /// Per-token price in USD, as the provider quotes it.
+    /// Per-token price in USD, as the provider quotes it. This records a per-TOKEN price only: an image
+    /// model is billed per image and has no field to say so — see `Pricing` in src/ES.Proto/llm_proxy.proto
+    /// and board card 33.
     ///
     /// ⚠️ Same reason as <see cref="ProxyCapabilities.Declared"/>: 0/0 is "free" AND "nobody said", and the
     /// estate's "all free options before paid" rule turns on which one it is.
@@ -43,8 +48,17 @@ namespace ES.Central.Ui
     ///
     /// ⚠️ The id is what an agent selects, not the name — the proxy asks the connection's own model, so
     /// re-pointing a connection at a different model must not require editing every agent that uses it.
+    /// The optional output flags describe THAT connection; a false GeneratesImages means nothing unless
+    /// OutputDeclared is true, because an undeclared output side is unknown rather than text-only.
     /// </summary>
-    public sealed record ProxyModelRow(string ConnectionId, string Model);
+    public sealed record ProxyModelRow(string ConnectionId, string Model,
+                                       bool OutputDeclared = false, bool GeneratesImages = false)
+    {
+        /// <summary>The operator-facing output label; silence about output must remain visibly unknown.</summary>
+        public string ImageOutputLabel => !OutputDeclared
+            ? "output unknown"
+            : GeneratesImages ? "generates images" : "does not generate images";
+    }
 
     /// <summary>
     /// A proxy being edited. A class with settable properties: the form edits it in place.

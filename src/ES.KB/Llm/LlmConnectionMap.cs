@@ -21,6 +21,9 @@ public sealed record LlmConnectionInfo(
     ///
     /// ⚠️ **Silence is not free.** Reading an unstated price as zero is exactly how a paid rung ends
     /// up ahead of a free one, which is the ordering bug this estate already had to correct by hand.
+    ///
+    /// This tests the per-TOKEN price only: an image model billed per image has no field to state a price,
+    /// so it stays unpriced rather than free — see `Pricing` in src/ES.Proto/llm_proxy.proto / board card 33.
     /// </summary>
     public bool IsPaid => PriceDeclared && (PromptPerToken > 0 || CompletionPerToken > 0);
 }

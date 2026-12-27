@@ -141,7 +141,15 @@ namespace ES.Web.Central.Harness
                     deadline: deadline));
 
                 if (reply.Status?.Success == true && reply.Connection != null)
-                    models.Add(new ProxyModelRow(reply.Connection.Id, reply.Connection.Model));
+                {
+                    // The image picker names a CONNECTION, so its output answer must come from that same
+                    // connection rather than from the catalogue service's fallback row.
+                    models.Add(new ProxyModelRow(
+                        reply.Connection.Id,
+                        reply.Connection.Model,
+                        reply.Connection.Capabilities?.OutputDeclared ?? false,
+                        reply.Connection.Capabilities?.GeneratesImages ?? false));
+                }
             }
 
             return models;
@@ -162,7 +170,7 @@ namespace ES.Web.Central.Harness
             connection.Model,
             ReadDescription(connection),
             connection.Contextwindow,
-            ToCapabilities(connection.Capabilities),
+            ProxyCapabilitiesMapper.FromProto(connection.Capabilities),
             ToPricing(connection.Pricing));
 
         private static ProxyDraft ToDraft(LLMConnection connection) => new()
@@ -173,7 +181,7 @@ namespace ES.Web.Central.Harness
             ApiKey = connection.Apikey,
             Description = ReadDescription(connection),
             ContextWindow = connection.Contextwindow > 0 ? connection.Contextwindow.ToString() : string.Empty,
-            Capabilities = ToCapabilities(connection.Capabilities),
+            Capabilities = ProxyCapabilitiesMapper.FromProto(connection.Capabilities),
             Pricing = ToPricing(connection.Pricing),
             OtherConfig = connection.Config?.Pairs
                 .Where(p => !string.Equals(p.Key, "description", StringComparison.OrdinalIgnoreCase))
@@ -202,14 +210,7 @@ namespace ES.Web.Central.Harness
                 // Blank means "not told": 0 is the engine's own default, not a window of zero.
                 Contextwindow = int.TryParse(draft.ContextWindow, out int window) && window > 0 ? window : 0,
 
-                Capabilities = new Capabilities
-                {
-                    Declared = draft.Capabilities?.Declared ?? false,
-                    Vision = draft.Capabilities?.Vision ?? false,
-                    Reasoning = draft.Capabilities?.Reasoning ?? false,
-                    Tools = draft.Capabilities?.Tools ?? false,
-                    JsonSchema = draft.Capabilities?.JsonSchema ?? false
-                },
+                Capabilities = ProxyCapabilitiesMapper.ToProto(draft.Capabilities),
 
                 Pricing = new Pricing
                 {
@@ -224,15 +225,6 @@ namespace ES.Web.Central.Harness
             connection?.Config?.Pairs
                 .FirstOrDefault(p => string.Equals(p.Key, "description", StringComparison.OrdinalIgnoreCase))?.Value
             ?? string.Empty;
-
-        private static ProxyCapabilities ToCapabilities(Capabilities capabilities) => new()
-        {
-            Declared = capabilities?.Declared ?? false,
-            Vision = capabilities?.Vision ?? false,
-            Reasoning = capabilities?.Reasoning ?? false,
-            Tools = capabilities?.Tools ?? false,
-            JsonSchema = capabilities?.JsonSchema ?? false
-        };
 
         private static ProxyPricing ToPricing(Pricing pricing) => new()
         {

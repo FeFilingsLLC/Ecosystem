@@ -74,6 +74,63 @@ service LLMRPC {
 
 	// Send tool call
 	rpc ToolCall (ToolCallRequest) returns (ToolCallReply);
+
+	// Generate images through an OpenAI-compatible image endpoint. The console's connection URL IS the
+	// complete endpoint, normally …/v1/images/generations; the proxy does not rewrite or append paths.
+	// The reply carries BYTES, not a provider URL, by owner decision: the proxy fetches any returned URL
+	// with the connection's own auth, headers and query options, so callers receive the image itself and
+	// an authenticated provider URL does not leak into another trust domain.
+	//
+	// ⚠️ THIS RPC DOES NOT CHECK THAT THE NAMED CONNECTION IS AN IMAGE MODEL. It calls whatever endpoint
+	// the connection's URL names, so pointing it at a chat connection posts an image body to a chat URL
+	// and fails as a confusing provider error. Telling the two apart is what `Capabilities.generates_images`
+	// — with its own `output_declared` bit — exists FOR, and that flag is for RECOGNITION and DISPLAY
+	// only: by owner decision the connection is chosen PER AGENT, never picked by a capability flag,
+	// because the estate has already paid once for a model chosen by a flag rather than by a person.
+	// See `Capabilities` below for the two declaration bits and why they are separate.
+	rpc GenerateImage (GenerateImageRequest) returns (GenerateImageReply);
+}
+
+// A request for one or more images from the connection's configured model.
+message GenerateImageRequest {
+	// Identifies the calling client, as on Chat, so the proxy can attribute and authorize the call.
+	ClientId clientid = 1;
+
+	// Carries the caller's time so image requests have the same tracing and replay context as chat requests.
+	TimeStamp timestamp = 2;
+
+	// Selects the stored connection rather than putting its URL and credential on every call.
+	string connectionid = 3;
+
+	// The natural-language description sent to the provider as `prompt`.
+	string prompt = 4;
+
+	// The provider's size spelling (for example "1024x1024"); empty asks the provider for its default.
+	string size = 5;
+
+	// How many images to request. Values below 1 are sent as 1 because image providers reject n=0;
+	// values above 1 are represented cleanly by the repeated images in the reply.
+	int32 n = 6;
+}
+
+// One produced image. A repeated message keeps each image's bytes beside its own revised prompt,
+// rather than requiring parallel arrays whose indexes could drift apart when n > 1.
+message GeneratedImage {
+	// The encoded image file's bytes, unchanged. Bytes rather than a URL are the wire contract because
+	// the proxy resolves provider URLs under the connection's credentials and trusted-source policy;
+	// callers therefore never need network access to, or credentials for, the provider's asset host.
+	bytes data = 1;
+
+	// The provider's revised prompt for this image, or empty when the provider did not send one.
+	string revisedprompt = 2;
+}
+
+message GenerateImageReply {
+	// Success is false with an operator-readable reason when generation or the guarded URL fetch fails.
+	Status status = 1;
+
+	// Zero or more produced images; repetition represents n > 1 without flattening away per-image text.
+	repeated GeneratedImage images = 2;
 }
 
 message ToolCallRequest {
@@ -154,6 +211,14 @@ message LLMConnection {
 // Until this existed the only way to tell a vision model from a text one was to read its NAME —
 // and the estate learned the cost of that: a text-only tier handed an image does not fail, it
 // answers about nothing, and the answer gets indexed.
+//
+// Input and output have SEPARATE declaration bits. `declared` keeps its original meaning: an
+// input-modality or supported-parameters answer set it, and an output-modalities answer does not.
+// ⚠️ If output rode on that shared bit, a provider that published input_modalities but said nothing
+// about output would read as declared=true / generates_images=false — "cannot generate images"
+// when the truth is "nobody said". `output_declared` therefore makes output an honest tri-state:
+// false is UNDETERMINED, true with generates_images=false is text-only output, and true with
+// generates_images=true is an image-generation model. Absence means UNDETERMINED, never "no".
 message Capabilities {
 	// ⚠️ `declared` is not decoration: proto3 cannot tell `false` from "nobody said", so without it
 	// a consumer that selects by capability would treat every connection added before this field
@@ -164,9 +229,49 @@ message Capabilities {
 	bool reasoning = 3;    // emits a chain of thought
 	bool tools = 4;        // function calling
 	bool json_schema = 5;  // structured output / response_format
+	// emits images; meaningful only when output_declared is true
+	//
+	// ⚠️ THIS IS A LABEL, NOT A SELECTOR. It tells a person (the console's Proxy Servers page) and any
+	// future guard which connections are image models, so that `GenerateImage` — which calls whatever
+	// endpoint the connection's URL names and does NOT check this flag — can be pointed at the right
+	// one. Nothing may pick a connection BY reading this flag: the agent's image connection is chosen
+	// per agent, with an engine-level setting as the fallback.
+	bool generates_images = 6;
+
+	// provider or operator answered what this model emits. Its own bit, NOT `declared`, so that a
+	// provider silent about output reads as UNDETERMINED rather than as "does not generate images".
+	bool output_declared = 7;
 }
 
 // Per-token price in USD, as the provider quotes it.
+//
+// ⚠️ WHAT IS MISSING HERE IS THE UNIT, NOT THE DATA. `Pricing` can hold a per-TOKEN price and nothing
+// else, so an image model billed per IMAGE (sometimes with a size/quality multiplier) has nowhere to
+// say what it costs — and that gap is NOT "the provider never said". OpenRouter, the hosted provider the
+// owner named, DOES publish a per-image price, under keys this message has no field for: `image_output`,
+// `image_token`, and for some models a literal per-`image` price. A parser that reads only
+// `prompt`/`completion` sees none of it. Elsewhere the price may genuinely be absent, and declared staying
+// false when nothing was said is still the right reading under the estate's "all free options before
+// paid" rule: silence is not free. That is deliberate — the owner deprioritised cost management for image
+// generation (board card 24, answer 3), because an image endpoint is either locally hosted and free or
+// hosted by someone like OpenRouter. While the gap is open, a generation connection reads "price unknown"
+// in every list that asks, and nothing can answer "what has this engine spent on images": there is no
+// per-image field, and GenerateImageReply carries no usage the way ChatReply carries prompt_tokens.
+//
+// ⚠️ THE ONE OUTCOME THAT IS DEFINITELY WRONG is 0/0 being read as FREE, and it is reachable TODAY:
+// RemoteModelProbe.ParsePricing sets declared = true for any `pricing` block it finds, then reads only
+// `prompt` and `completion`. So, on the catalogue as it stands today, 51 of its 81 image-output models
+// publish prompt = 0 and completion = 0 WHILE charging a real per-image price in `image_output` / `image`
+// — one of them near $0.008 an image — and importing such a model lands as declared=true / 0.0 / 0.0,
+// which LlmConnectionInfo.IsPaid reads as free. "All free options before paid" would then put a
+// per-image-billed rung ahead of a genuinely free one. Provenance of that count: fetched from
+// https://openrouter.ai/api/v1/models?output_modalities=image through the web-fetch skill on 2026-12-27
+// — a SNAPSHOT, not a guarantee, and these figures will drift. The durable part is the mechanism: a
+// parser reading two keys and ignoring the rest. It can be picked up two ways and no third: (a) a
+// per-image price field on Pricing with its OWN declaration bit — the same trap as
+// Capabilities.output_declared, so that 0 is a price and absence is not; or (b) do NOT model it at all
+// and let the connection's config bag carry an operator-written note — zero plumbing, and honest about
+// being a note. Board card 33 records this decision.
 message Pricing {
 	// ⚠️ Same reason as Capabilities.declared: 0/0 is "free" AND "nobody said", and the estate's
 	// "all free options before paid" rule turns on which one it is.
@@ -187,6 +292,8 @@ message RemoteModelsRequest {
 }
 
 // One model, as its provider described it. A zero value means "the provider did not say".
+// In particular, capabilities.output_declared=false means output is UNDETERMINED even when
+// capabilities.declared=true records an input-modality or supported-parameters answer.
 message RemoteModel {
 	string id = 1;
 	int32 contextwindow = 2;

@@ -156,7 +156,8 @@ namespace ES.Engine.CenterConsole.Services
                 .ToList(),
             ToolIds = agent.ToolIds.ToList(),
             SkillIds = agent.SkillIds.ToList(),
-            DispatchableAgentIds = agent.DispatchableAgentIds.ToList()
+            DispatchableAgentIds = agent.DispatchableAgentIds.ToList(),
+            ImageProxyConnectionId = agent.ImageProxyConnectionId ?? string.Empty
         };
 
         private static Agent ToProto(AgentDefinition agent)
@@ -172,6 +173,7 @@ namespace ES.Engine.CenterConsole.Services
                 RunDeadlineSeconds = agent.RunDeadlineSeconds,
                 RunWallCapSeconds = agent.RunWallCapSeconds,
                 MaxConsecutiveFailures = agent.MaxConsecutiveFailures,
+                ImageProxyConnectionId = agent.ImageProxyConnectionId ?? string.Empty,
                 SystemPrompt = new Prompt
                 {
                     Id = agent.SystemPrompt?.Id ?? string.Empty,

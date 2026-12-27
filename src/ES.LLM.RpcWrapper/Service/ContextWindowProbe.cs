@@ -18,6 +18,11 @@ namespace ES.LLM.RpcWrapper.Service
     /// ⚠️ **Never guesses.** A response that does not name the model, or does not carry a window, leaves the
     /// stored value alone. A wrong window is worse than no window, because the engine measures every run's
     /// context against it and decides when to summarise.
+    ///
+    /// ⚠️ Card #28 added the same rule for a whole kind of connection: this probe is never CALLED for an
+    /// image connection (see ModelProbeEligibility), because the derivation above lands on a real catalogue
+    /// for almost any path under the host and would report a window as though it were true. Callers ask
+    /// first; Detect itself knows nothing about capabilities.
     /// </summary>
     internal static class ContextWindowProbe
     {

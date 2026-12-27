@@ -2,9 +2,6 @@ using ES.LLM.RpcWrapper.Service;
 using ES.LLM.Shared;
 using ES.Proto.Chat;
 using ES.Proto.LLM;
-using Fe.Core.ClassFactory;
-using Fe.Core.Interfaces.Logging;
-using Fe.Linux;
 using Fe.Proto.Config;
 using System;
 using System.Collections.Generic;
@@ -105,18 +102,9 @@ namespace ES.LLM.ProxyTests
         }
     }
 
+    [Collection("Proxy tests")]
     public class RequestShapingTests
     {
-        /// <summary>
-        /// Fe.Core's Logging throws until a logger is registered, and the client writes one line per
-        /// connection at construction — a line worth keeping rather than silencing for the sake of a test.
-        /// This is the same wiring every other test context in this repo does.
-        /// </summary>
-        static RequestShapingTests()
-        {
-            ClassRegistry.RegisterSingleton<ILogger>(typeof(LinuxLogger));
-        }
-
         static LLMConnection Connection(string url, params (string Key, string Value)[] pairs)
         {
             LLMConnection connection = new LLMConnection()

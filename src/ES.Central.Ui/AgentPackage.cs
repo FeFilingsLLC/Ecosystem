@@ -142,6 +142,11 @@ namespace ES.Central.Ui
             agent.Description ??= string.Empty;
             agent.Memory ??= string.Empty;
 
+            // A loaded package is never left holding a null image connection: absent means "the engine's
+            // own", which this type spells as the empty string, and a null here would go out on the wire on
+            // the next save.
+            agent.ImageProxyConnectionId ??= string.Empty;
+
             agent.SystemPrompt ??= new AgentPrompt();
             agent.SystemPrompt.Id ??= "sysPrompt";
             agent.SystemPrompt.Tag ??= "Assistant";

@@ -53,6 +53,13 @@ namespace ES.Engine.Service
         /// </summary>
         public const string AGENT_LLM_FALLBACK = "AGENTLLMFALLBACK";
 
+        /// <summary>
+        /// The image-generation connection used when an agent names none of its own. Lives in this file,
+        /// like AGENTLLMFALLBACK, because the Engine page edits this configuration; an unreachable fallback
+        /// would make the per-agent choice impossible to operate consistently.
+        /// </summary>
+        public const string AGENT_IMAGE_FALLBACK = "AGENTIMAGEFALLBACK";
+
         public const string SESSION_RETENTION = "SESSIONRETENTION";
 
         /// <summary>

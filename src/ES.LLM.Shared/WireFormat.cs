@@ -257,6 +257,20 @@ namespace ES.LLM.Shared
                 if (message.Parts.Count == 0)
                     continue;
 
+                // ⚠️ A PART ON A TOOL RESULT IS REFUSED, LOUDLY, BEFORE IT REACHES THE BACKEND. The rewrite below
+                // turns `content` into an OpenAI CONTENT ARRAY for every message carrying parts whatever its role,
+                // and `role="tool"` with array content is refused by OpenAI-compatible backends. The shape that
+                // works is the one the engine now uses: put the image on a FOLLOW-UP USER TURN, which is also
+                // exactly what a person attaching a file produces. This throw exists so that shape cannot come
+                // back silently, and it names the fix rather than only the failure.
+                if (string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new NotSupportedException(
+                        $"A content part cannot travel on a role=\"tool\" message: a backend will not read an "
+                        + $"image on a tool result, because this rewrites the message's content into a "
+                        + $"content-array. The engine attaches it on a follow-up user turn instead.");
+                }
+
                 JsonArray content = new JsonArray();
 
                 if (!string.IsNullOrEmpty(message.Content))
