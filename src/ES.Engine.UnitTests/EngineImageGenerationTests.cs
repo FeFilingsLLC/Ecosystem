@@ -377,19 +377,20 @@ namespace ES.Engine.UnitTests
 
         private static void WithTerminalRoots(string root, Action test)
         {
-            FieldInfo field = typeof(ESEngineImpl).GetField("_configuration",
+            FieldInfo? field = typeof(ESEngineImpl).GetField("_configuration",
                 BindingFlags.Static | BindingFlags.NonPublic);
             Assert.NotNull(field);
-            Dictionary<string, string> configuration =
-                (Dictionary<string, string>)field.GetValue(null);
-            bool existed = configuration.TryGetValue("TERMINALROOTS", out string original);
+            Dictionary<string, string>? configuration =
+                field.GetValue(null) as Dictionary<string, string>;
+            Assert.NotNull(configuration);
+            bool existed = configuration.TryGetValue("TERMINALROOTS", out string? original);
             configuration["TERMINALROOTS"] = root;
 
             try { test(); }
             finally
             {
                 if (existed)
-                    configuration["TERMINALROOTS"] = original;
+                    configuration["TERMINALROOTS"] = original!;
                 else
                     configuration.Remove("TERMINALROOTS");
             }
