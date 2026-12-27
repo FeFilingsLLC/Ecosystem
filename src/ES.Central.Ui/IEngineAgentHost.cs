@@ -101,6 +101,12 @@ namespace ES.Central.Ui
 
         public List<string> DispatchableAgentIds { get; set; } = new();
 
+        /// <summary>
+        /// The image-generation connection this agent names, by id. Empty means fall back to the
+        /// ENGINE-level image connection — never "may not generate", and never the agent's chat connection.
+        /// </summary>
+        public string ImageProxyConnectionId { get; set; } = string.Empty;
+
         public AgentDefinition Clone() => new()
         {
             Id = Id,
@@ -116,7 +122,8 @@ namespace ES.Central.Ui
             RunDeadlineSeconds = RunDeadlineSeconds,
             RunWallCapSeconds = RunWallCapSeconds,
             MaxConsecutiveFailures = MaxConsecutiveFailures,
-            DispatchableAgentIds = (DispatchableAgentIds ?? new List<string>()).ToList()
+            DispatchableAgentIds = (DispatchableAgentIds ?? new List<string>()).ToList(),
+            ImageProxyConnectionId = ImageProxyConnectionId ?? string.Empty
         };
 
         /// <summary>
@@ -132,6 +139,7 @@ namespace ES.Central.Ui
                 && string.Equals(Name, other.Name, StringComparison.Ordinal)
                 && string.Equals(Description, other.Description, StringComparison.Ordinal)
                 && string.Equals(Memory, other.Memory, StringComparison.Ordinal)
+                && string.Equals(ImageProxyConnectionId, other.ImageProxyConnectionId, StringComparison.Ordinal)
                 && MaxSteps == other.MaxSteps
                 && MaxTotalSteps == other.MaxTotalSteps
                 && RunDeadlineSeconds == other.RunDeadlineSeconds

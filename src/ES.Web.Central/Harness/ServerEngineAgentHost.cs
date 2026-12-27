@@ -142,7 +142,8 @@ namespace ES.Web.Central.Harness
                 .ToList(),
             ToolIds = agent.ToolIds.ToList(),
             SkillIds = agent.SkillIds.ToList(),
-            DispatchableAgentIds = agent.DispatchableAgentIds.ToList()
+            DispatchableAgentIds = agent.DispatchableAgentIds.ToList(),
+            ImageProxyConnectionId = agent.ImageProxyConnectionId ?? string.Empty
         };
 
         // ---------------------------------------------------------------- page → proto
@@ -160,6 +161,7 @@ namespace ES.Web.Central.Harness
                 RunDeadlineSeconds = agent.RunDeadlineSeconds,
                 RunWallCapSeconds = agent.RunWallCapSeconds,
                 MaxConsecutiveFailures = agent.MaxConsecutiveFailures,
+                ImageProxyConnectionId = agent.ImageProxyConnectionId ?? string.Empty,
                 SystemPrompt = new Prompt
                 {
                     Id = agent.SystemPrompt?.Id ?? string.Empty,

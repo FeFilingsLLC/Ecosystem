@@ -168,6 +168,16 @@ message Agent {
 	// dispatchable by somebody else. There is no cycle guard: two agents that each name the other can dispatch
 	// each other, and keeping that sensible is the owner's job, not the engine's.
 	repeated string dispatchable_agent_ids = 14;
+
+	// The LLMProxy CONNECTION this agent uses to GENERATE images, by id. A reference to a connection — not a
+	// URL and not a model: the engine's catalogue (llmproxys.json) owns both, so a connection can be moved
+	// or re-pointed without editing every agent that names it.
+	//
+	// Empty (or absent) means fall back to the ENGINE-level image connection — and NOTHING else. It never
+	// means "this agent may not generate", and it never means "use this agent's chat connection": chat and
+	// image generation are different calls to different endpoints, and an agent that generates nothing today
+	// is as likely to want an image connection as one that does.
+	string image_proxy_connection_id = 15;
 }
 
 message AgentList{
