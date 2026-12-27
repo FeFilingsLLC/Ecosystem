@@ -630,6 +630,21 @@ td.detail { background: var(--panel-2); }
 .card h3 { margin: 0 0 6px; font-size: 16px; }
 .card p { margin: 0; color: var(--muted); font-size: 13.5px; }
 
+/* ---- generated images (card #36) ---- */
+/* A grid of tiles rather than a table: the point of this page is to SEE the pictures. The thumbnails ARE the
+   full-size files, scaled here — nothing is resized on the server (generated images are written byte-for-byte
+   on purpose), so each tile costs exactly one fetch from the viewer route. */
+.image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 16px; }
+
+.image-tile { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; min-width: 0; }
+
+.image-thumb { width: 100%; height: 160px; object-fit: cover; display: block; border-radius: var(--radius-sm); background: var(--panel-2); }
+
+/* What stands where a picture would be when there is no picture to fetch: a symbolic link, whose bytes are
+   deliberately never read. */
+.image-missing { min-height: 160px; display: flex; flex-direction: column; gap: 6px; align-items: center;
+    justify-content: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-sm); padding: 8px; }
+
 /* ---- agent run stream ---- */
 .stream {
     background: var(--bg);
