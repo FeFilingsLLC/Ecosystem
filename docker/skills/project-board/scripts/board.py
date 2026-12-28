@@ -602,11 +602,9 @@ def _apply_ops(ops, board, dry_run):
         kind = str(op["op"]).lower()
 
         try:
-            # An op's explicit board wins. Only operations that use a board resolve the default;
-            # card-only edit/note ops keep working without a board listing.
+            # cmd_apply resolved the shared default once; an op's explicit board still wins.
             target = op.get("board") or board
             if kind == "create":
-                target = _resolve_board(target)
                 if dry_run:
                     results.append("op %d create %r: would create" % (index, op.get("title")))
                     continue
@@ -616,7 +614,6 @@ def _apply_ops(ops, board, dry_run):
                 results.append("op %d create %r: card %s" % (index, op.get("title"), card.get("id")))
 
             elif kind == "move":
-                target = _resolve_board(target)
                 cid = _column_id(target, op.get("column"))
                 if dry_run:
                     # ⚠️ Resolve the card too. A dry run that says "would move #7" about a card that does
@@ -655,7 +652,6 @@ def _apply_ops(ops, board, dry_run):
                 if len(parts) < 2:
                     raise BoardError("break needs \"into\" with at least two titles")
                 card, _ = _card(int(op["id"]))
-                target = _resolve_board(target)
                 cid = _column_id(target, op.get("column")) if op.get("column") else int(card.get("columnId"))
                 made = []
                 for title in parts:
@@ -702,7 +698,11 @@ def cmd_apply(args):
     if not isinstance(ops, list) or not ops:
         raise BoardError("expected a non-empty JSON list of ops.")
 
-    _apply_ops(ops, args.board, args.dry_run)
+    board = args.board
+    if not board and any(isinstance(op, dict) and not op.get("board") and
+                         str(op.get("op", "")).lower() in ("create", "move", "break") for op in ops):
+        board = _resolve_board(None)
+    _apply_ops(ops, board, args.dry_run)
 
 
 def cmd_delete_board(args):
@@ -882,8 +882,8 @@ def main():
         args.json = False
 
     try:
-        # Card-only commands never need a board listing. apply resolves only for ops that omit
-        # their own board, so an explicit per-op slug remains authoritative.
+        # Card-only commands never need a board listing. cmd_apply resolves its shared default
+        # after reading the ops, so an explicit per-op slug remains authoritative.
         if args.command == "board":
             args.slug = _resolve_board(args.slug)
         elif hasattr(args, "board") and args.command != "apply":

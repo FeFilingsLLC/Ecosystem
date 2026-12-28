@@ -156,6 +156,31 @@ class BoardCliTests(unittest.TestCase):
             self.board.main()
         self.assertEqual(self.paths, [TEST_BOARD_URL + "/boards/Aquarium/columns"])
 
+    def test_apply_resolves_an_omitted_default_only_once(self):
+        self.responses.update({
+            "/boards": [{"slug": "Ecosystem", "archivedAt": None}],
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
+        })
+        ops = io.StringIO(json.dumps([
+            {"op": "create", "column": "TODO", "title": "One"},
+            {"op": "create", "column": "TODO", "title": "Two"},
+        ]))
+        created = []
+
+        def fake_create(board, column_id, title, *args, **kwargs):
+            created.append((board, title))
+            return {"id": len(created)}
+
+        with (
+            patch.object(self.board.sys, "stdin", ops),
+            patch.object(self.board, "_create", side_effect=fake_create),
+            patch.object(self.board.sys, "argv", ["board.py", "apply", "-"]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.board.main()
+        self.assertEqual(created, [("Ecosystem", "One"), ("Ecosystem", "Two")])
+        self.assertEqual(self.paths.count(TEST_BOARD_URL + "/boards"), 1)
+
     def test_apply_op_board_wins_without_a_default_listing(self):
         self.responses.update({
             "/boards/Aquarium/columns": [{"id": 1, "name": "TODO"}],
