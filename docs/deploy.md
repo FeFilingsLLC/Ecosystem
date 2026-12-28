@@ -20,6 +20,8 @@ rationale is in [tiered-deployment.md](tiered-deployment.md).
 ├── state/                 ← /rt/appData for every service: agents, routines, SQLite, sessions
 ├── config/                ← /data/reg: the LinuxRegistry.cfg port map
 ├── secrets/               ← credentials. NEVER in git, never in .env
+├── repos/                 ← engine checkouts, owned by 10001:10001
+├── tools/                 ← engine-installed toolchains, owned by 10001:10001
 ├── kb/                    ← the knowledge base corpus (a git working copy is recommended)
 └── tls/                   ← the gate's certificate and htpasswd
 ```
@@ -34,12 +36,23 @@ mkdir -p /opt/ecosystem && cd /opt/ecosystem
 base=https://raw.githubusercontent.com/FeFilingsLLC/Ecosystem/main
 curl -fsSLO --create-dirs $base/docker/docker-compose.yml
 curl -fsSL  $base/docker/.env.example -o .env
-mkdir -p state config secrets kb tls nginx
+mkdir -p state config secrets repos tools kb tls nginx
 curl -fsSL $base/docker/nginx/ecoscratch.conf -o nginx/ecoscratch.conf
 ```
 
 Edit `.env`. Pin `TAG` to a version — `latest` moves when a tag is cut, and a deployment you did not
-watch should not change underneath you.
+watch should not change underneath you. `REPOS_PATH` and `TOOLS_PATH` can point the engine's writable
+roots elsewhere; their defaults are `./repos` and `./tools`.
+
+The engine runs as `10001:10001` and needs to write both roots. Create them with that ownership before
+the first start (the bundle's `bootstrap-host.sh` does this automatically):
+
+```bash
+sudo chown 10001:10001 repos tools
+```
+
+Do not let Docker create a missing bind-mount source for you: it creates the host directory as root,
+and the seed container (also uid 10001) cannot repair that ownership.
 
 ## 2. Secrets
 
@@ -130,6 +143,23 @@ docker compose pull && docker compose up -d
 
 Pinning `TAG` is how you choose what you get. A merge to `main` publishes `:main`; a `v*` tag publishes
 the version and moves `:latest`.
+
+Before `up`, the EC2 release reconciler runs a one-off root `esengine` container that changes only the
+`TOOLS_PATH` directory itself to `10001:10001`. This repairs a missing or root-owned tools directory
+without requiring the reconciler's `ubuntu` user to chown on the host. It is intentionally not
+recursive, so an existing toolchain is left alone. The fresh-install bootstrap remains unchanged.
+
+If that repair is refused (for example, by a rootless Docker daemon or root-squashing filesystem), the
+reconciler still deploys but includes a `WARNING: ~/tools` in its JSON result and systemd log. Run this
+from the compose directory, substituting the configured `TOOLS_PATH` for `./tools` when necessary:
+
+```bash
+sudo chown 10001:10001 ./tools
+docker compose up -d --force-recreate esengine
+```
+
+The same command repairs an installation updated with plain `docker compose up`, which does not run the
+EC2 reconciler's preparation step.
 
 ## Installing from a bundle (no registry)
 
