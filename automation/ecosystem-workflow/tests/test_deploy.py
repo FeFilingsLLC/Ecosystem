@@ -1,3 +1,4 @@
+import subprocess
 import tempfile
 import types
 import unittest
@@ -21,6 +22,28 @@ class _FakeCompose:
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
+
+
+class DeployTestCase(unittest.TestCase):
+    def _config(self, tmp):
+        return cast(
+            WorkflowConfig,
+            types.SimpleNamespace(
+                repo="FeFilingsLLC/Ecosystem",
+                compose_dir=Path(tmp),
+                release_file=Path(tmp) / ".release",
+                secrets_dir=Path(tmp) / "secrets",
+            ),
+        )
+
+    def _deploy(self, cfg, fake_compose):
+        with (
+            patch.object(deploy, "_compose", side_effect=fake_compose),
+            patch.object(deploy, "_containers_healthy", return_value=(True, "ok")),
+            patch.object(deploy, "_write_env_tag"),
+            patch.object(deploy, "_mark_deployed", return_value="ok"),
+        ):
+            return deploy.deploy_release(cfg, "v0.1.20")
 
 
 class DeployVersionTests(unittest.TestCase):
@@ -53,18 +76,7 @@ class DeployVersionTests(unittest.TestCase):
         self.assertFalse(issue_matches_release("nope", "0.1.7"))
 
 
-class DeployGateRecreationTests(unittest.TestCase):
-    def _config(self, tmp):
-        return cast(
-            WorkflowConfig,
-            types.SimpleNamespace(
-                repo="FeFilingsLLC/Ecosystem",
-                compose_dir=Path(tmp),
-                release_file=Path(tmp) / ".release",
-                secrets_dir=Path(tmp) / "secrets",
-            ),
-        )
-
+class DeployGateRecreationTests(DeployTestCase):
     def test_deploy_force_recreates_gate_after_up(self):
         calls = []
 
@@ -73,14 +85,7 @@ class DeployGateRecreationTests(unittest.TestCase):
             return _FakeCompose()
 
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = self._config(tmp)
-            with (
-                patch.object(deploy, "_compose", side_effect=fake_compose),
-                patch.object(deploy, "_containers_healthy", return_value=(True, "all containers running/healthy")),
-                patch.object(deploy, "_write_env_tag"),
-                patch.object(deploy, "_mark_deployed", return_value="no released issues matched"),
-            ):
-                result = deploy.deploy_release(cfg, "v0.1.20")
+            result = self._deploy(self._config(tmp), fake_compose)
 
         self.assertEqual(result.action, "deployed")
         self.assertEqual(result.version, "0.1.20")
@@ -88,6 +93,10 @@ class DeployGateRecreationTests(unittest.TestCase):
             calls,
             [
                 ("0.1.20", "pull"),
+                (
+                    "0.1.20", "run", "--rm", "--no-deps", "--user", "0:0",
+                    "--entrypoint", "/usr/bin/chown", "esengine", "10001:10001", "/home/agent/tools",
+                ),
                 ("0.1.20", "up", "-d", "--remove-orphans"),
                 ("0.1.20", "up", "-d", "--no-deps", "--force-recreate", "nginx"),
             ],
@@ -103,14 +112,7 @@ class DeployGateRecreationTests(unittest.TestCase):
             return _FakeCompose()
 
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = self._config(tmp)
-            with (
-                patch.object(deploy, "_compose", side_effect=fake_compose),
-                patch.object(deploy, "_containers_healthy", return_value=(True, "ok")),
-                patch.object(deploy, "_write_env_tag"),
-                patch.object(deploy, "_mark_deployed", return_value="ok"),
-            ):
-                result = deploy.deploy_release(cfg, "v0.1.20")
+            result = self._deploy(self._config(tmp), fake_compose)
 
         self.assertEqual(result.action, "gate_failed")
         self.assertEqual(result.version, "0.1.20")
@@ -119,6 +121,39 @@ class DeployGateRecreationTests(unittest.TestCase):
             ("main", "up", "-d", "--no-deps", "--force-recreate", "nginx"),
             calls,
         )
+
+
+class DeployToolsRootTests(DeployTestCase):
+    def test_tools_root_failure_warns_without_stopping_the_deploy(self):
+        calls = []
+
+        def fake_compose(compose_dir, tag, *args, timeout=900):
+            calls.append((tag,) + args)
+            if args and args[0] == "run":
+                return _FakeCompose(returncode=1, stderr="chown: Operation not permitted")
+            return _FakeCompose()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._deploy(self._config(tmp), fake_compose)
+
+        self.assertEqual(result.action, "deployed")
+        self.assertIn(("0.1.20", "up", "-d", "--remove-orphans"), calls)
+        self.assertIn("WARNING: ~/tools could not be made owned by 10001:10001", result.detail)
+        self.assertIn("sudo chown 10001:10001 ./tools", result.detail)
+        self.assertIn("chown: Operation not permitted", result.detail)
+
+    def test_tools_root_timeout_warns_without_stopping_the_deploy(self):
+        def fake_compose(compose_dir, tag, *args, timeout=900):
+            if args and args[0] == "run":
+                raise subprocess.TimeoutExpired(["docker", "compose", "run"], timeout)
+            return _FakeCompose()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._deploy(self._config(tmp), fake_compose)
+
+        self.assertEqual(result.action, "deployed")
+        self.assertIn("WARNING: ~/tools", result.detail)
+        self.assertIn("timed out", result.detail)
 
 
 if __name__ == "__main__":
