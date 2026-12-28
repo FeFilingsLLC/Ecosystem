@@ -302,7 +302,7 @@ namespace ES.Engine.Service
         /// An actor for the trail, falling back to a constant when the caller sent nothing: the trail must
         /// name a writer on every line, and an empty actor is how two writers become indistinguishable.
         /// </summary>
-        private static string ActorOrDefault(string actor, string fallback) =>
+        internal static string ActorOrDefault(string actor, string fallback) =>
             string.IsNullOrWhiteSpace(actor) ? fallback : actor.Trim();
 
         #endregion
