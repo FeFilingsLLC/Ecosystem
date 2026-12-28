@@ -162,9 +162,65 @@ else
         <span class="small muted">This saves only the global prompt, not the settings beside it.</span>
     </div>
 
-    @* ⚠️ THE PLACE FOR "Revert to default" (#46). It belongs in this panel, beside Save — and it is NOT
-       built here: the revert is its own RPC call with its own confirm flow and its own actor on the trail,
-       and #46 decides that. Nothing on this page writes the default as text. *@
+    @* ── "Revert to default" (#46): ASKS FIRST, in place, and says exactly what it erases. ───────────
+       Two clicks, the pattern every destructive control on this estate uses (Kb.razor, ProxyServers.razor):
+       the first click only changes this block, the second one calls RevertGlobalPrompt. NOTHING here writes
+       the default as text — the console never holds it, the ENGINE composes it for THIS box (#44/#49) and
+       writes it through the one write path, deleting the custom file. *@
+    @if (_prompt != null)
+    {
+        <div id="global-prompt-revert" style="margin-top:10px">
+            @if (GlobalPromptPanel.HasCustomToRevert(_prompt))
+            {
+                <div class="row" style="margin-top:0">
+                    <button type="button" class="btn ghost" id="revert-default-button"
+                            @onclick="RevertPromptAsync" disabled="@_promptBusy"
+                            title="@(_confirmRevert
+                                       ? "Click again to discard the custom prompt"
+                                       : "Discard the custom prompt and go back to the engine's default (asks first)")">
+                        @(_confirmRevert ? GlobalPromptPanel.RevertConfirmCaption : GlobalPromptPanel.RevertCaption)
+                    </button>
+                    @if (_confirmRevert)
+                    {
+                        <button type="button" class="btn ghost" @onclick="CancelRevert" disabled="@_promptBusy">
+                            Keep my custom text
+                        </button>
+                    }
+                </div>
+
+                @if (_confirmRevert)
+                {
+                    <div class="notice" id="revert-default-confirm" style="margin-bottom:0">
+                        <div><strong>@GlobalPromptPanel.RevertConfirmLine(_prompt)</strong></div>
+                        <div class="small">@GlobalPromptPanel.RevertReturnsLine(_prompt)</div>
+                        <div class="small" style="margin-top:4px">@GlobalPromptPanel.NotRecoverableClause</div>
+                        <div class="small" style="margin-top:4px">@GlobalPromptPanel.NotAgentMemoryClause</div>
+                        <div class="small" style="margin-top:4px">@GlobalPromptPanel.PerBoxClause</div>
+                        @if (GlobalPromptPanel.ConfirmNamesUnsavedEdit(_prompt, _promptText))
+                        {
+                            <div class="small" style="margin-top:4px">
+                                <strong>
+                                    The box above holds edits you have not saved. Reverting replaces that text
+                                    with the engine's default, so those edits are discarded too.
+                                </strong>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="small muted" style="margin:0">
+                    Nothing custom is stored on this engine, so there is nothing to revert to — the default is
+                    already in force.
+                </p>
+                @if (_prompt.IsCustom)
+                {
+                    <p class="small muted" style="margin:4px 0 0">@GlobalPromptPanel.AlreadyDefaultLine</p>
+                }
+            }
+        </div>
+    }
 </div>
 
 </div>
@@ -182,6 +238,11 @@ else
     private bool _promptBusy;
     private string _promptError;
     private string _promptMessage;
+
+    // "Revert to default" asks FIRST (#46): this is the state of the in-place confirm, and it is per-page
+    // because the panel renders one prompt. A reload clears it — a confirm that survived a reread would be
+    // a confirm given for a version of the prompt the owner no longer sees.
+    private bool _confirmRevert;
 
     protected override async Task OnInitializedAsync()
     {
@@ -245,6 +306,10 @@ else
         _promptBusy = true;
         _promptError = null;
 
+        // A confirm is a statement about ONE read version of the prompt: the reread may be a different one,
+        // so the question is withdrawn and asked again against what is actually there.
+        _confirmRevert = false;
+
         try
         {
             GlobalPromptState read = await GlobalPrompt.ReadAsync();
@@ -305,6 +370,80 @@ else
         {
             _promptBusy = false;
         }
+    }
+
+    /// <summary>
+    /// "Revert to default" (#46). TWO CLICKS, the way every destructive button on this estate works
+    /// (Kb.razor, ProxyServers.razor): the first click only opens the in-place confirm, the second one
+    /// calls RevertGlobalPrompt. Nothing is written on a mis-tap, and there is no JavaScript dialog.
+    ///
+    /// ⚠️ THE ENGINE WRITES ITS OWN DEFAULT. The page sends the base it read and its own actor, and the
+    /// engine composes the default for THIS box and writes it through the one write path — deleting the
+    /// custom file. The console never holds the default text.
+    ///
+    /// ⚠️ THE BASE SHA IS THE SAVE'S BASE SHA (#44/#45): the reply's sha digests the text IN FORCE while
+    /// the revert compares against the STORED file, so <see cref="GlobalPromptPanel.RevertBaseSha"/> sends
+    /// the stored file's digest (empty when nothing is custom). Pressing revert while somebody else was
+    /// saving is therefore REFUSED by the engine, not allowed to win.
+    ///
+    /// ⚠️ THERE IS NO CAP REFUSAL HERE because the prompt is uncapped (#41): the only refusal a revert can
+    /// get is the conflict rule, shown verbatim in the engine's own words.
+    /// </summary>
+    private async Task RevertPromptAsync()
+    {
+        if (_prompt == null || _promptBusy)
+            return;
+
+        if (!_confirmRevert)
+        {
+            // First click: ask. Nothing is sent and nothing is discarded.
+            _confirmRevert = true;
+            _promptError = null;
+            _promptMessage = null;
+
+            return;
+        }
+
+        _confirmRevert = false;
+        _promptBusy = true;
+        _promptError = null;
+        _promptMessage = null;
+
+        try
+        {
+            GlobalPromptState reverted = await GlobalPrompt.RevertAsync(
+                GlobalPromptPanel.RevertBaseSha(_prompt), GlobalPromptPanel.PanelActor);
+
+            _prompt = reverted;
+
+            // ⚠️ AFTER A REVERT THE PANEL SHOWS THE DEFAULT, not an empty editor: "no custom prompt" is a
+            // default the engine composes, and the reply carries that text, so the box shows byte for byte
+            // what every run now begins with. Edits typed before the confirm went are gone — the confirm
+            // said so.
+            _promptText = reverted?.Text ?? string.Empty;
+
+            _promptMessage = GlobalPromptPanel.RevertDoneLine;
+        }
+        catch (Exception exc)
+        {
+            // The engine's refusal, one readable line: the panel does not re-word it and keeps the state it
+            // read, so the owner sees the conflict the engine is reporting.
+            _promptError = GlobalPromptPanel.RefusalLine(exc.Message);
+            _promptMessage = null;
+        }
+        finally
+        {
+            _promptBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// "Keep my custom text": closes the confirm without writing anything. Kept explicit so the owner has a
+    /// way out of the confirm that does not involve clicking the destructive button again.
+    /// </summary>
+    private void CancelRevert()
+    {
+        _confirmRevert = false;
     }
 
     private Task NotifyAsync() => InvokeAsync(StateHasChanged);
