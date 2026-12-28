@@ -19,8 +19,14 @@ namespace ES.Engine.UnitTests
     /// every thread, so the global prompt has to be the first bytes of the history the prefix cache holds.
     ///
     /// These tests call <see cref="AgentWorkerThread.BuildPrefaceText"/> — the method BuildHistory itself
-    /// calls, with the engine's real <see cref="ESEngineImpl.ReadGlobalSystemPrompt"/> value passed in —
-    /// so the ordering under test is the production ordering, not a copy of it in the test.
+    /// calls — so the ordering under test is the production ordering, not a copy of it in the test.
+    ///
+    /// ENGINE-FREE, deliberately: the global text arrives as an ARGUMENT here. Nothing in this file reads
+    /// the host's app-data directory, because such a test goes red the moment the owner stores a real
+    /// prompt (#45's panel, or a typed-in prompt) — a build failure caused by using the feature.
+    /// The WIRING is therefore verified by READING AgentWorkerThread.BuildHistory, which passes
+    /// ESEngineImpl.ReadGlobalSystemPrompt() into BuildPrefaceText as its global argument; the
+    /// store's own default-vs-custom rule is pinned by the #41/#43 cases in EngineMemoryTests.cs.
     /// </summary>
     public class GlobalPromptPrefaceTests
     {
@@ -233,15 +239,6 @@ namespace ES.Engine.UnitTests
             int agent = preface.IndexOf(AGENT_PROMPT, StringComparison.Ordinal);
 
             Assert.True(agent > global);
-        }
-
-        [Fact]
-        public void The_engine_reads_the_default_when_no_custom_prompt_is_stored()
-        {
-            // The production path end to end: what BuildHistory passes in is what the store gives.
-            // No custom file is stored on this box, so the read yields the default.
-            Assert.Equal(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT, ESEngineImpl.ReadGlobalSystemPrompt());
-            Assert.False(string.IsNullOrWhiteSpace(ESEngineImpl.ReadGlobalSystemPrompt()));
         }
 
         // ---- helpers ---------------------------------------------------------
