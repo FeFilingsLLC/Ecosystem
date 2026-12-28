@@ -134,19 +134,22 @@ jobs:
           echo "$info"
 
           # The control fields the release index and apt both depend on.
-          echo "$info" | grep -qx "Package: ecosystem-${SVC}"             || { echo "wrong Package"; exit 1; }
-          echo "$info" | grep -qx "Version: ${DEB_VERSION}"                   || { echo "wrong Version"; exit 1; }
-          echo "$info" | grep -qx "Architecture: ${ARCH}"                 || { echo "wrong Architecture"; exit 1; }
-          echo "$info" | grep -q  "^Installed-Size: [0-9]\+"              || { echo "no Installed-Size"; exit 1; }
+          # ⚠️ Here-strings, not `echo "$x" | grep -q`: with `set -o pipefail`, grep -q exits on the
+          # first match, echo gets SIGPIPE on a large listing (escentral's is ~40 MB uncompressed),
+          # the pipeline reports 141, and the step fails with a false "no unit"/"no payload".
+          grep -qx "Package: ecosystem-${SVC}" <<< "$info"             || { echo "wrong Package"; exit 1; }
+          grep -qx "Version: ${DEB_VERSION}" <<< "$info"               || { echo "wrong Version"; exit 1; }
+          grep -qx "Architecture: ${ARCH}" <<< "$info"                 || { echo "wrong Architecture"; exit 1; }
+          grep -q  "^Installed-Size: [0-9]\+" <<< "$info"              || { echo "no Installed-Size"; exit 1; }
 
           # The files a user is promised: the unit, the README, and an executable.
           listing="$(dpkg-deb -c "$deb")"
-          echo "$listing" | grep -q "lib/systemd/system/ecosystem-${SVC}.service" || { echo "no unit"; exit 1; }
-          echo "$listing" | grep -q "usr/share/doc/ecosystem-${SVC}/README.md"    || { echo "no README"; exit 1; }
-          echo "$listing" | grep -q "opt/ecosystem/${SVC}/"                       || { echo "no payload"; exit 1; }
+          grep -q "lib/systemd/system/ecosystem-${SVC}.service" <<< "$listing" || { echo "no unit"; exit 1; }
+          grep -q "usr/share/doc/ecosystem-${SVC}/README.md"    <<< "$listing" || { echo "no README"; exit 1; }
+          grep -q "opt/ecosystem/${SVC}/"                       <<< "$listing" || { echo "no payload"; exit 1; }
 
           # The unit must ship DISABLED: no enablement symlink in the package.
-          if echo "$listing" | grep -q "etc/systemd/system/.*\.wants/"; then
+          if grep -q "etc/systemd/system/.*\.wants/" <<< "$listing"; then
               echo "unit ships enabled — installing a package must not start a service"
               exit 1
           fi
