@@ -79,4 +79,100 @@ namespace ES.Central.Ui
                 + "Blank refuses image generation; the agent's chat connection is never used.", "")
         };
     }
+
+    // ─────────────────────────── The GLOBAL SYSTEM PROMPT (#44) ───────────────────────────
+
+    /// <summary>
+    /// The global system prompt as this engine holds it: the text in force, its size, whether it is custom,
+    /// and — crucially — the default the engine composed, WHICH of the two defaults it was and how it knows.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ THERE IS NO CAP FIELD HERE, and that is not an omission. The global prompt is uncapped, so a
+    /// page cannot show a ceiling for it and must not imply one; what it costs is reported in bytes alone.
+    ///
+    /// ⚠️ The console never holds the default of its own accord: <see cref="DefaultText"/>,
+    /// <see cref="DefaultKind"/> and <see cref="DefaultEvidence"/> arrive from the engine, because which
+    /// default applies (container or bare-metal box) is DETECTED on that machine and cannot be guessed
+    /// here.
+    /// </remarks>
+    public sealed class GlobalPromptState
+    {
+        /// <summary>The prompt in force — custom text when stored, else the composed default.</summary>
+        public string Text { get; set; } = string.Empty;
+
+        /// <summary>Its size in BYTES. The only measure of size anywhere on this type.</summary>
+        public int Bytes { get; set; }
+
+        /// <summary>sha256 hex of <see cref="Text"/>; the next write echoes this back as its base sha.</summary>
+        public string Sha { get; set; } = string.Empty;
+
+        /// <summary>"custom" or "default".</summary>
+        public string State { get; set; } = string.Empty;
+
+        public bool IsCustom { get; set; }
+
+        /// <summary>The engine's composed default, so a panel can show what reverting would return to.</summary>
+        public string DefaultText { get; set; } = string.Empty;
+
+        /// <summary>The size of <see cref="DefaultText"/> in bytes.</summary>
+        public int DefaultBytes { get; set; }
+
+        /// <summary>Exactly "container" or "box" — which of the two defaults was composed.</summary>
+        public string DefaultKind { get; set; } = string.Empty;
+
+        /// <summary>How the engine decided: the container marker found, or that none was found.</summary>
+        public string DefaultEvidence { get; set; } = string.Empty;
+
+        public string LastChanged { get; set; } = string.Empty;
+        public string LastActor { get; set; } = string.Empty;
+
+        /// <summary>Every write and revert it can account for, newest last. Reuses the agent memory row: the
+        /// trail has the same four fields whatever wrote to it, and a second identical record would drift.</summary>
+        public List<AgentMemoryWrite> History { get; set; } = new();
+
+        /// <summary>A readable label for the default in force, for a page that shows one string.</summary>
+        public string DefaultLabel => DefaultKind == "container" ? "docker container default" : "bare-metal box default";
+    }
+
+    /// <summary>Page-side input to the global prompt write; deliberately not an engine proto type.</summary>
+    public sealed class GlobalPromptWriteRequest
+    {
+        /// <summary>The WHOLE new prompt. Empty means "no custom prompt" and reverts by the engine's rule.</summary>
+        public string Text { get; set; } = string.Empty;
+
+        /// <summary>ALWAYS sent, empty included: presence is what lets the engine refuse a stale writer.</summary>
+        public string BaseSha { get; set; } = string.Empty;
+
+        /// <summary>Who is writing, for the trail.</summary>
+        public string Actor { get; set; } = string.Empty;
+    }
+
+    /* ⚠️ WHY THE GLOBAL PROMPT SITS ON THIS HOST AND NOT ON IEngineAgentHost, although it is stored in the
+     * agents' memory namespace. It is a whole-engine setting with no agent id, edited on the engine
+     * behaviour page (/proxyservers/settings), whose host this is; IEngineAgentHost mirrors the AGENT RPCs
+     * one-for-one and takes an id argument every call. Putting it there would give the settings page a
+     * second injected client interface for one call.
+     */
+
+    /// <summary>
+    /// How the engine behaves GLOBALLY rather than per run: the global system prompt every run begins with.
+    ///
+    /// Mirrors the engine's three RPCs one-for-one — GetGlobalPrompt, WriteGlobalPrompt,
+    /// RevertGlobalPrompt — and throws with the engine's own Status.Messages rather than re-deriving a
+    /// refusal in a page.
+    ///
+    /// ⚠️ Revert is a CALL, not a save of empty text: the console must never hold the default, because it
+    /// is composed per machine from the box facts and only the engine can compose it.
+    /// </summary>
+    public interface IEngineGlobalPromptHost
+    {
+        /// <summary>GetGlobalPrompt — the prompt in force, its size and state, and the composed default.</summary>
+        Task<GlobalPromptState> ReadAsync();
+
+        /// <summary>WriteGlobalPrompt — replace the custom prompt. Uncapped: length is never refused.</summary>
+        Task<GlobalPromptState> WriteAsync(GlobalPromptWriteRequest request);
+
+        /// <summary>RevertGlobalPrompt — go back to the engine's composed default.</summary>
+        Task<GlobalPromptState> RevertAsync(string baseSha, string actor);
+    }
 }

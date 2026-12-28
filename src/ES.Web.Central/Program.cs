@@ -35,6 +35,8 @@ builder.Services.AddScoped<ES.Central.Ui.IProxyConnectionHost, ES.Web.Central.Ha
 builder.Services.AddScoped<ES.Central.Ui.ICredentialsHost, ES.Web.Central.Harness.ServerCredentialsHost>();
 builder.Services.AddScoped<ES.Central.Ui.IEngineTlsHost, ES.Web.Central.Harness.ServerEngineTlsHost>();
 builder.Services.AddScoped<ES.Central.Ui.IEngineAgentHost, ES.Web.Central.Harness.ServerEngineAgentHost>();
+// The global system prompt (#44): three engine RPCs the behaviour page reads, writes and reverts.
+builder.Services.AddScoped<ES.Central.Ui.IEngineGlobalPromptHost, ES.Web.Central.Harness.ServerEngineGlobalPromptHost>();
 
 // The console's look: one stored choice, read while the shell page renders (see Services/ThemeState).
 builder.Services.AddSingleton<ES.Web.Central.Services.ThemeState>();

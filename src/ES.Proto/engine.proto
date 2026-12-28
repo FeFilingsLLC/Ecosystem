@@ -198,6 +198,32 @@ service esengine {
   // Optimistic on base_sha, so a writer that read a memory and then wrote over somebody else's
   // newer write is refused rather than merged.
   rpc WriteAgentMemory (AgentMemoryWriteRequest) returns (AgentMemoryReply);
+
+  /* ⚠️ THE GLOBAL SYSTEM PROMPT IS NOT AN AGENT'S MEMORY, even though it is stored in the same
+   * namespace under a reserved id (GlobalPromptId). These are THREE EXPLICIT RPCs beside the memory
+   * pair rather than calls to GetAgentMemory / WriteAgentMemory with that id, for two reasons:
+   * the memory path resolves a PER-AGENT ceiling and agent-scoped provenance, neither of which the
+   * global prompt has (it is uncapped — see GLOBAL_PROMPT_MAX_BYTES), and that id is exactly the one
+   * an agent may not be (#43). The reply carries what a console cannot guess: which default the
+   * engine composed and why.
+   */
+
+  // Read the global system prompt IN FORCE: the text itself, its size, whether it is custom or the
+  // engine's composed default, and the writes so far. Nothing but the client id is needed.
+  rpc GetGlobalPrompt (GlobalPromptRequest) returns (GlobalPromptReply);
+
+  // Replace the global prompt with owner-authored text. UNCAPPED — a write is never refused for being
+  // long; the reply reports the size in bytes so a console can show what nothing bounds. Conflict is
+  // checked on base_sha exactly as a memory write is.
+  rpc WriteGlobalPrompt (GlobalPromptWriteRequest) returns (GlobalPromptReply);
+
+  /* Revert to the engine's default. A THIRD CALL, not a save of empty text by the console: the
+   * console must never hold the default, because the default is composed per machine from the box
+   * facts and only the engine can compose it. Equivalent to writing empty text through the same
+   * path — that DELETES the file, which is how "no custom prompt" is represented — but the decision
+   * about what comes back belongs to the engine. Traced with a distinguishable actor constant.
+   */
+  rpc RevertGlobalPrompt (GlobalPromptRevertRequest) returns (GlobalPromptReply);
 }
 
 // Operation info
@@ -877,4 +903,111 @@ message AgentMemoryReply {
   // Every write this engine can still account for, NEWEST LAST — the order a person reads a
   // history in. Empty when the history file is missing or corrupt, which is never an error.
   repeated AgentMemoryProvenance history = 9;
+}
+
+/* ──────────────────────────── The GLOBAL SYSTEM PROMPT ────────────────────────────
+ *
+ * Same rules as the agent memory above where they apply — sizes in BYTES, base_sha conflict,
+ * provenance as a SIDECAR so the prompt text stays clean instructions a model believes — and three
+ * things deliberately different:
+ *
+ * * NO CAP ANYWHERE IN THIS BLOCK. The global prompt is uncapped (#41): there is no cap_bytes, no
+ *   cap_source, no over-cap refusal, and nothing here can refuse a write for being long. What it
+ *   costs is reported in bytes and that is all, because the byte count is the only bound anybody
+ *   will ever see on something nothing bounds.
+ *
+ * * WHICH DEFAULT, AND WHY, IS ANSWERED HERE. There are two defaults — one for a container, one for
+ *   a bare-metal box — and which applies is DETECTED, not chosen. The console cannot re-derive that
+ *   (it would have to probe this machine), so `default_kind` and `default_evidence` travel with the
+ *   text, alongside `default_text` so a panel can show what a revert would return to.
+ *
+ * * A REVERT IS A WRITE WITH ITS OWN ACTOR. It appears in the trail as
+ *   "owner (global prompt revert)" rather than as text an owner typed, so the difference between
+ *   "the owner rewrote it themselves" and "somebody pressed revert" survives in the audit trail.
+ */
+
+// Read the global prompt in force. A reader is not a writer, so no text field exists to send.
+message GlobalPromptRequest {
+  ClientId clientid = 1;
+  TimeStamp timestamp = 2;
+}
+
+// Replace the global prompt with owner-authored text.
+message GlobalPromptWriteRequest {
+  ClientId clientid = 1;
+  TimeStamp timestamp = 2;
+
+  // The WHOLE new prompt — wholesale, like every other write here. Empty or whitespace means "no
+  // custom prompt" and deletes the file, which is never refused. UNCAPPED: length is not a reason.
+  string text = 3;
+
+  // sha256 hex of the text this writer last READ (see `sha` below), lowercase. A mismatch with the
+  // prompt as it stands now is refused and nothing is merged — the same rule AgentMemory.CheckConflict
+  // enforces for an agent's memory, reused rather than invented a second time.
+  string base_sha = 4;
+
+  // Who is writing, for the provenance line, e.g. "owner (console)".
+  string actor = 5;
+}
+
+// Revert to the engine's composed default. Only the client identity is carried: the text to restore
+// is the engine's, so the request deliberately has nowhere to put it.
+message GlobalPromptRevertRequest {
+  ClientId clientid = 1;
+  TimeStamp timestamp = 2;
+
+  // The sha256 the writer last read, so a revert cannot silently discard somebody else's newer
+  // prompt either. Empty means "this writer saw the default".
+  string base_sha = 3;
+
+  // Who asked for the revert. Recorded for reference; the TRAIL always says revert (see
+  // REVERT_ACTOR) whichever name arrives here, because the kind of change is the fact that matters.
+  string actor = 4;
+}
+
+// The global prompt as it stands, its default, which default was composed and why, and who wrote it.
+message GlobalPromptReply {
+  Status status = 1;
+
+  // The prompt IN FORCE: the custom text when one is stored, otherwise the composed default. Never
+  // empty — a run always has a global prompt, even when nobody has written one.
+  string text = 2;
+
+  // How many bytes that text occupies (UTF-8). The ONLY measure of size anywhere in this block: the
+  // prompt is uncapped, so this number is shown and enforced by nothing.
+  int32 bytes = 3;
+
+  // sha256 hex of `text`, lowercase. A writer echoes this back as base_sha on its next write.
+  string sha = 4;
+
+  // Whether `text` came from the store ("custom") or from the engine's composition ("default").
+  string state = 5;
+
+  // True when a custom prompt is stored. Said as a bool as well as a string so a caller need not
+  // compare prose to decide.
+  bool is_custom = 6;
+
+  // The engine's composed default text, always present, so a console can show what Revert returns to.
+  string default_text = 7;
+
+  // The size of `default_text` in bytes — measured separately, because the two are different lengths.
+  int32 default_bytes = 8;
+
+  // WHICH default was composed: exactly "container" or "box". The panel cannot guess this.
+  string default_kind = 9;
+
+  // HOW the engine knows: the container marker found, or that none was found. Carried so a detected
+  // choice is inspectable rather than looking like a guess.
+  string default_evidence = 10;
+
+  // ISO-8601 UTC of the newest provenance entry, "" when there is none.
+  string last_changed = 11;
+
+  // The actor of the newest provenance entry, "" when there is none.
+  string last_actor = 12;
+
+  // Every write and every revert this engine can still account for, NEWEST LAST. Each entry names
+  // WHEN, WHO, HOW BIG and its SHA — and NOT its text, which is why a non-default prompt cannot be
+  // restored from the trail alone (#46 decides what that means).
+  repeated AgentMemoryProvenance history = 13;
 }
