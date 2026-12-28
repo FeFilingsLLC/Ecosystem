@@ -426,8 +426,12 @@ def _default_engine_id():
     return "default"
 
 
-def _category_names(slug):
-    """Resolve each card's category ids once; never expose an unresolved id in the listing."""
+def _card_category_names(slug):
+    """Resolve each card's category ids once; never expose an unresolved id in the listing.
+
+    Named apart from `_category_names` (which turns a category LIST into a comma-joined vocabulary
+    for a refusal message) — the two arrived on different branches and mean different things.
+    """
     quoted = urllib.parse.quote(slug)
     categories = _optional_get("/boards/%s/categories?includeArchived=true" % quoted)
     category_map = _optional_get("/boards/%s/card-categories" % quoted)
@@ -468,7 +472,7 @@ def cmd_board(args):
         return
 
     default_engine = _default_engine_id()
-    categories = _category_names(slug)
+    categories = _card_category_names(slug)
     rows = []
     by_column = {}
     for card in cards:
