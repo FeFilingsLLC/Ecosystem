@@ -114,6 +114,19 @@ public sealed class AgentPackageTests
     }
 
     [Fact]
+    public void Rejects_a_package_whose_id_is_the_reserved_global_prompt_name()
+    {
+        // Card #43: the id names the global system prompt's memory file, which the engine and the
+        // console share one definition of (ES.Proto.GlobalPromptId). The package is refused before
+        // anything is written — the engine refuses the same id on create/save.
+        AgentPackageRead read = AgentPackage.Read(Encoding.UTF8.GetBytes(
+            "{\"kind\":\"ecosystem-agent\",\"formatVersion\":1,\"agent\":{\"id\":\"global-system-prompt\"}}"));
+
+        Assert.False(read.Ok);
+        Assert.Contains("global system prompt", read.Error);
+    }
+
+    [Fact]
     public void Accepts_a_plain_agent_id_and_defaults_missing_lists()
     {
         AgentPackageRead read = AgentPackage.Read(Encoding.UTF8.GetBytes(

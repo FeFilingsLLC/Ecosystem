@@ -185,5 +185,90 @@ namespace ES.Engine.UnitTests
         }
 
         #endregion
+
+        #region The global system prompt store
+
+        // ⚠️ ENGINE-FREE: the path and the rules are pinned here; nothing under /rt/appData/memory is
+        // ever read or written from a test. The store lives in the memory namespace (owner's decision),
+        // so these tests prove the namespace claim without touching a live file.
+
+        [Fact]
+        public void The_global_prompt_path_is_the_memory_namespace()
+        {
+            // The file, the directory and the stem, spelled out once so a rename cannot hide.
+            Assert.Equal("/rt/appData/memory/global-system-prompt.md", ESEngineImpl.GlobalSystemPromptPath());
+
+            // …and it is reached THROUGH MemoryPath, i.e. the store shares the agents' memory namespace.
+            Assert.Equal(ESEngineImpl.MemoryPath(ESEngineImpl.GLOBAL_PROMPT_ID), ESEngineImpl.GlobalSystemPromptPath());
+        }
+
+        [Theory]
+        [InlineData("global-system-prompt", true)]
+        [InlineData("GLOBAL-SYSTEM-PROMPT", true)]
+        [InlineData("Global-System-Prompt", true)]
+        [InlineData("  global-system-prompt  ", true)]
+        [InlineData("GLOBAL-SYSTEM-PROMPT ", true)]
+        [InlineData("global-system-prompt-2", false)]
+        [InlineData("my-global-system-prompt", false)]
+        [InlineData("global-system-prompt-backup", false)]
+        [InlineData("global-system-prompt.md", false)]
+        [InlineData("not-global-system-prompt", false)]
+        [InlineData("", false)]
+        [InlineData(null, false)]
+        public void The_reserved_id_is_equality_not_substring(string id, bool reserved)
+        {
+            // Equality, not substring: "global-system-prompt-2" merely CONTAINS the name and is an
+            // ordinary id. The acceptance criterion of card #43.
+            Assert.Equal(reserved, ESEngineImpl.IsReservedAgentId(id));
+        }
+
+        [Fact]
+        public void The_reserved_id_is_still_a_plain_agent_id_for_reads()
+        {
+            // The collision card #43 exists to close: an agent that ALREADY has this id must stay
+            // readable and listable, and reads gate on MemoryPath alone — so the read path and the
+            // store's write path keep working for that id. (Writes of an agent under it are refused
+            // elsewhere; this is the read half of the rule.)
+            Assert.True(ESEngineImpl.IsPlainAgentId(ESEngineImpl.GLOBAL_PROMPT_ID));
+            Assert.NotNull(ESEngineImpl.MemoryPath(ESEngineImpl.GLOBAL_PROMPT_ID));
+        }
+
+        [Fact]
+        public void The_default_prompt_is_short_certainly_true_words()
+        {
+            // Non-blank, measured in bytes like every other prompt cost, and SMALL — under 2000 bytes
+            // so nobody drops an essay in. The real wording is card #47; this is the placeholder.
+            Assert.False(string.IsNullOrWhiteSpace(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT));
+
+            int bytes = ESEngineImpl.GlobalSystemPromptBytes(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT);
+
+            Assert.True(bytes > 0);
+            Assert.True(bytes < 2000, $"The default global prompt is {bytes} bytes — an essay is not a prompt.");
+
+            // The byte count is the estate's measurement, not a second one.
+            Assert.Equal(EngineMemory.ByteCount(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT), bytes);
+        }
+
+        [Fact]
+        public void The_global_prompt_is_uncapped_by_a_zero_ceiling()
+        {
+            // The owner's decision: UNCAPPED, no cap setting, no over-cap refusal. 0 is not a new rule —
+            // it is the rule WriteMemory already reads as "no ceiling" (its cap test is maxBytes > 0),
+            // so a 100 KB prompt is refused by nothing. Proved PURELY, without writing anything.
+            Assert.Equal(0, ESEngineImpl.GLOBAL_PROMPT_MAX_BYTES);
+
+            Assert.False(EngineMemory.OverCap(string.Empty, new string('a', 100000), ESEngineImpl.GLOBAL_PROMPT_MAX_BYTES, out int attempted));
+            Assert.Equal(100000, attempted);
+        }
+
+        [Fact]
+        public void The_reserved_name_is_pinned_as_one_literal_in_ES_Proto()
+        {
+            // One pin on the literal, so a rename cannot slip through silently: the constant is the
+            // single source of truth, and this test fails the moment anyone changes it without a card.
+            Assert.Equal("global-system-prompt", ES.Proto.GlobalPromptId.VALUE);
+        }
+
+        #endregion
     }
 }
