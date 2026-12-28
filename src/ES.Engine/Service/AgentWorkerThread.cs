@@ -1409,8 +1409,8 @@ namespace ES.Engine.Service
         {
             ChatHistory history = new ChatHistory();
 
-            // ⚠️ ONE system message carries the whole preface — the agent prompt, its memory and its pinned
-            // skills. That is a portability requirement, not a preference.
+            // ⚠️ ONE system message carries the whole preface — the global prompt, the agent prompt, its
+            // memory and its pinned skills. That is a portability requirement, not a preference.
             //
             // Several consecutive leading system messages are legal OpenAI and the hosted providers
             // concatenate them silently, which is why this was three messages for so long. A self-hosted
@@ -1419,11 +1419,68 @@ namespace ES.Engine.Service
             // while the same traffic passed through OpenRouter (proved against the inference host's vLLM,
             // 2026-10-14). Nothing the model could see was lost by joining them — each part keeps its own
             // heading, and the parts stay in the order they were previously sent in.
+
+            // The global prompt is read HERE, at session start, in the same place the agent's memory is read.
+            string preface = BuildPrefaceText(_agent,
+                                              ESEngineImpl.ReadMemory(_agent?.Id),
+                                              _pinnedSkills,
+                                              ESEngineImpl.ReadGlobalSystemPrompt());
+
+            AppendPrefaceMessage(history, preface);
+
+            return history;
+        }
+
+        /// <summary>
+        /// Put the preface on the history as the ONE system message at the head of it, and nothing else.
+        ///
+        /// Split out from <see cref="BuildHistory"/> so the unit tests can hold a real ChatHistory in
+        /// hand and count the system messages in it, rather than reasoning about a string. An EMPTY
+        /// preface adds no message at all — an agent with no prompt, no memory, no skills and no global
+        /// text sends a history with no system message, exactly as it did before.
+        /// </summary>
+        internal static void AppendPrefaceMessage(ChatHistory history, string preface)
+        {
+            if (history == null || string.IsNullOrEmpty(preface))
+                return;
+
+            history.Messages.Add(new ChatMessage() { Role = "system", Content = preface });
+        }
+
+        /// <summary>
+        /// The TEXT of the standing preface: the global prompt, the agent's own prompt, its memory and
+        /// the index of its pinned skills, in that order, joined into one string.
+        ///
+        /// ⚠️ ONE system message and this order, both pinned by the engine's unit tests
+        /// (GlobalPromptPrefaceTests). The order is the owner's decision: the GLOBAL prompt comes before
+        /// each agent's own prompt but is concatenated into the one full "system" message, because some
+        /// inference providers reject multiple "system" tags in a chat history — see the note in
+        /// <see cref="BuildHistory"/> for the failure that caused it.
+        ///
+        /// The global prompt goes FIRST for a second reason: the preface is the BEGINNING of every
+        /// thread, so putting it first makes it the first bytes the inference box sees and the
+        /// prefix cache can hold. It is read at session start, here, for the same reason memory is —
+        /// an edit between runs is picked up on the next thread.
+        /// </summary>
+        /// <param name="agent">The agent the preface is for; its own prompt text is the second part.</param>
+        /// <param name="memory">The agent's memory as read by the caller, so the read stays in one place.</param>
+        /// <param name="pinnedSkills">The agent's pinned skills, which ride in as an index.</param>
+        /// <param name="globalPrompt">
+        /// The global system prompt, passed in by <see cref="BuildHistory"/> as
+        /// <see cref="ESEngineImpl.ReadGlobalSystemPrompt()"/>. That never returns blank — "no file"
+        /// means the DEFAULT prompt is returned — so an unset global prompt still sends the default and
+        /// only a genuinely blank value adds nothing (a blank part is skipped below).
+        /// </param>
+        internal static string BuildPrefaceText(Agent agent, string memory, IList<Skill> pinnedSkills, string globalPrompt)
+        {
             StringBuilder preface = new StringBuilder();
 
-            if (_agent.SystemPrompt != null && !string.IsNullOrEmpty(_agent.SystemPrompt.Text))
+            // The GLOBAL system prompt: what every run starts from, before the agent's own words.
+            AppendPrefacePart(preface, globalPrompt);
+
+            if (agent != null && agent.SystemPrompt != null && !string.IsNullOrEmpty(agent.SystemPrompt.Text))
             {
-                preface.Append(_agent.SystemPrompt.Text.Trim());
+                AppendPrefacePart(preface, agent.SystemPrompt.Text);
             }
 
             // The agent's memory: a short note the owner keeps by hand, loaded the same way as the prompt
@@ -1433,8 +1490,6 @@ namespace ES.Engine.Service
             // ⚠️ A CONTINUED thread carries the history it was started with, so a resumed run keeps the
             // memory it had when the thread began. That is deliberate — memory is read "at startup", as
             // the owner specified — but it means a change to memory reaches new threads first.
-            string memory = ESEngineImpl.ReadMemory(_agent?.Id);
-
             if (!string.IsNullOrWhiteSpace(memory))
             {
                 AppendPrefacePart(preface,
@@ -1446,7 +1501,7 @@ namespace ES.Engine.Service
 
             // Pinned skills ride in the same message, each under its own heading, so what procedure was in
             // force and where it came from is still readable in the one place the model is given them.
-            if (_pinnedSkills.Count > 0)
+            if (pinnedSkills != null && pinnedSkills.Count > 0)
             {
                 StringBuilder skills = new StringBuilder();
 
@@ -1470,7 +1525,7 @@ namespace ES.Engine.Service
                 skills.AppendLine("load_skill with its id and read the whole thing — then follow it. Acting from the");
                 skills.AppendLine("one-line summary below when a procedure exists is a mistake, not a shortcut.");
 
-                foreach (Skill skill in _pinnedSkills)
+                foreach (Skill skill in pinnedSkills)
                 {
                     skills.AppendLine();
                     skills.AppendLine($"- {skill.Id} — {SkillSummary(skill)}");
@@ -1479,12 +1534,7 @@ namespace ES.Engine.Service
                 AppendPrefacePart(preface, skills.ToString());
             }
 
-            if (preface.Length > 0)
-            {
-                history.Messages.Add(new ChatMessage() { Role = "system", Content = preface.ToString() });
-            }
-
-            return history;
+            return preface.ToString();
         }
 
         /// <summary>

@@ -124,6 +124,13 @@ namespace ES.Central.Ui
             if (!IsValidAgentId(agent.Id))
                 return Refuse($"The agent id \"{agent.Id ?? string.Empty}\" is not usable: use letters, digits, dash, underscore or dot.");
 
+            // ⚠️ A SEPARATE rule with its own message: IsValidAgentId mirrors ESEngineImpl.IsPlainAgentId
+            // and stays unchanged. This is the engine's own check (ES.Proto.GlobalPromptId — the one
+            // definition both components use): the id names the global system prompt's memory file, so
+            // importing it would put the package's memory on the global prompt.
+            if (ES.Proto.GlobalPromptId.IsReservedAgentId(agent.Id))
+                return Refuse($"The agent id \"{agent.Id}\" belongs to the global system prompt, not to an agent: change the id in the package and import it again.");
+
             Normalize(agent);
 
             return new AgentPackageRead

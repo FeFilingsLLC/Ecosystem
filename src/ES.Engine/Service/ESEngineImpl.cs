@@ -428,6 +428,23 @@ namespace ES.Engine.Service
                     };
                 }
 
+                // The id names the GLOBAL system prompt's memory file, which shares the memory namespace
+                // with every agent (see ES.Proto.GlobalPromptId). Saving an agent under that id would
+                // put that agent's memory ON the global prompt — and it is refused on CREATE/SAVE only:
+                // an agent that already has this id stays readable, listable and deletable, and the
+                // store keeps writing the prompt through WriteMemory with that id.
+                if (IsReservedAgentId(agentId))
+                {
+                    return new AgentResponse()
+                    {
+                        Status = new FPC.Status()
+                        {
+                            Success = false,
+                            Messages = { $"[{GLOBAL_PROMPT_ID}] belongs to the global system prompt, not to an agent: choose another id. An agent that already has this id stays readable, listable and deletable — only creating or saving it is refused." }
+                        }
+                    };
+                }
+
                 Agent newAgentDefinition = request.AgentDefinition;
 
                 // An agent SELECTS proxy services; it does not name endpoints. A
