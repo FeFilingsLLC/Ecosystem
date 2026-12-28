@@ -102,6 +102,9 @@ python3 $CLI apply ops.json --board "$BOARD"            # runs it in order
 ```
 
 An op's own `"board"` wins over `--board`; otherwise the command default is resolved once per batch.
+`--dry-run` validates every op as the real run would (columns, cards, tier and named assignee); a
+passing rehearsal means the real run will not refuse for those reasons, though server-side failures
+are still possible.
 
 Ops run in order and stop at the first refusal, naming which op failed and confirming that the ones
 before it were applied.

@@ -224,6 +224,245 @@ class BoardCliTests(unittest.TestCase):
         request = next(request for request in self.requests if request.get_method() == method)
         return json.loads(request.data.decode("utf-8"))
 
+    def run_apply(self, ops, dry_run=True):
+        argv = ["apply", "-", "--board", "Ecosystem"]
+        if dry_run:
+            argv.append("--dry-run")
+        return self.run_success(argv, json.dumps(ops))
+
+    def run_apply_failure(self, ops):
+        with patch.object(self.board.sys, "stdin", io.StringIO(json.dumps(ops))):
+            return self.run_cli("apply", "-", "--board", "Ecosystem", "--dry-run")
+
+    def assert_no_writes(self):
+        writes = [request.get_method() for request in self.requests
+                  if request.get_method() in ("POST", "PATCH", "PUT", "DELETE")]
+        self.assertEqual(writes, [])
+
+    def validation_responses(self):
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
+            "/tiers": {"vocabulary": ["mechanical", "standard", "design"], "tiers": {}},
+            "/agents": {"available": True, "agents": ["software-1"]},
+            "/cards/7": {
+                "card": {"id": 7, "columnId": 4, "title": "Parent", "version": 2},
+                "categoryIds": [],
+            },
+        })
+
+    def test_apply_dry_run_rejects_unknown_create_column_without_writes(self):
+        self.validation_responses()
+
+        stdout, stderr = self.run_apply_failure([
+            {"op": "create", "column": "NoSuchColumn", "title": "x"},
+        ])
+
+        self.assertIn("op 1 create FAILED: no column named 'NoSuchColumn'", stdout)
+        self.assertIn("stopped at op 1 of 1; nothing was applied.", stderr)
+        self.assert_no_writes()
+
+    def test_apply_dry_run_failure_preserves_op_index_and_wording(self):
+        self.validation_responses()
+
+        stdout, stderr = self.run_apply_failure([
+            {"op": "note", "id": 7, "text": "checked"},
+            {"op": "create", "column": "NoSuchColumn", "title": "x"},
+        ])
+
+        self.assertIn("op 1 note #7: would note", stdout)
+        self.assertIn("op 2 create FAILED:", stdout)
+        self.assertIn("stopped at op 2 of 2; the ops before it were applied.", stderr)
+        self.assert_no_writes()
+
+    def test_apply_valid_create_passes_dry_run_then_real_run(self):
+        self.validation_responses()
+        self.responses["/boards/Ecosystem/cards"] = {"id": 41, "title": "x"}
+        ops = [{
+            "op": "create", "column": "TODO", "title": "x",
+            "tier": " STANDARD ", "assignee": "software-1",
+        }]
+
+        rehearsal = self.run_apply(ops)
+        self.assertIn("op 1 create 'x': would create", rehearsal)
+        self.assert_no_writes()
+
+        self.requests.clear()
+        self.paths.clear()
+        real = self.run_apply(ops, dry_run=False)
+        self.assertIn("op 1 create 'x': card 41", real)
+        body = self.request_body("POST")
+        self.assertEqual(body["tier"], "standard")
+        self.assertEqual(body["assignedAgentId"], "software-1")
+
+    def test_apply_dry_run_rejects_unknown_create_tier(self):
+        self.validation_responses()
+
+        stdout, stderr = self.run_apply_failure([
+            {"op": "create", "column": "TODO", "title": "x", "tier": "urgent"},
+        ])
+
+        self.assertIn("op 1 create FAILED: [urgent] is not a tier", stdout)
+        self.assertIn("mechanical, standard, design", stdout)
+        self.assertIn("stopped at op 1 of 1; nothing was applied.", stderr)
+        self.assert_no_writes()
+
+    def test_apply_dry_run_allows_clear_tier_and_assignee_without_lookup(self):
+        self.validation_responses()
+        ops = [
+            {"op": "create", "column": "TODO", "title": "One", "tier": "none",
+             "assignee": "clear"},
+            {"op": "create", "column": "TODO", "title": "Two", "tier": "",
+             "assignee": "NONE"},
+        ]
+
+        stdout = self.run_apply(ops)
+
+        self.assertEqual(stdout.count("would create"), 2)
+        self.assertNotIn(TEST_BOARD_URL + "/tiers", self.paths)
+        self.assertNotIn(TEST_BOARD_URL + "/agents", self.paths)
+        self.assert_no_writes()
+
+    def test_apply_dry_run_rejects_unknown_create_assignee(self):
+        self.validation_responses()
+
+        stdout, stderr = self.run_apply_failure([
+            {"op": "create", "column": "TODO", "title": "x", "assignee": "missing"},
+        ])
+
+        self.assertIn("op 1 create FAILED: the engine has no agent [missing]", stdout)
+        self.assertIn("stopped at op 1 of 1; nothing was applied.", stderr)
+        self.assert_no_writes()
+
+    def test_apply_dry_run_skips_assignee_check_when_roster_is_unavailable(self):
+        for response in ({"available": False, "agents": []},
+                         urllib.error.URLError("roster unavailable")):
+            with self.subTest(response=response):
+                self.validation_responses()
+                self.responses["/agents"] = response
+                self.requests.clear()
+                self.paths.clear()
+
+                stdout = self.run_apply([
+                    {"op": "create", "column": "TODO", "title": "x", "assignee": "unverified"},
+                ])
+
+                self.assertIn("would create", stdout)
+                self.assert_no_writes()
+
+    def test_apply_dry_run_caches_lookups_and_falls_back_for_tiers(self):
+        self.validation_responses()
+        self.responses["/tiers"] = urllib.error.URLError("tiers unavailable")
+        ops = [
+            {"op": "create", "column": "TODO", "title": "One", "tier": "mechanical",
+             "assignee": "software-1"},
+            {"op": "create", "column": "TODO", "title": "Two", "tier": "design",
+             "assignee": "software-1"},
+        ]
+
+        stdout = self.run_apply(ops)
+
+        self.assertEqual(stdout.count("would create"), 2)
+        for path in ("/boards/Ecosystem/columns", "/tiers", "/agents"):
+            self.assertEqual(self.paths.count(TEST_BOARD_URL + path), 1, path)
+        self.assert_no_writes()
+
+    def test_apply_dry_run_rejects_invalid_edit_tier_and_assignee(self):
+        cases = (
+            ({"op": "edit", "id": 7, "tier": "urgent"}, "[urgent] is not a tier"),
+            ({"op": "edit", "id": 7, "assignedAgentId": "missing"},
+             "the engine has no agent [missing]"),
+        )
+        for op, message in cases:
+            with self.subTest(op=op):
+                self.validation_responses()
+                self.requests.clear()
+                self.paths.clear()
+
+                stdout, stderr = self.run_apply_failure([op])
+
+                self.assertIn("op 1 edit FAILED: " + message, stdout)
+                self.assertIn("stopped at op 1 of 1; nothing was applied.", stderr)
+                self.assert_no_writes()
+
+    def test_apply_edit_tier_passes_dry_run_then_real_run_applies_it(self):
+        self.validation_responses()
+
+        card_view = self.responses["/cards/7"]
+
+        def card_response(request):
+            if request.get_method() == "PATCH":
+                return {"id": 7, "tier": "design"}
+            return card_view
+
+        self.responses["/cards/7"] = card_response
+        ops = [{"op": "edit", "id": 7, "tier": " DESIGN ",
+                "assignedAgentId": "software-1"}]
+
+        rehearsal = self.run_apply(ops)
+        self.assertIn("op 1 edit #7 (assignedAgentId,tier): would edit", rehearsal)
+        self.assert_no_writes()
+
+        self.requests.clear()
+        self.paths.clear()
+        real = self.run_apply(ops, dry_run=False)
+        self.assertIn("op 1 edit #7 (assignedAgentId,tier): ok", real)
+        body = self.request_body("PATCH")
+        self.assertEqual(body["tier"], "design")
+        self.assertEqual(body["assignedAgentId"], "software-1")
+
+    def test_apply_dry_run_move_resolves_card_and_column(self):
+        cases = (
+            ({"op": "move", "id": 7, "column": "NoSuchColumn"}, "no column named"),
+            ({"op": "move", "id": 999, "column": "TODO"}, "card 999 not found"),
+        )
+        for op, message in cases:
+            with self.subTest(op=op):
+                self.validation_responses()
+                self.responses["/cards/999"] = self.board.BoardError("card 999 not found")
+                self.requests.clear()
+                self.paths.clear()
+
+                stdout, _ = self.run_apply_failure([op])
+
+                self.assertIn("op 1 move FAILED: " + message, stdout)
+                self.assert_no_writes()
+
+    def test_apply_dry_run_note_resolves_card(self):
+        self.validation_responses()
+        self.responses["/cards/999"] = self.board.BoardError("card 999 not found")
+
+        stdout, _ = self.run_apply_failure([{"op": "note", "id": 999, "text": "checked"}])
+
+        self.assertIn("op 1 note FAILED: card 999 not found", stdout)
+        self.assert_no_writes()
+
+    def test_apply_dry_run_break_validates_titles_card_and_column(self):
+        cases = (
+            ({"op": "break", "id": 7, "into": ["only"]},
+             'break needs "into" with at least two titles'),
+            ({"op": "break", "id": 999, "into": ["one", "two"]}, "card 999 not found"),
+            ({"op": "break", "id": 7, "into": ["one", "two"], "column": "NoSuchColumn"},
+             "no column named"),
+        )
+        for op, message in cases:
+            with self.subTest(op=op):
+                self.validation_responses()
+                self.responses["/cards/999"] = self.board.BoardError("card 999 not found")
+                self.requests.clear()
+                self.paths.clear()
+
+                stdout, _ = self.run_apply_failure([op])
+
+                self.assertIn("op 1 break FAILED: " + message, stdout)
+                self.assert_no_writes()
+
+    def test_apply_dry_run_still_rejects_unknown_op(self):
+        stdout, stderr = self.run_apply_failure([{"op": "dance"}])
+
+        self.assertIn("op 1 dance FAILED: unknown op 'dance' at position 1", stdout)
+        self.assertIn("stopped at op 1 of 1; nothing was applied.", stderr)
+        self.assert_no_writes()
+
     def test_create_title_stdin_survives_harness_whitespace_split(self):
         title = "Fix the multi-word title"
         self.responses.update({
@@ -272,6 +511,8 @@ class BoardCliTests(unittest.TestCase):
         self.assertIn('run_skill_script(skill="project-board", script="board.py", '
                       'args="edit 59 --title-file -", input="A better multi-word title")', skill)
         self.assertIn('args="apply -"', skill)
+        self.assertIn("`--dry-run` validates every op as the real run would", skill)
+        self.assertIn("passing rehearsal means the real run will not refuse for those reasons", skill)
 
 
 class FakeResponse:

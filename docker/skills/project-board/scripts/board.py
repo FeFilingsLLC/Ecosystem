@@ -175,14 +175,22 @@ def _columns(board):
     return cols
 
 
-def _column_id(board, value):
-    """Resolve a column NAME (case-insensitive) or a numeric id."""
+def _column_id(board, value, cache=None):
+    """Resolve a column NAME (case-insensitive) or a numeric id.
+
+    ``cache`` optionally maps board slugs to columns for one apply batch, avoiding one GET per op.
+    """
     if value is None:
         return None
     text = str(value).strip()
     if text.isdigit():
         return int(text)
-    cols = _columns(board)
+    if cache is not None and board in cache:
+        cols = cache[board]
+    else:
+        cols = _columns(board)
+        if cache is not None:
+            cache[board] = cols
     for col in cols:
         if str(col.get("name", "")).lower() == text.lower():
             return int(col["id"])
@@ -614,9 +622,65 @@ def cmd_break(args):
         print("parent #%d moved to %r and carries a note naming the parts" % (args.id, args.park))
 
 
+def _normalized_tier(value, board, cache):
+    """Return the API's tier value, or refuse a name the board does not support."""
+    text = "" if value is None else str(value).strip().lower()
+    if text in ("", "none", "clear"):
+        return None
+
+    # Tier names are service-wide, but cache them per target board just like columns so one apply
+    # batch has no global state and never repeatedly asks the same board's service for its vocabulary.
+    tiers = cache["tiers"]
+    if board not in tiers:
+        try:
+            data = _call("GET", "/tiers")
+            vocabulary = data.get("vocabulary") if isinstance(data, dict) else None
+            if not isinstance(vocabulary, list):
+                mappings = data.get("tiers") if isinstance(data, dict) else None
+                vocabulary = list(mappings) if isinstance(mappings, dict) else []
+            names = tuple(str(name).strip().lower() for name in vocabulary
+                          if str(name).strip())
+            # Older board services may not expose the vocabulary endpoint.  These are the three names
+            # documented by TierRules; an unavailable endpoint must not make every labelled op fail.
+            tiers[board] = names or ("mechanical", "standard", "design")
+        except BoardError:
+            tiers[board] = ("mechanical", "standard", "design")
+
+    names = tiers[board]
+    if text not in names:
+        raise BoardError("[%s] is not a tier — use one of %s, or 'none' to clear it."
+                         % (str(value).strip(), ", ".join(names)))
+    return text
+
+
+def _normalized_assignee(value, board, cache):
+    """Return a trimmed agent id, skipping the check when the board cannot supply a roster."""
+    text = "" if value is None else str(value).strip()
+    if text.lower() in ("", "none", "clear"):
+        return None
+
+    agents_by_board = cache["agents"]
+    if board not in agents_by_board:
+        try:
+            data = _call("GET", "/agents")
+            agents = data.get("agents") if isinstance(data, dict) and data.get("available") else None
+            # None means unavailable/malformed, not an empty roster: only a real list can refuse a name.
+            agents_by_board[board] = agents if isinstance(agents, list) else None
+        except BoardError:
+            agents_by_board[board] = None
+
+    agents = agents_by_board[board]
+    if agents is not None and text not in agents:
+        raise BoardError("the engine has no agent [%s]" % text)
+    return text
+
+
 def _apply_ops(ops, board, dry_run):
     """Run a list of ops in order. Stops at the first refusal and says which op it was."""
     results = []
+    # Lazy, batch-local lookups: columns are board-specific; tier and roster lookups are cached per
+    # target as well so a batch never re-fetches them for every op and no state leaks between runs.
+    cache = {"columns": {}, "tiers": {}, "agents": {}}
 
     for index, op in enumerate(ops, start=1):
         if not isinstance(op, dict) or "op" not in op:
@@ -628,19 +692,21 @@ def _apply_ops(ops, board, dry_run):
             # cmd_apply resolved the shared default once; an op's explicit board still wins.
             target = op.get("board") or board
             if kind == "create":
+                cid = _column_id(target, op.get("column"), cache["columns"])
+                tier = _normalized_tier(op["tier"], target, cache) if "tier" in op else None
+                assignee = (_normalized_assignee(op.get("assignee"), target, cache)
+                            if "assignee" in op else None)
                 if dry_run:
                     results.append("op %d create %r: would create" % (index, op.get("title")))
                     continue
-                cid = _column_id(target, op.get("column"))
                 card = _create(target, cid, op.get("title"), op.get("description", ""),
-                               op.get("assignee"), op.get("due"), op.get("idempotency"))
+                               assignee, op.get("due"), op.get("idempotency"), tier)
                 results.append("op %d create %r: card %s" % (index, op.get("title"), card.get("id")))
 
             elif kind == "move":
-                cid = _column_id(target, op.get("column"))
+                cid = _column_id(target, op.get("column"), cache["columns"])
                 if dry_run:
-                    # ⚠️ Resolve the card too. A dry run that says "would move #7" about a card that does
-                    # not exist is the same trap it exists to prevent, one step later.
+                    # The real _move reads the card itself; rehearsal must perform that same lookup.
                     _card(int(op["id"]))
                     results.append("op %d move #%s -> %r: would move" % (index, op.get("id"), op.get("column")))
                     continue
@@ -648,9 +714,16 @@ def _apply_ops(ops, board, dry_run):
                 results.append("op %d move #%s -> %r: ok" % (index, op.get("id"), op.get("column")))
 
             elif kind == "edit":
-                changes = {k: op[k] for k in ("title", "description", "dueDate", "assignedAgentId") if k in op}
+                keys = ("title", "description", "dueDate", "assignedAgentId", "tier")
+                changes = {k: op[k] for k in keys if k in op}
                 if not changes:
-                    raise BoardError("edit needs at least one of title, description, dueDate, assignedAgentId")
+                    raise BoardError("edit needs at least one of title, description, dueDate, "
+                                     "assignedAgentId, tier")
+                if "assignedAgentId" in changes:
+                    changes["assignedAgentId"] = _normalized_assignee(
+                        changes["assignedAgentId"], target, cache)
+                if "tier" in changes:
+                    changes["tier"] = _normalized_tier(changes["tier"], target, cache)
                 if dry_run:
                     _card(int(op["id"]))
                     results.append("op %d edit #%s (%s): would edit" % (index, op.get("id"), ",".join(changes)))
@@ -667,15 +740,15 @@ def _apply_ops(ops, board, dry_run):
                 results.append("op %d note #%s: ok" % (index, op.get("id")))
 
             elif kind == "break":
-                if dry_run:
-                    _card(int(op["id"]))
-                    results.append("op %d break #%s: would split into %d" % (index, op.get("id"), len(op.get("into") or [])))
-                    continue
                 parts = [p for p in (op.get("into") or []) if p]
                 if len(parts) < 2:
                     raise BoardError("break needs \"into\" with at least two titles")
                 card, _ = _card(int(op["id"]))
-                cid = _column_id(target, op.get("column")) if op.get("column") else int(card.get("columnId"))
+                cid = (_column_id(target, op.get("column"), cache["columns"])
+                       if op.get("column") else int(card.get("columnId")))
+                if dry_run:
+                    results.append("op %d break #%s: would split into %d" % (index, op.get("id"), len(parts)))
+                    continue
                 made = []
                 for title in parts:
                     made.append(_create(target, cid, title,
