@@ -1,4 +1,5 @@
-﻿@page "/board"
+@page "/board"
+@using System.Text.RegularExpressions
 @inject ICentralHost Host
 
 <PageTitle>Ecosystem Central — Project board</PageTitle>
@@ -80,7 +81,7 @@ else
             </label>
             @if (_board != null)
             {
-                <button class="btn small ghost" @onclick="BackToBoards" title="Back to the list of boards">◀ all boards</button>
+                <button class="btn small ghost" @onclick="BackToBoards" title="Back to the list of boards">All boards</button>
             }
         </div>
     </div>
@@ -193,7 +194,16 @@ else
                 @* ⚠️ The board's engine list is connection configuration, not board content: adding one writes
                    engines.json and the board reads it on the next call, so nothing here restarts anything. *@
                 <button class="btn small ghost" @onclick="ToggleEnginesAsync" disabled="@_busy"
-                        title="The engines this board may dispatch agents to">@(_enginesOpen ? "Hide engines ▴" : "Engines ▾")</button>
+                        title="The engines this board may dispatch agents to"
+                        aria-expanded="@(_enginesOpen ? "true" : "false")">@(_enginesOpen ? "Hide engines" : "Show engines")</button>
+            </div>
+
+            <div class="toolbar-group">
+                <span class="group-label">Categories</span>
+                <button class="btn small ghost" @onclick="ToggleCategories" disabled="@_busy"
+                        title="Create, recolour, archive and restore this board's categories"
+                        aria-expanded="@(_categoriesOpen ? "true" : "false")"
+                        aria-controls="board-categories-panel">@(_categoriesOpen ? "Hide categories" : "Manage categories")</button>
             </div>
 
             <div class="toolbar-group">
@@ -202,13 +212,14 @@ else
                    engine because this is the page that can show the model behind each agent id — and it is
                    stored beside engines.json on the board, which is what enforces it. *@
                 <button class="btn small ghost" @onclick="ToggleTiersAsync" disabled="@_busy"
-                        title="Which agents may do mechanical, standard and design work">@(_tiersOpen ? "Hide tiers ▴" : "Tiers ▾")</button>
+                        title="Which agents may do mechanical, standard and design work"
+                        aria-expanded="@(_tiersOpen ? "true" : "false")">@(_tiersOpen ? "Hide tiers" : "Show tiers")</button>
             </div>
 
             <div class="toolbar-group">
                 <span class="group-label">Add</span>
                 <input placeholder="new column" @bind="_newColumnName" size="14" title="A column for this board" />
-                <button class="btn small" @onclick="AddColumnAsync" disabled="@_busy" title="Add the column">+ column</button>
+                <button class="btn small" @onclick="AddColumnAsync" disabled="@_busy" title="Add the column">Add column</button>
             </div>
 
             <div class="toolbar-group danger">
@@ -219,6 +230,110 @@ else
                 </button>
             </div>
         </div>
+
+        @if (_categoriesOpen)
+        {
+            <div id="board-categories-panel" class="panel" style="margin:0 0 12px">
+                <div class="toolbar" style="margin:0 0 8px">
+                    <div class="toolbar-group">
+                        <span class="group-label">Card labels</span>
+                        <span class="muted small">
+                            Categories appear on card tiles and in the card editor. Archiving is reversible;
+                            the board refuses it while a live card still uses the category and names those cards.
+                        </span>
+                    </div>
+                </div>
+
+                @if (_categoryError != null)
+                {
+                    <div class="notice bad" role="alert">@_categoryError</div>
+                }
+
+                @if (_pendingCategoryArchive != null)
+                {
+                    <div class="panel category-archive-confirm" role="alert">
+                        <p style="margin:0 0 6px">
+                            <strong>Archive category “@_pendingCategoryArchive.Name”?</strong>
+                            It will disappear from the card editor. Cards that already carry it keep their assignments.
+                        </p>
+                        <div class="row" style="margin:0">
+                            <button class="btn small" @onclick="ConfirmArchiveCategoryAsync" disabled="@_busy">Archive category</button>
+                            <button class="btn small ghost" @onclick="CancelArchiveCategory" disabled="@_busy">Cancel</button>
+                        </div>
+                    </div>
+                }
+
+                @if (_categories.Count == 0)
+                {
+                    <p class="muted small" id="categories-empty">No categories on this board yet. Add the first one below.</p>
+                }
+                else
+                {
+                    <table class="grid" id="categories-list">
+                        <thead>
+                            <tr><th>Colour</th><th>Name</th><th>Used by</th><th>State</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (CategoryRow category in _categories)
+                            {
+                                <tr data-category-id="@category.Id">
+                                    <td>
+                                        <span class="category-swatch" style="background: @CategoryColour(category)"
+                                              title="@CategoryColour(category)" aria-label="Category colour @CategoryColour(category)"></span>
+                                        <span class="mono small">@CategoryColour(category)</span>
+                                    </td>
+                                    <td>@category.Name</td>
+                                    <td class="small">@CategoryUsage(category.Id) live card(s)</td>
+                                    <td>
+                                        @if (category.Archived)
+                                        {
+                                            <span class="pill off">archived</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="pill ok">active</span>
+                                        }
+                                    </td>
+                                    <td class="actions">
+                                        <button class="btn small ghost" @onclick="() => StartEditCategory(category)"
+                                                disabled="@_busy" aria-label="Edit category @category.Name">Edit</button>
+                                        @if (category.Archived)
+                                        {
+                                            <button class="btn small ghost" @onclick="() => SetCategoryArchivedAsync(category, false)"
+                                                    disabled="@_busy" aria-label="Restore category @category.Name">Restore</button>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn small ghost" @onclick="() => AskArchiveCategory(category)"
+                                                    disabled="@_busy" aria-label="Archive category @category.Name">Archive</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+
+                <div class="toolbar category-editor" style="margin-bottom:0">
+                    <div class="toolbar-group">
+                        <span class="group-label">@(_editingCategoryId.HasValue ? "Edit category" : "New category")</span>
+                        <label class="lbl" for="category-name">Name</label>
+                        <input id="category-name" @bind="_categoryName" size="20" placeholder="name"
+                               title="A non-blank category name" disabled="@_busy" />
+                        <label class="lbl" for="category-colour">Colour</label>
+                        <input id="category-colour" @bind="_categoryColour" size="9" placeholder="#8a6d3b"
+                               title="A six-digit hex colour such as #8a6d3b" disabled="@_busy" />
+                        <button class="btn small" @onclick="SaveCategoryAsync" disabled="@_busy">
+                            @(_editingCategoryId.HasValue ? "Save category" : "Add category")
+                        </button>
+                        @if (_editingCategoryId.HasValue)
+                        {
+                            <button class="btn small ghost" @onclick="CancelEditCategory" disabled="@_busy">Cancel edit</button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
 
         @if (_enginesOpen)
         {
@@ -432,48 +547,116 @@ else
             <BurnPanel BoardSlug="@_board.Slug" Columns="_columns.Select(g => g.Column).ToList()" OnChanged="ReloadAsync" />
         }
 
+        @* These controls change only this page's view. The burn panel above and the card-action model
+           continue to use the unfiltered column groups loaded for this board. *@
+        <div class="toolbar board-filter-bar" aria-label="Card view filters">
+            <div class="toolbar-group">
+                <span class="group-label">Filter cards</span>
+                <label class="lbl" for="board-card-search">Search</label>
+                <input id="board-card-search" type="search" value="@_filterSearch" @oninput="SearchCards"
+                       placeholder="title or description" title="Narrow cards by title or description"
+                       aria-label="Search cards by title or description" />
+
+                <label class="lbl" for="board-agent-filter">Agent</label>
+                <select id="board-agent-filter" value="@_filterAgent" @onchange="ChangeAgentFilterAsync"
+                        disabled="@_busy" title="Show only cards assigned to this agent"
+                        aria-label="Filter cards by agent">
+                    <option value="">All agents</option>
+                    @foreach (string agent in AgentOptions)
+                    {
+                        <option value="@agent">@agent</option>
+                    }
+                </select>
+
+                <label class="lbl" for="board-category-filter">Category</label>
+                <select id="board-category-filter" value="@_filterCategoryId" @onchange="ChangeCategoryFilterAsync"
+                        disabled="@_busy" title="Show only cards in this category"
+                        aria-label="Filter cards by category">
+                    <option value="">All categories</option>
+                    @foreach (CategoryRow category in _categories.Where(category => !category.Archived))
+                    {
+                        <option value="@category.Id">@category.Name</option>
+                    }
+                </select>
+
+                <label class="checkrow inline" title="Show only cards whose due date is before today">
+                    <input type="checkbox" checked="@_filterOverdue" @onchange="ChangeOverdueFilterAsync"
+                           disabled="@_busy" aria-label="Overdue only" /> overdue only
+                </label>
+
+                <button class="btn small ghost" @onclick="ClearFiltersAsync" disabled="@_busy"
+                        title="Clear all card view filters" aria-label="Clear card filters">Clear</button>
+            </div>
+            <span class="muted small board-filter-count" role="status" aria-live="polite">
+                showing @VisibleCardCount of @_allCards.Count cards
+            </span>
+            <span class="muted small">View filters only — cards and burn columns are not changed.</span>
+        </div>
+
         @if (_columns == null)
         {
             <p class="muted">Loading…</p>
         }
         else
         {
-            <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+            @* Kanban: ONE horizontally scrolling strip of fixed-width columns. The columns used to be
+               `flex: 1` panels inside a `flex-wrap: wrap` row, so a board of five wrapped into a ragged
+               second row and each column stretched to whatever width was left over. See .board-strip
+               and .panel.board-col in site.css — the wrap is gone and the width is fixed there, so
+               nothing here may set a flex or min-width inline again. *@
+            <div class="board-strip">
                 @foreach (ColumnGroup group in _columns)
                 {
-                    <div class="panel @(group.Column.Archived ? "muted" : "")" style="min-width:260px;flex:1">
-                        <div class="row" style="margin-bottom:8px">
-                            <input class="col-name" value="@group.Column.Name"
-                                   @onchange="e => RenameColumnAsync(group.Column, e.Value?.ToString())"
-                                   title="Rename this column (applies when you leave the field)" />
+                    List<CardLine> visibleCards = VisibleCards(group);
+                    <div class="panel board-col @(group.Column.Archived ? "muted" : "")">
+                        @* The column header: name, count and the column's own controls, together at the
+                           top of every column. The count is new — it says how much work the column holds
+                           without counting the tiles. *@
+                        <div class="col-head">
+                            <div class="col-head-line">
+                                <input class="col-name" value="@group.Column.Name"
+                                       @onchange="e => RenameColumnAsync(group.Column, e.Value?.ToString())"
+                                       title="Rename this column (applies when you leave the field)" />
+                                <span class="pill off col-count"
+                                      title="Showing @visibleCards.Count of @group.Cards.Count cards in this column">@visibleCards.Count/@group.Cards.Count @(group.Cards.Count == 1 ? "card" : "cards")</span>
+                            </div>
+
+                            @* Order · archive · delete, smallest to largest consequence. ⚠️ Delete is offered
+                               only on a column the board will actually let go of — an empty one — because the
+                               service refuses the rest; a button that can only fail is a button that teaches
+                               people the UI is broken. *@
+                            <div class="col-controls">
+                                <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
+                                        title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">Move left</button>
+                                <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
+                                        title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">Move right</button>
+                                @if (group.Column.Archived)
+                                {
+                                    <button class="btn small ghost" disabled="@_busy" title="Restore this column"
+                                            @onclick="() => SetColumnArchivedAsync(group.Column, false)">restore</button>
+                                }
+                                else
+                                {
+                                    <span class="lbl small" style="margin-left:6px">column</span>
+                                    <button class="btn small ghost" disabled="@_busy" title="Archive this column (refused while it holds cards)"
+                                            @onclick="() => SetColumnArchivedAsync(group.Column, true)">archive</button>
+                                    <button class="btn small ghost" disabled="@(_busy || group.Cards.Count > 0)"
+                                            title="@(group.Cards.Count > 0 ? "Move or delete its cards first — a column is never emptied by deleting it" : "Delete this column permanently")"
+                                            @onclick="() => AskDeleteColumn(group.Column)">delete</button>
+                                }
+                            </div>
                         </div>
 
-                        @* Order · archive · delete, smallest to largest consequence. ⚠️ Delete is offered
-                           only on a column the board will actually let go of — an empty one — because the
-                           service refuses the rest; a button that can only fail is a button that teaches
-                           people the UI is broken. *@
-                        <div class="row" style="margin:0 0 8px;gap:4px">
-                            <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
-                                    title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">◀</button>
-                            <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
-                                    title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">▶</button>
-                            @if (group.Column.Archived)
-                            {
-                                <button class="btn small ghost" disabled="@_busy" title="Restore this column"
-                                        @onclick="() => SetColumnArchivedAsync(group.Column, false)">restore</button>
-                            }
-                            else
-                            {
-                                <span class="lbl small" style="margin-left:6px">column</span>
-                                <button class="btn small ghost" disabled="@_busy" title="Archive this column (refused while it holds cards)"
-                                        @onclick="() => SetColumnArchivedAsync(group.Column, true)">archive</button>
-                                <button class="btn small ghost" disabled="@(_busy || group.Cards.Count > 0)"
-                                        title="@(group.Cards.Count > 0 ? "Move or delete its cards first — a column is never emptied by deleting it" : "Delete this column permanently")"
-                                        @onclick="() => AskDeleteColumn(group.Column)">delete</button>
-                            }
-                        </div>
-
-                        @foreach (CardLine line in group.Cards)
+                        @* Each card is its own tile, stacked with an even gap — .col-cards spaces them and
+                           .card-row in site.css draws the surface, so no hairline rows remain. *@
+                        <div class="col-cards">
+                        @if (visibleCards.Count == 0)
+                        {
+                            <p class="muted small board-filter-empty" role="status">
+                                @(group.Cards.Count == 0 ? "No cards in this column." : "No cards match the current view filters.")
+                            </p>
+                        }
+                        @foreach (CardLine line in visibleCards)
                         {
                             <div class="card-row @(line.Card.Archived ? "muted" : "")">
                                 <div class="card-line">
@@ -491,13 +674,31 @@ else
                                     }
                                 </div>
 
-                                @* Where the card will run and who it will run as — the two things the board's
-                                   own card shows as chips, so the console does not hide them. *@
+                                @* The standalone board's card face, without opening the card: when it is due,
+                                   who it runs as, its categories and tier, then a non-default engine. *@
                                 <div class="card-foot">
                                     <div class="card-chips">
+                                        @if (!string.IsNullOrWhiteSpace(line.Card.DueDate))
+                                        {
+                                            <span class="pill card-due @(IsOverdue(line.Card) ? "warn" : "")"
+                                                  title="@(IsOverdue(line.Card) ? "Overdue — due date is before today" : "Due date")">due @DueDatePrefix(line.Card.DueDate)</span>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(line.Card.AssignedAgentId))
                                         {
                                             <span class="pill off" title="Assigned agent">@line.Card.AssignedAgentId</span>
+                                        }
+                                        @foreach (CategoryRow category in CategoriesFor(line.Card.Id))
+                                        {
+                                            @if (!string.IsNullOrWhiteSpace(category.Name))
+                                            {
+                                                <span class="pill card-category" title="Category"
+                                                      style="background: @(string.IsNullOrWhiteSpace(category.Colour) ? "#8a8579" : category.Colour)">@category.Name</span>
+                                            }
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(line.Card.Tier))
+                                        {
+                                            <span class="pill card-tier @(line.Card.Tier == "design" ? "warn" : "")"
+                                                  title="Tier">@line.Card.Tier</span>
                                         }
                                         @if (!string.IsNullOrWhiteSpace(line.Card.EngineId) && line.Card.EngineId != "default")
                                         {
@@ -506,19 +707,19 @@ else
                                     </div>
 
                                     @* Two groups, right-aligned: where the card GOES, and what happens to the
-                                       card itself. They used to be one run of six glyphs, so "move right" and
-                                       "delete" sat shoulder to shoulder. *@
+                                       card itself. Every move has a word label so it cannot be confused with
+                                       the adjacent archive and delete actions. *@
                                     <div class="card-actions">
                                         <div class="group">
                                             <span class="g-label">move</span>
                                             <button class="btn small ghost" disabled="@(_busy || line.Index == 0)"
-                                                    title="Move up within this column" @onclick="() => ReorderCardAsync(group, line, -1)">▲</button>
+                                                    title="Move up within this column" @onclick="() => ReorderCardAsync(group, line, -1)">Move up</button>
                                             <button class="btn small ghost" disabled="@(_busy || line.Index >= group.Cards.Count - 1)"
-                                                    title="Move down within this column" @onclick="() => ReorderCardAsync(group, line, 1)">▼</button>
+                                                    title="Move down within this column" @onclick="() => ReorderCardAsync(group, line, 1)">Move down</button>
                                             <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
-                                                    title="Move to the previous column" @onclick="() => MoveCardAsync(line.Card, group.PreviousId)">◀</button>
+                                                    title="Move to the previous column" @onclick="() => MoveCardAsync(line.Card, group.PreviousId)">Previous column</button>
                                             <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
-                                                    title="Move to the next column" @onclick="() => MoveCardAsync(line.Card, group.NextId)">▶</button>
+                                                    title="Move to the next column" @onclick="() => MoveCardAsync(line.Card, group.NextId)">Next column</button>
                                         </div>
 
                                         @if (!line.Card.Archived)
@@ -536,12 +737,13 @@ else
                                 </div>
                             </div>
                         }
+                        </div>
 
-                        <div class="row" style="margin-top:10px">
+                        <div class="row col-add">
                             <input placeholder="new card" value="@Draft(group.Column.Id)"
                                    @onchange="e => SetDraft(group.Column.Id, e.Value?.ToString())"
                                    size="16" title="Title of a new card in this column" />
-                            <button class="btn small" @onclick="() => AddCardAsync(group.Column)" disabled="@_busy" title="Add the card">+</button>
+                            <button class="btn small" @onclick="() => AddCardAsync(group.Column)" disabled="@_busy" title="Add the card">Add card</button>
                         </div>
                     </div>
                 }
@@ -559,6 +761,22 @@ else
     private BoardRow _board;
     private long? _cardId;
     private List<ColumnGroup> _columns;
+    private List<CardRow> _allCards = new();
+    private List<CardRow> _serviceFilteredCards = new();
+    private List<CategoryRow> _categories = new();
+    private Dictionary<long, List<long>> _categoryMap = new();
+
+    // View state only. Server filters narrow the loaded set; search narrows it again in the browser.
+    private string _filterSearch = string.Empty;
+    private string _filterAgent = string.Empty;
+    private long? _filterCategoryId;
+    private bool _filterOverdue;
+    private IEnumerable<string> AgentOptions => _allCards
+        .Select(card => card.AssignedAgentId)
+        .Where(agent => !string.IsNullOrWhiteSpace(agent))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(agent => agent, StringComparer.OrdinalIgnoreCase);
+    private int VisibleCardCount => _columns?.Sum(group => VisibleCards(group).Count) ?? 0;
 
     private BoardTokenStatus _token;
     private string _tokenInput = string.Empty;
@@ -704,20 +922,41 @@ else
             using IBoardHost api = Open();
             if (api == null) return;
 
+            // Filter values belong to one board's view, never to the next board opened in this page.
+            if (_board == null || _board.Id != board.Id) ResetFilters();
+            if (_board == null || _board.Id != board.Id)
+            {
+                // Ids are only unique within the service, so another board must never inherit this editor.
+                CancelEditCategory();
+                CancelArchiveCategory();
+            }
+
             _board = board;
             _boardName = board.Name;
+            // A board switch must never leave the previous board's category names or ids on its cards.
+            _columns = null;
+            _allCards = new List<CardRow>();
+            _serviceFilteredCards = new List<CardRow>();
+            _categories = new List<CategoryRow>();
+            _categoryMap = new Dictionary<long, List<long>>();
 
             List<ColumnRow> columns = await api.ListColumnsAsync(board.Slug, _showArchived);
-            List<CardRow> cards = await api.ListCardsAsync(board.Slug, _showArchived);
+            _allCards = await api.ListCardsAsync(board.Slug, _showArchived);
+            _serviceFilteredCards = await ListServiceFilteredCardsAsync(api, board.Slug);
+            // ONE board-level read of each: card tiles only look these cached values up.
+            // The management panel needs archived rows too; card faces and the editor filter them below.
+            _categories = await api.ListCategoriesAsync(board.Slug, includeArchived: true);
+            _categoryMap = await api.CategoryMapAsync(board.Slug);
 
             // Cards are a separate read from columns — the columns payload does NOT nest them — so the
-            // groups are built here rather than assumed present in the column JSON.
+            // groups are built here rather than assumed present in the column JSON. These groups always
+            // hold every loaded card: filters only choose which of their lines the view renders.
             _columns = columns
                 .Select((column, index) => new ColumnGroup(
                     column, index,
                     index > 0 ? columns[index - 1].Id : 0,
                     index < columns.Count - 1 ? columns[index + 1].Id : 0,
-                    cards.Where(c => c.ColumnId == column.Id)
+                    _allCards.Where(c => c.ColumnId == column.Id)
                          .Select((c, i) => new CardLine(c, i)).ToList()))
                 .ToList();
         }
@@ -735,7 +974,102 @@ else
     {
         _board = null;
         _columns = null;
+        _allCards = new List<CardRow>();
+        _serviceFilteredCards = new List<CardRow>();
+        _categories = new List<CategoryRow>();
+        _categoryMap = new Dictionary<long, List<long>>();
+        ResetFilters();
+        CancelEditCategory();
+        CancelArchiveCategory();
         await LoadBoardsAsync();
+    }
+
+    // ---------------------------------------------------------------- card view filters
+
+    private bool HasServerFilters => !string.IsNullOrWhiteSpace(_filterAgent)
+                                     || _filterCategoryId.HasValue || _filterOverdue;
+
+    private async Task<List<CardRow>> ListServiceFilteredCardsAsync(IBoardHost api, string slug)
+    {
+        if (!HasServerFilters) return _allCards;
+
+        return await api.ListCardsAsync(slug, _showArchived,
+            assignedAgentId: string.IsNullOrWhiteSpace(_filterAgent) ? null : _filterAgent,
+            categoryId: _filterCategoryId,
+            overdue: _filterOverdue ? true : null);
+    }
+
+    private List<CardLine> VisibleCards(ColumnGroup group)
+    {
+        var serviceIds = new HashSet<long>(_serviceFilteredCards
+            .Where(card => card.ColumnId == group.Column.Id)
+            .Select(card => card.Id));
+
+        return group.Cards.Where(line => serviceIds.Contains(line.Card.Id) && MatchesSearch(line.Card)).ToList();
+    }
+
+    private bool MatchesSearch(CardRow card)
+    {
+        if (string.IsNullOrWhiteSpace(_filterSearch)) return true;
+
+        return (card.Title?.Contains(_filterSearch, StringComparison.OrdinalIgnoreCase) ?? false)
+               || (card.Description?.Contains(_filterSearch, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    private void SearchCards(ChangeEventArgs args) => _filterSearch = args.Value?.ToString() ?? string.Empty;
+
+    private async Task ChangeAgentFilterAsync(ChangeEventArgs args)
+    {
+        _filterAgent = args.Value?.ToString() ?? string.Empty;
+        await OpenAsync(_board);
+    }
+
+    private async Task ChangeCategoryFilterAsync(ChangeEventArgs args)
+    {
+        _filterCategoryId = long.TryParse(args.Value?.ToString(), out long id) ? id : null;
+        await OpenAsync(_board);
+    }
+
+    private async Task ChangeOverdueFilterAsync(ChangeEventArgs args)
+    {
+        _filterOverdue = args.Value is bool on && on;
+        await OpenAsync(_board);
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        ResetFilters();
+        await OpenAsync(_board);
+    }
+
+    private void ResetFilters()
+    {
+        _filterSearch = string.Empty;
+        _filterAgent = string.Empty;
+        _filterCategoryId = null;
+        _filterOverdue = false;
+    }
+
+    // ---------------------------------------------------------------- card-face lookups
+
+    /// <summary>Only the date prefix is compared, ordinal and timezone-free, as on the standalone board.</summary>
+    private static string DueDatePrefix(string dueDate) =>
+        dueDate != null && dueDate.Length >= 10 ? dueDate.Substring(0, 10) : dueDate;
+
+    private static bool IsOverdue(CardRow card) =>
+        !card.Archived
+        && !string.IsNullOrWhiteSpace(card.DueDate)
+        && string.CompareOrdinal(DueDatePrefix(card.DueDate),
+                                 DateTime.UtcNow.ToString("yyyy-MM-dd")) < 0;
+
+    /// <summary>Map ids with no category, and categories with no name, produce no chip at all.</summary>
+    private IEnumerable<CategoryRow> CategoriesFor(long cardId)
+    {
+        if (_categoryMap == null || !_categoryMap.TryGetValue(cardId, out List<long> ids) || ids == null)
+            return Enumerable.Empty<CategoryRow>();
+
+        return ids.Select(id => _categories?.FirstOrDefault(category => category.Id == id && !category.Archived))
+                  .Where(category => category != null);
     }
 
     // ---------------------------------------------------------------- boards
@@ -860,6 +1194,159 @@ else
         // page that keeps rendering it is a page that lies.
         if (pending.Kind == "board") await BackToBoards();
         else await OpenAsync(_board);
+    }
+
+    // ---------------------------------------------------------------- categories
+
+    private static readonly Regex HexColour = new("^#[0-9a-fA-F]{6}$", RegexOptions.CultureInvariant);
+    private bool _categoriesOpen;
+    private long? _editingCategoryId;
+    private string _categoryName = string.Empty;
+    private string _categoryColour = "#8a6d3b";
+    private string _categoryError;
+    private CategoryRow _pendingCategoryArchive;
+
+    private void ToggleCategories()
+    {
+        _categoriesOpen = !_categoriesOpen;
+        _categoryError = null;
+
+        if (!_categoriesOpen)
+        {
+            CancelEditCategory();
+            CancelArchiveCategory();
+        }
+    }
+
+    /// <summary>Only validated hex reaches an inline style; older service rows fall back to the board grey.</summary>
+    private static string CategoryColour(CategoryRow category) =>
+        IsValidHexColour(category.Colour) ? category.Colour.Trim() : "#8a8579";
+
+    private static bool IsValidHexColour(string colour) =>
+        !string.IsNullOrWhiteSpace(colour) && HexColour.IsMatch(colour.Trim());
+
+    private int CategoryUsage(long categoryId) =>
+        _allCards.Count(card => !card.Archived
+            && _categoryMap.TryGetValue(card.Id, out List<long> ids)
+            && ids != null && ids.Contains(categoryId));
+
+    private void StartEditCategory(CategoryRow category)
+    {
+        _editingCategoryId = category.Id;
+        _categoryName = category.Name;
+        _categoryColour = CategoryColour(category);
+        _categoryError = null;
+        _pendingCategoryArchive = null;
+    }
+
+    private void CancelEditCategory()
+    {
+        _editingCategoryId = null;
+        _categoryName = string.Empty;
+        _categoryColour = "#8a6d3b";
+        _categoryError = null;
+    }
+
+    private string ValidateCategory()
+    {
+        if (string.IsNullOrWhiteSpace(_categoryName))
+            return "A category needs a non-blank name.";
+
+        if (!IsValidHexColour(_categoryColour))
+            return "The colour must be a six-digit hex value, for example #8a6d3b.";
+
+        return null;
+    }
+
+    private async Task SaveCategoryAsync()
+    {
+        _categoryError = ValidateCategory();
+        if (_categoryError != null || _board == null) return;
+
+        string name = _categoryName.Trim();
+        string colour = _categoryColour.Trim();
+        CategoryRow editing = _editingCategoryId.HasValue
+            ? _categories.FirstOrDefault(category => category.Id == _editingCategoryId.Value)
+            : null;
+
+        if (_editingCategoryId.HasValue && editing == null)
+        {
+            _categoryError = "That category is no longer on this board. Refresh and try again.";
+            return;
+        }
+
+        bool updated = editing != null;
+        bool saved = await RunCategoryAsync(updated ? "Save category" : "Add category", api => updated
+            ? api.UpdateCategoryAsync(editing, name, colour)
+            : api.CreateCategoryAsync(_board.Slug, name, colour));
+
+        if (!saved) return;
+
+        CancelEditCategory();
+        await OpenAsync(_board);
+    }
+
+    private void AskArchiveCategory(CategoryRow category)
+    {
+        _pendingCategoryArchive = category;
+        _categoryError = null;
+    }
+
+    private void CancelArchiveCategory() => _pendingCategoryArchive = null;
+
+    private async Task ConfirmArchiveCategoryAsync()
+    {
+        if (_pendingCategoryArchive != null)
+            await SetCategoryArchivedAsync(_pendingCategoryArchive, true);
+    }
+
+    private async Task SetCategoryArchivedAsync(CategoryRow category, bool archive)
+    {
+        // Every archive path passes through the visible confirmation; restore is immediately reversible.
+        if (archive && _pendingCategoryArchive?.Id != category.Id)
+        {
+            AskArchiveCategory(category);
+            return;
+        }
+
+        bool saved = await RunCategoryAsync(archive ? "Archive category" : "Restore category",
+            api => api.SetCategoryArchivedAsync(category, archive));
+
+        // A refusal leaves the confirmation and its service sentence visible so the person can act on it.
+        if (!saved) return;
+
+        _pendingCategoryArchive = null;
+        if (_editingCategoryId == category.Id) CancelEditCategory();
+        if (_filterCategoryId == category.Id) _filterCategoryId = null;
+        await OpenAsync(_board);
+    }
+
+    /// <summary>Category failures belong to this panel; in particular, keep the service's in-use refusal intact.</summary>
+    private async Task<bool> RunCategoryAsync(string what, Func<IBoardHost, Task> action)
+    {
+        _busy = true;
+        _categoryError = null;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return false;
+
+            await action(api);
+            _message = $"{what}: done.";
+            return true;
+        }
+        catch (Exception exc)
+        {
+            _categoryError = $"{what} failed: {Short(exc)}";
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     // ---------------------------------------------------------------- engines

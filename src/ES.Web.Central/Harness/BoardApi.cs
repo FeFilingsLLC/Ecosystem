@@ -130,10 +130,20 @@ namespace ES.Web.Central.Harness
 
         // ---------------------------------------------------------------- cards
 
-        public async Task<List<CardRow>> ListCardsAsync(string slug, bool includeArchived = false)
+        public async Task<List<CardRow>> ListCardsAsync(string slug, bool includeArchived = false,
+                                                        long? columnId = null, string assignedAgentId = null,
+                                                        long? categoryId = null, bool? overdue = null)
         {
+            // Unset filters stay out of the query string, so existing callers retain the old request.
+            var query = new List<string> { $"includeArchived={(includeArchived ? "true" : "false")}" };
+            if (columnId.HasValue) query.Add($"columnId={columnId.Value}");
+            if (!string.IsNullOrWhiteSpace(assignedAgentId))
+                query.Add($"assignedAgentId={Uri.EscapeDataString(assignedAgentId)}");
+            if (categoryId.HasValue) query.Add($"categoryId={categoryId.Value}");
+            if (overdue.HasValue) query.Add($"overdue={(overdue.Value ? "true" : "false")}");
+
             JsonElement root = await _endpoint.GetAsync(
-                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/cards?includeArchived={(includeArchived ? "true" : "false")}");
+                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/cards?{string.Join("&", query)}");
             return Items(root).Select(Card).ToList();
         }
 
@@ -153,15 +163,27 @@ namespace ES.Web.Central.Harness
             return map;
         }
 
-        public async Task<List<CategoryRow>> ListCategoriesAsync(string slug)
+        public async Task<List<CategoryRow>> ListCategoriesAsync(string slug, bool includeArchived = false)
         {
             JsonElement root = await _endpoint.GetAsync(
-                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/categories?includeArchived=false");
+                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/categories?includeArchived={(includeArchived ? "true" : "false")}");
 
-            return Items(root)
-                .Select(c => new CategoryRow(Long(c, "id"), Text(c, "name") ?? "(unnamed)", Text(c, "colour")))
-                .ToList();
+            return Items(root).Select(Category).ToList();
         }
+
+        public async Task<CategoryRow> CreateCategoryAsync(string slug, string name, string colour) =>
+            Category(await _endpoint.SendJsonAsync(HttpMethod.Post,
+                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/categories",
+                new { name, colour = colour ?? string.Empty }, Guard(null)));
+
+        public async Task UpdateCategoryAsync(CategoryRow category, string name, string colour) =>
+            await _endpoint.SendJsonAsync(HttpMethod.Patch, $"/api/v1/categories/{category.Id}",
+                new { name, colour = colour ?? string.Empty }, Guard(category.Version));
+
+        public async Task SetCategoryArchivedAsync(CategoryRow category, bool archived) =>
+            await _endpoint.SendJsonAsync(HttpMethod.Post,
+                $"/api/v1/categories/{category.Id}/{(archived ? "archive" : "restore")}", new { },
+                Guard(category.Version));
 
         public async Task<CardRow> CreateCardAsync(string slug, long columnId, string title, string description,
                                                   string dueDate, string engineId, string agentId, string tier,
@@ -529,6 +551,10 @@ namespace ES.Web.Central.Harness
 
         private static ColumnRow Column(JsonElement e) =>
             new(Long(e, "id"), Long(e, "boardId"), Text(e, "name") ?? "(unnamed)", Long(e, "position"),
+                (int)Long(e, "version"), Text(e, "archivedAt") != null);
+
+        private static CategoryRow Category(JsonElement e) =>
+            new(Long(e, "id"), Text(e, "name") ?? "(unnamed)", Text(e, "colour") ?? string.Empty,
                 (int)Long(e, "version"), Text(e, "archivedAt") != null);
 
         private static CardRow Card(JsonElement e) =>

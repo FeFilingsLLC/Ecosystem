@@ -200,6 +200,12 @@ html { scrollbar-gutter: stable; }
     overflow-x: auto;
 }
 
+/* The ONE page that has to be wider than this cap is the board: a kanban strip of 320px columns
+   (5 × 320 + 4 × 16 = 1664px) cannot fit 1200px. The lift is scoped to a page that actually holds a
+   .board-strip, so every other page keeps its 1200px cap — and a browser without :has() simply keeps
+   the cap and scrolls the strip inside it, which is the same behaviour as before. */
+.content:has(.board-strip) { max-width: none; }
+
 /* Hidden navigation: the page gets the full width, and one small button brings it back. */
 .layout.nav-hidden .sidebar { display: none; }
 .layout.nav-hidden .content { max-width: none; }
@@ -300,12 +306,101 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
 
 .checkrow.inline { display: inline-flex; align-items: center; gap: 6px; }
 
+/* ---- the board: a kanban strip of columns, and a tile per card --------------------------------------
+   The board used to be a `display:flex; flex-wrap: wrap` row of panels with `flex: 1`, so five columns
+   wrapped into a ragged second row and each one stretched to whatever width was left. Now the strip
+   never wraps and each column is a fixed 320px: 5 × 320 + 4 × 16 = 1664px, which is why the strip
+   scrolls sideways instead of reflowing. ⚠️ A column must never be given `flex: 1` again. */
+.board-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 16px;
+    overflow-x: auto;
+    /* Room for the horizontal scrollbar so it does not sit on the last card tile. */
+    padding-bottom: 6px;
+}
+
+.panel.board-col {
+    flex: 0 0 320px;
+    width: 320px;
+    min-width: 320px;
+    max-width: 320px;
+    margin: 0;
+}
+
+/* The column header: name and count on one line, the column's controls under them — the same shape at
+   the top of every column, so "where am I, how much is here, how do I reorder it" is one glance. */
+.col-head { margin-bottom: 10px; }
+
+.col-head-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.col-head-line .col-name { flex: 1 1 auto; min-width: 0; }
+
+.col-count { flex: none; white-space: nowrap; }
+
+.col-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+/* Cards stack as tiles with an even gap between them, not as hairline-separated rows. */
+.col-cards { display: flex; flex-direction: column; gap: 8px; }
+
+/* Search and server-backed card filters are view state, not another board-action group. */
+.board-filter-bar { align-items: center; }
+.board-filter-bar .toolbar-group { flex-wrap: wrap; }
+.board-filter-bar input[type="search"] { min-width: 14rem; }
+.board-filter-count { white-space: nowrap; font-weight: 600; }
+.board-filter-empty { margin: 4px 0; padding: 10px; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
+
+.col-add { margin: 10px 0 0; gap: 6px; flex-wrap: nowrap; }
+.col-add input { flex: 1 1 auto; min-width: 0; }
+
 /* ---- a card inside a column ------------------------------------------------------------------------
-   Title on its own line, then a footer: chips on the left, actions on the right. The actions are two
-   groups — move (where the card goes) and card (archive/delete) — separated by a rule rather than a box,
-   because a bordered box per card on a column of twelve is noise. Buttons are a fixed minimum width so
-   the rows line up down the column instead of stepping in and out with the glyph's width. */
-.card-row { border-top: 1px solid var(--border); padding: 8px 0; }
+   Each card is its own TILE — bordered, rounded and on its own surface — because a column of twelve
+   flat rows with a 1px hairline between them reads as one long list, not as twelve work items. Inside
+   the tile: the title on its own line, then a footer with chips on the left and actions on the right.
+   The actions are two groups — move (where the card goes) and card (archive/delete) — separated by a
+   rule rather than a second box. Every control has a readable text label, including the move actions;
+   the groups wrap within the fixed-width column rather than relying on narrow glyph-only buttons. */
+.card-row {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 10px 9px;
+    background-color: var(--panel-2);
+    /* A tile must not be pushed wider than its 320px column by a long title. */
+    min-width: 0;
+}
+
+.card-row:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+
+/* The whole tile shows that focus has landed in it, and the title button itself carries the visible
+   ring — an outline, not a colour change, because a colour change alone is invisible to anyone who
+   cannot compare two shades. */
+.card-row:focus-within { border-color: var(--accent); }
+
+.card-row .card-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+}
+
+/* A long title wraps inside the 320px tile instead of clipping or widening the column. `.card-link`
+   has `white-space: normal` already; the tile narrows the line, so break-anywhere is what keeps a
+   single 60-character word (a path, a slug) inside the tile. */
+.card-row .card-link {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
 
 .card-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 
@@ -316,14 +411,52 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
 
 .card-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+/* Card-face metadata follows the standalone board: a due date turns warning-coloured only when it is
+   overdue, and design is the loud tier. Both use the theme's warning tokens, including its pale themes. */
+.card-chips .card-due,
+.card-chips .card-tier {
+    font-size: 11px;
+    letter-spacing: .04em;
+    white-space: nowrap;
+}
+
+.card-chips .card-tier { text-transform: uppercase; letter-spacing: .1em; }
+
+/* A category keeps its own colour in every theme. White text needs a dark enough colour: the standalone
+   board uses white-on-colour too, and #8a8579 is the fallback when the category has no colour. */
+.card-chips .card-category {
+    color: #ffffff;
+    border-color: transparent;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, .35);
+    overflow-wrap: anywhere;
+}
+
+/* Category management uses the same colour as the card chip, with the hex written beside the swatch so
+   the value does not depend on colour perception. The editor wraps instead of widening the board. */
+.category-swatch {
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    margin-right: 6px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    vertical-align: -2px;
+}
+.category-editor .toolbar-group { flex-wrap: wrap; }
+.category-archive-confirm {
+    margin: 0 0 10px;
+    border-color: var(--warn-line);
+    background-color: var(--warn-soft);
+}
+
 .card-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 
 .card-actions .group {
     display: flex; align-items: center; gap: 2px;
     padding-left: 8px; border-left: 1px solid var(--border);
-    /* A group wraps as a UNIT: a label left behind on the line above its own buttons is worse than
-       the group moving down a line. */
-    flex-wrap: nowrap; white-space: nowrap;
+    /* Labelled move buttons need more room than glyphs did. Keep each label intact, but let the
+       group wrap inside the fixed-width column instead of overflowing it. */
+    flex-wrap: wrap;
 }
 
 .card-actions .group:first-child { border-left: 0; padding-left: 0; }
@@ -332,7 +465,7 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
     font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 3px;
 }
 
-.card-actions .btn { min-width: 24px; padding: 2px 5px; line-height: 1.1; font-size: 12px; }
+.card-actions .btn { padding: 2px 5px; line-height: 1.1; font-size: 12px; white-space: nowrap; }
 
 
 
@@ -388,6 +521,8 @@ textarea.prompt-input {
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 /* Both are a flat fill by design, so their shorthand resetting background-image is the intent. */
 .btn.ghost { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+/* The editor's main write is visually primary; archive and permanent delete stay secondary. */
+.btn.primary { background: var(--accent); color: var(--btn-text); }
 .btn.danger { background: linear-gradient(180deg, #e5484d, #c93a3f); }
 .btn.small { padding: 5px 9px; font-size: 12.5px; }
 
@@ -2371,6 +2506,11 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
 
 .danger-strip .group-label { color: var(--bad, #b3261e); }
 .danger-strip p { margin: 6px 0 8px; }
+
+/* Card detail keeps its title, immediate column move and isolated permanent delete legible together. */
+.card-detail-title { margin: 8px 0 0; overflow-wrap: anywhere; }
+.card-detail-column, .card-detail-actions, .card-detail-delete .row { flex-wrap: wrap; }
+.card-detail-delete { margin-bottom: 12px; }
 
 /* ⚠️ .btn.danger ALREADY EXISTS higher up as a red FILL (line ~324) — so this block must not set a red
    text colour on it, which painted red on red and left the label unreadable. The fill keeps its own white
