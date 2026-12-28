@@ -431,6 +431,24 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
     overflow-wrap: anywhere;
 }
 
+/* Category management uses the same colour as the card chip, with the hex written beside the swatch so
+   the value does not depend on colour perception. The editor wraps instead of widening the board. */
+.category-swatch {
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    margin-right: 6px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    vertical-align: -2px;
+}
+.category-editor .toolbar-group { flex-wrap: wrap; }
+.category-archive-confirm {
+    margin: 0 0 10px;
+    border-color: var(--warn-line);
+    background-color: var(--warn-soft);
+}
+
 .card-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 
 .card-actions .group {

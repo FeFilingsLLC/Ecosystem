@@ -44,7 +44,10 @@ namespace ES.Central.Ui
                                            long? columnId = null, string assignedAgentId = null,
                                            long? categoryId = null, bool? overdue = null);
         Task<Dictionary<long, List<long>>> CategoryMapAsync(string slug);
-        Task<List<CategoryRow>> ListCategoriesAsync(string slug);
+        Task<List<CategoryRow>> ListCategoriesAsync(string slug, bool includeArchived = false);
+        Task<CategoryRow> CreateCategoryAsync(string slug, string name, string colour);
+        Task UpdateCategoryAsync(CategoryRow category, string name, string colour);
+        Task SetCategoryArchivedAsync(CategoryRow category, bool archived);
         Task<CardRow> CreateCardAsync(string slug, long columnId, string title, string description,
                                       string dueDate, string engineId, string agentId, string tier,
                                       IEnumerable<long> categoryIds);

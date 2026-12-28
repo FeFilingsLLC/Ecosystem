@@ -53,7 +53,7 @@ public sealed class BoardCardFaceTests
 
         Assert.Contains("@foreach (CategoryRow category in CategoriesFor(line.Card.Id))", razor, StringComparison.Ordinal);
         Assert.Contains("_categoryMap.TryGetValue(cardId, out List<long> ids)", lookup, StringComparison.Ordinal);
-        Assert.Contains("_categories?.FirstOrDefault(category => category.Id == id)", lookup, StringComparison.Ordinal);
+        Assert.Contains("_categories?.FirstOrDefault(category => category.Id == id && !category.Archived)", lookup, StringComparison.Ordinal);
         Assert.Contains(".Where(category => category != null)", lookup, StringComparison.Ordinal);
         Assert.Contains("@if (!string.IsNullOrWhiteSpace(category.Name))", razor, StringComparison.Ordinal);
         Assert.Contains("string.IsNullOrWhiteSpace(category.Colour) ? \"#8a8579\" : category.Colour",
@@ -88,7 +88,7 @@ public sealed class BoardCardFaceTests
 
         Assert.Equal(1, Occurrences(razor, "api.ListCategoriesAsync("));
         Assert.Equal(1, Occurrences(razor, "api.CategoryMapAsync("));
-        Assert.Contains("_categories = await api.ListCategoriesAsync(board.Slug);", load, StringComparison.Ordinal);
+        Assert.Contains("_categories = await api.ListCategoriesAsync(board.Slug, includeArchived: true);", load, StringComparison.Ordinal);
         Assert.Contains("_categoryMap = await api.CategoryMapAsync(board.Slug);", load, StringComparison.Ordinal);
         Assert.DoesNotContain("ListCategoriesAsync", tiles, StringComparison.Ordinal);
         Assert.DoesNotContain("CategoryMapAsync", tiles, StringComparison.Ordinal);
