@@ -55,7 +55,14 @@ class BoardCliTests(unittest.TestCase):
                 raise payload
             return FakeResponse(payload)
 
-        self.responses = {}
+        # Listing metadata is optional; older listing tests need not stub routes they do not assert.
+        self.responses = {
+            "/engines": [{"id": "default", "isDefault": True}],
+            "/boards/Ecosystem/categories?includeArchived=true": [],
+            "/boards/Ecosystem/card-categories": {},
+            "/boards/Aquarium/categories?includeArchived=true": [],
+            "/boards/Aquarium/card-categories": {},
+        }
         self.urlopen = patch("urllib.request.urlopen", side_effect=fake_urlopen)
         self.urlopen.start()
         self.addCleanup(self.urlopen.stop)
@@ -77,7 +84,7 @@ class BoardCliTests(unittest.TestCase):
         self.responses.update({
             "/boards": [{"slug": "Ecosystem", "archivedAt": None}],
             "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO", "position": 0}],
-            "/boards/Ecosystem/cards": [],
+            "/boards/Ecosystem/cards?includeArchived=false": [],
         })
         stdout = io.StringIO()
         with (
@@ -105,7 +112,7 @@ class BoardCliTests(unittest.TestCase):
                 {"slug": "Ecosystem", "archivedAt": None},
             ],
             "/boards/Ecosystem/columns": [],
-            "/boards/Ecosystem/cards": [],
+            "/boards/Ecosystem/cards?includeArchived=false": [],
         })
         stdout = io.StringIO()
         with (
@@ -139,7 +146,7 @@ class BoardCliTests(unittest.TestCase):
     def test_explicit_slug_is_untouched_without_a_board_listing(self):
         self.responses.update({
             "/boards/Aquarium/columns": [],
-            "/boards/Aquarium/cards": [],
+            "/boards/Aquarium/cards?includeArchived=false": [],
         })
         stdout = io.StringIO()
         with (
@@ -219,6 +226,202 @@ class BoardCliTests(unittest.TestCase):
         ):
             self.board.main()
         return stdout.getvalue()
+
+    def run_board(self, cards, include_all=False, extra_argv=(), engines=None,
+                  categories=None, category_map=None):
+        """Stub a board listing, retaining the old URL so regressions fail on their assertions."""
+        query = "true" if include_all else "false"
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO", "position": 0}],
+            "/boards/Ecosystem/cards": cards,
+            "/boards/Ecosystem/cards?includeArchived=" + query: cards,
+            "/engines": engines if engines is not None else [{"id": "default", "isDefault": True}],
+            "/boards/Ecosystem/categories?includeArchived=true": categories or [],
+            "/boards/Ecosystem/card-categories": category_map or {},
+        })
+        argv = ["board", "Ecosystem", *extra_argv]
+        if include_all:
+            argv.append("--all")
+        return self.run_success(argv)
+
+    def test_board_lists_tier_and_dash_for_missing_tier(self):
+        stdout = self.run_board([
+            {"id": 1, "columnId": 4, "title": "Mechanical work", "tier": "mechanical"},
+            {"id": 2, "columnId": 4, "title": "Unlabelled work", "tier": None},
+        ])
+
+        self.assertRegex(stdout, r"#1\s+\(unassigned\)\s+mechanical\s+Mechanical work")
+        self.assertRegex(stdout, r"#2\s+\(unassigned\)\s+-\s+Unlabelled work")
+
+    def test_board_prints_only_non_default_engine_ids(self):
+        stdout = self.run_board([
+            {"id": 1, "columnId": 4, "title": "Default engine", "engineId": "default"},
+            {"id": 2, "columnId": 4, "title": "Remote engine", "engineId": "engine-west"},
+            {"id": 3, "columnId": 4, "title": "Blank engine", "engineId": ""},
+        ])
+
+        default_line = next(line for line in stdout.splitlines() if "Default engine" in line)
+        remote_line = next(line for line in stdout.splitlines() if "Remote engine" in line)
+        blank_line = next(line for line in stdout.splitlines() if "Blank engine" in line)
+        self.assertNotIn("default", default_line.split("Default engine")[0])
+        self.assertIn("engine-west", remote_line)
+        self.assertNotIn("engine-west", default_line)
+        self.assertNotIn("engine-west", blank_line)
+
+    def test_board_uses_the_default_engine_reported_by_the_service(self):
+        stdout = self.run_board([
+            {"id": 1, "columnId": 4, "title": "Service default", "engineId": "service-default"},
+            {"id": 2, "columnId": 4, "title": "Literal default", "engineId": "default"},
+        ], engines=[{"id": "service-default", "isDefault": True}])
+
+        service_line = next(line for line in stdout.splitlines() if "Service default" in line)
+        literal_line = next(line for line in stdout.splitlines() if "Literal default" in line)
+        self.assertNotIn("service-default", service_line.split("Service default")[0])
+        self.assertIn("default", literal_line.split("Literal default")[0])
+
+    def test_board_falls_back_to_literal_default_when_engines_fail(self):
+        stdout = self.run_board([
+            {"id": 1, "columnId": 4, "title": "Default engine", "engineId": "default"},
+            {"id": 2, "columnId": 4, "title": "Other engine", "engineId": "other"},
+        ], engines=urllib.error.URLError("engines unavailable"))
+
+        default_line = next(line for line in stdout.splitlines() if "Default engine" in line)
+        other_line = next(line for line in stdout.splitlines() if "Other engine" in line)
+        self.assertNotIn("default", default_line.split("Default engine")[0])
+        self.assertIn("other", other_line)
+
+    def test_board_resolves_category_ids_to_names_once_per_listing(self):
+        cards = [
+            {"id": 1, "columnId": 4, "title": "Categorised"},
+            {"id": 2, "columnId": 4, "title": "Unknown category"},
+        ]
+        query = "/boards/Ecosystem/cards?includeArchived=false"
+        stdout = self.run_board(
+            cards,
+            categories=[
+                {"id": 901, "name": "Needs review"},
+                {"id": 902, "name": "Archived label", "archivedAt": "2026-01-01T00:00:00Z"},
+            ],
+            category_map={"1": [901, 902], "2": [404]},
+        )
+
+        self.assertIn("Needs review, Archived label", stdout)
+        self.assertNotIn("901", stdout)
+        self.assertNotIn("902", stdout)
+        self.assertNotIn("404", stdout)
+        self.assertNotIn("categoryIds", stdout)
+        for path in ("/engines", "/boards/Ecosystem/categories?includeArchived=true",
+                     "/boards/Ecosystem/card-categories", query):
+            self.assertEqual(self.paths.count(TEST_BOARD_URL + path), 1, path)
+
+    def test_board_prints_a_title_longer_than_100_characters_in_full(self):
+        title = ("This title deliberately continues well beyond the old one hundred character limit "
+                 "so the complete ending must remain visible") + " WITHOUT CLIPPING"
+        self.assertGreater(len(title), 100)
+
+        stdout = self.run_board([{"id": 52, "columnId": 4, "title": title}])
+
+        self.assertIn(title, stdout)
+
+    def test_board_all_fetches_and_marks_archived_cards(self):
+        active = {"id": 1, "columnId": 4, "title": "Active card", "archivedAt": None}
+        archived = {"id": 56, "columnId": 4, "title": "Archived card",
+                    "archivedAt": "2026-01-01T00:00:00Z"}
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO", "position": 0}],
+            "/boards/Ecosystem/cards?includeArchived=false": [active],
+            "/boards/Ecosystem/cards?includeArchived=true": [active, archived],
+            "/engines": [{"id": "default", "isDefault": True}],
+            "/boards/Ecosystem/categories?includeArchived=true": [],
+            "/boards/Ecosystem/card-categories": {},
+        })
+
+        ordinary = self.run_success(["board", "Ecosystem"])
+        self.assertIn("Active card", ordinary)
+        self.assertNotIn("Archived card", ordinary)
+        self.assertIn(TEST_BOARD_URL + "/boards/Ecosystem/cards?includeArchived=false", self.paths)
+        self.paths.clear()
+
+        everything = self.run_success(["board", "Ecosystem", "--all"])
+        self.assertIn("board 'Ecosystem': 1 column(s), 2 card(s)", everything)
+        self.assertIn("[4] TODO (2 cards)", everything)
+        archived_line = next(line for line in everything.splitlines() if "Archived card" in line)
+        self.assertTrue(archived_line.endswith("(archived)"), archived_line)
+        self.assertIn(TEST_BOARD_URL + "/boards/Ecosystem/cards?includeArchived=true", self.paths)
+        self.assertNotIn(TEST_BOARD_URL + "/boards/Ecosystem/cards?includeArchived=false", self.paths)
+
+    def test_board_json_all_contains_the_archived_inclusive_fetch(self):
+        active = {"id": 1, "columnId": 4, "title": "Active card"}
+        archived = {"id": 78, "columnId": 4, "title": "Archived card",
+                    "archivedAt": "2026-01-01T00:00:00Z"}
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO", "position": 0}],
+            "/boards/Ecosystem/cards?includeArchived=false": [active],
+            "/boards/Ecosystem/cards?includeArchived=true": [active, archived],
+        })
+
+        ordinary = json.loads(self.run_success(["board", "Ecosystem", "--json"]))
+        everything = json.loads(self.run_success(["board", "Ecosystem", "--all", "--json"]))
+
+        self.assertEqual([card["id"] for card in ordinary["cards"]], [1])
+        self.assertEqual([card["id"] for card in everything["cards"]], [1, 78])
+        self.assertIn(TEST_BOARD_URL + "/boards/Ecosystem/cards?includeArchived=false", self.paths)
+        self.assertIn(TEST_BOARD_URL + "/boards/Ecosystem/cards?includeArchived=true", self.paths)
+        self.assertNotIn(TEST_BOARD_URL + "/engines", self.paths)
+
+    def test_board_optional_lookup_failures_still_produce_a_listing(self):
+        not_found = urllib.error.HTTPError(
+            TEST_BOARD_URL + "/optional", 404, "not found", {}, io.BytesIO(b"missing"))
+        cases = (
+            ("http 404", not_found),
+            ("connection", urllib.error.URLError("connection refused")),
+            ("unexpected shape", {"unexpected": "shape"}),
+        )
+        for name, failure in cases:
+            with self.subTest(name=name):
+                self.responses.update({
+                    "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO", "position": 0}],
+                    "/boards/Ecosystem/cards?includeArchived=false": [
+                        {"id": 1, "columnId": 4, "title": "Still listed", "engineId": "default"},
+                    ],
+                    "/engines": failure,
+                    "/boards/Ecosystem/categories?includeArchived=true": failure,
+                    "/boards/Ecosystem/card-categories": failure,
+                })
+                self.paths.clear()
+
+                stdout = self.run_success(["board", "Ecosystem"])
+
+                self.assertIn("board 'Ecosystem': 1 column(s), 1 card(s)", stdout)
+                self.assertIn("Still listed", stdout)
+
+    def test_board_cards_failure_keeps_the_existing_error_behaviour(self):
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO", "position": 0}],
+            "/boards/Ecosystem/cards?includeArchived=false": urllib.error.URLError("cards unavailable"),
+        })
+
+        stdout, stderr = self.run_cli("board", "Ecosystem")
+
+        self.assertEqual(stdout, "")
+        self.assertIn("cannot reach the board", stderr)
+        self.assertIn("BOARD_URL=http://esprojects:59796/api/v1", stderr)
+        self.assertNotIn(TEST_BOARD_URL + "/engines", self.paths)
+
+    def test_board_without_categories_keeps_a_readable_listing(self):
+        stdout = self.run_board([
+            {"id": 1, "columnId": 4, "title": "Plain title", "tier": "standard"},
+            {"id": 2, "columnId": 4, "title": "Another plain title", "tier": None},
+        ])
+
+        self.assertIn("board 'Ecosystem': 1 column(s), 2 card(s)", stdout)
+        self.assertIn("Plain title", stdout)
+        self.assertIn("Another plain title", stdout)
+        self.assertNotIn("category", stdout.lower())
+        card_lines = [line for line in stdout.splitlines() if line.lstrip().startswith("#")]
+        self.assertEqual(len(card_lines), 2)
+        self.assertEqual(len({line.index("Plain title") if "Plain title" in line
+                              else line.index("Another plain title") for line in card_lines}), 1)
 
     def request_body(self, method):
         request = next(request for request in self.requests if request.get_method() == method)
