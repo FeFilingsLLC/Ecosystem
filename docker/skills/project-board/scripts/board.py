@@ -13,7 +13,7 @@ instead of numbered, and every refusal says what to do next rather than printing
   board.py columns [--board SLUG]
   board.py cards [--board SLUG] [--column NAME] [--assignee AGENT] [--overdue]
   board.py card ID [--events N]
-  board.py create --board SLUG --column NAME --title TITLE [--description TEXT] [--assignee AGENT]
+  board.py create [--board SLUG] --column NAME --title TITLE [--description TEXT] [--assignee AGENT]
   board.py edit ID [--title TITLE] [--description TEXT | --description-file FILE] [--due DATE]
                    [--assignee AGENT]
   board.py move ID COLUMN [--position N]
@@ -28,8 +28,11 @@ instead of numbered, and every refusal says what to do next rather than printing
                                           PERMANENT; refused while the column holds cards
   board.py agents
 
+With no SLUG/--board, exactly one non-archived board is used; if there are several, name one.
+
 Environment:
-  BOARD_URL         default http://127.0.0.1:59796/api/v1
+  BOARD_URL         default http://127.0.0.1:59796/api/v1; in an agent container set
+                    http://esprojects:59796/api/v1 (docker-compose.yml sets this for the engine)
   BOARD_TOKEN_FILE  default /rt/appData/projects/token
   BOARD_ACTOR       names you in every card's history (default: ES_AGENT_ID, which the
                     engine sets to the agent's id; else software-1)
@@ -114,9 +117,12 @@ def _call_raw(method, path, body=None, headers=None):
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "replace")
         status = exc.code
-    except urllib.error.URLError as exc:
-        raise BoardError("cannot reach the board at %s (%s). Is the esprojects service running?"
-                         % (BASE, exc.reason))
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        raise BoardError(
+            "cannot reach the board at %s (%s); inside an agent container the board is another "
+            "container, so set BOARD_URL=http://esprojects:59796/api/v1 (docker/docker-compose.yml "
+            "sets exactly that for the engine service)." % (BASE, reason))
     if not raw.strip():
         return status, None
     try:
@@ -130,6 +136,30 @@ def _call(method, path, body=None, headers=None):
     if status >= 400:
         raise BoardError(_advice(status, method, path, data if isinstance(data, str) else json.dumps(data)))
     return data
+
+
+def _resolve_board(slug):
+    """Use an explicit slug unchanged, or choose the only active board on the service."""
+    if slug:
+        return slug
+
+    data = _call("GET", "/boards")
+    if not isinstance(data, list):
+        raise BoardError("unexpected boards response (%s); expected a list" % type(data).__name__)
+    # archivedAt is the API's field; archived also covers older board payloads.
+    active = [board for board in data
+              if isinstance(board, dict) and not board.get("archivedAt") and not board.get("archived")]
+    slugs = [board.get("slug") for board in active]
+    if any(not isinstance(board_slug, str) or not board_slug for board_slug in slugs):
+        raise BoardError("the boards response contained a board without a slug; cannot choose a default")
+
+    if len(slugs) == 1:
+        return slugs[0]
+    if not slugs:
+        raise BoardError("this stack has no non-archived boards. Create one: "
+                         "board.py new <slug> --columns \"TODO,Completed,Blocked\"")
+    raise BoardError("this stack has %d boards: %s. Name one: board.py board <slug>"
+                     % (len(slugs), ", ".join(slugs)))
 
 
 def _columns(board):
@@ -269,11 +299,12 @@ def cmd_boards(args):
         print(json.dumps(data, indent=2))
         return
     if not data:
-        print("no boards yet. Create one: board.py new main --columns \"Todo,Doing,Blocked,Done\"")
+        print("no boards yet. Create one: board.py new <slug> --columns \"TODO,Completed,Blocked\"")
         return
     for board in data:
+        archived = board.get("archivedAt") or board.get("archived")
         print("%-4s | %-20s | %s%s" % (board.get("id"), board.get("slug"), board.get("name"),
-                                       "  (archived)" if board.get("archived") else ""))
+                                       "  (archived)" if archived else ""))
 
 
 def cmd_new(args):
@@ -569,10 +600,13 @@ def _apply_ops(ops, board, dry_run):
             raise BoardError("op %d is not an object with an \"op\" key: %r" % (index, op))
 
         kind = str(op["op"]).lower()
-        target = op.get("board") or board
 
         try:
+            # An op's explicit board wins. Only operations that use a board resolve the default;
+            # card-only edit/note ops keep working without a board listing.
+            target = op.get("board") or board
             if kind == "create":
+                target = _resolve_board(target)
                 if dry_run:
                     results.append("op %d create %r: would create" % (index, op.get("title")))
                     continue
@@ -582,6 +616,7 @@ def _apply_ops(ops, board, dry_run):
                 results.append("op %d create %r: card %s" % (index, op.get("title"), card.get("id")))
 
             elif kind == "move":
+                target = _resolve_board(target)
                 cid = _column_id(target, op.get("column"))
                 if dry_run:
                     # ⚠️ Resolve the card too. A dry run that says "would move #7" about a card that does
@@ -620,6 +655,7 @@ def _apply_ops(ops, board, dry_run):
                 if len(parts) < 2:
                     raise BoardError("break needs \"into\" with at least two titles")
                 card, _ = _card(int(op["id"]))
+                target = _resolve_board(target)
                 cid = _column_id(target, op.get("column")) if op.get("column") else int(card.get("columnId"))
                 made = []
                 for title in parts:
@@ -659,7 +695,7 @@ def cmd_apply(args):
         ops = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise BoardError("the ops file is not JSON (%s). Expected a LIST like "
-                         "[{\"op\": \"move\", \"id\": 4, \"column\": \"Done\"}]." % exc)
+                         "[{\"op\": \"move\", \"id\": 4, \"column\": \"Completed\"}]." % exc)
 
     if isinstance(ops, dict) and "ops" in ops:
         ops = ops["ops"]
@@ -734,7 +770,7 @@ def build_parser():
         return p
 
     p = add("board", "the WHOLE board in one call: columns, cards, counts", cmd_board)
-    p.add_argument("slug", nargs="?", default="main")
+    p.add_argument("slug", nargs="?")
 
     add("boards", "list the boards that exist", cmd_boards)
 
@@ -742,14 +778,14 @@ def build_parser():
     p.add_argument("slug")
     p.add_argument("--name", default=None)
     p.add_argument("--description", default="")
-    p.add_argument("--columns", default="Todo,In Progress,Blocked,Done",
+    p.add_argument("--columns", default="TODO,Completed,Blocked",
                    help="comma-separated column names")
 
     p = add("columns", "list a board's columns", cmd_columns)
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
 
     p = add("cards", "list cards (optionally filtered)", cmd_cards)
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
     p.add_argument("--column", help="column name or numeric id")
     p.add_argument("--assignee")
     p.add_argument("--overdue", action="store_true")
@@ -766,7 +802,7 @@ def build_parser():
                    help="who each agent IS: description, model, tools, skills, live cards")
 
     p = add("create", "create a card", cmd_create)
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
     p.add_argument("--column", required=True)
     p.add_argument("--title", required=True)
     p.add_argument("--description", default="")
@@ -790,7 +826,7 @@ def build_parser():
     p = add("move", "move a card to a column", cmd_move)
     p.add_argument("id", type=int)
     p.add_argument("column", help="column name or numeric id")
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
     p.add_argument("--position", type=int, default=None, help="0-based position (default: end)")
 
     p = add("note", "add a note to a card", cmd_note)
@@ -804,14 +840,14 @@ def build_parser():
     p = add("break", "split one card into several smaller cards", cmd_break)
     p.add_argument("id", type=int)
     p.add_argument("--into", nargs="+", required=True, help="titles of the parts (2 or more)")
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
     p.add_argument("--column", help="where the parts go (default: the card's own column)")
     p.add_argument("--park", help="move the parent card here after the split, e.g. 'Blocked'")
     p.add_argument("--tier", help="tier for the parts (default: the parent's)")
 
     p = add("apply", "run a JSON list of ops in order", cmd_apply)
     p.add_argument("file", help="a JSON file, or - for stdin")
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
     p.add_argument("--dry-run", action="store_true", help="say what would happen, change nothing")
 
     p = add("archive", "archive a card", cmd_archive)
@@ -831,7 +867,7 @@ def build_parser():
     p = add("delete-column", "DELETE a column (permanent; refused while it holds cards)",
             cmd_delete_column)
     p.add_argument("column", help="column name or numeric id")
-    p.add_argument("--board", default="main")
+    p.add_argument("--board", default=None)
     p.add_argument("--yes", action="store_true", help="required: confirms the delete")
 
 
@@ -846,6 +882,12 @@ def main():
         args.json = False
 
     try:
+        # Card-only commands never need a board listing. apply resolves only for ops that omit
+        # their own board, so an explicit per-op slug remains authoritative.
+        if args.command == "board":
+            args.slug = _resolve_board(args.slug)
+        elif hasattr(args, "board") and args.command != "apply":
+            args.board = _resolve_board(args.board)
         args.func(args)
     except BoardError as exc:
         sys.stderr.write("board: %s\n" % exc)
