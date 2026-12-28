@@ -6,47 +6,62 @@ tags: projects, kanban, api, planning
 
 # Project Board
 
-Boards hold columns; columns hold cards. The board is a service (`esprojects`), and `BOARD_URL` in this
-stack already points at it.
+Boards hold columns; columns hold cards. The board is a service (`esprojects`); a plain agent shell may
+need to set `BOARD_URL`.
 
-**Use the bundled CLI.** Do not hand-roll `curl`: the board's list endpoints return top-level JSON
-arrays, mutations need a CSRF header, and the token must never appear in a command line.
+**Use the bundled CLI.** Do not hand-roll `curl`: list endpoints return top-level JSON arrays, mutations
+need a CSRF header, and the token must never appear in a command line.
 
-```
+```sh
+export BOARD_URL=http://esprojects:59796/api/v1  # if a plain shell has not set it
 CLI=/rt/appData/skills/project-board/scripts/board.py
 ```
 
 ## The one command to remember
 
-```
-python3 $CLI board main
-```
-
-Prints every column and every card, with ids, in one call:
-
-```
-board 'main': 4 column(s), 7 card(s)
-
-[1] Todo (3 cards)
-    #4    (unassigned)   Fix the login redirect
-    #5    (worker)       Import the old contacts
+```sh
+python3 $CLI board Ecosystem
 ```
 
-`#4` is the card id. Column names are used wherever a column is asked for.
+Prints every column and card with ids (output abbreviated):
 
-## One command per change
+```
+board 'Ecosystem': 3 column(s), 39 card(s)
+[4] TODO (7 cards)
+[5] Completed (30 cards)
+[6] Blocked (2 cards)
+```
+
+With no slug, exactly one non-archived board is selected automatically. If there are several, the CLI
+names them and refuses; this stack therefore needs `Aquarium` or `Ecosystem`. The same rule applies to
+`--board` on `columns`, `cards`, `create`, `move`, `break`, `apply` and `delete-column`. An explicit slug
+is always used unchanged. `#58` is a card id; column names are used wherever a column is asked for.
+
+## Read and change
+
+```sh
+python3 $CLI boards
+python3 $CLI columns --board Ecosystem
+python3 $CLI cards --board Ecosystem --column TODO
+python3 $CLI card 58 --events 2
+python3 $CLI agents
+python3 $CLI boards --json                 # --json works on every command
+```
+
+For writes, set `BOARD` to your board and `CARD` to a card id returned by `create`. This stack's column
+names are `TODO`, `Completed` and `Blocked`; agent ids come from `agents` (for example `software-1`).
+Never practise writes on a live board: run `python3 $CLI new scratch --columns "TODO,Completed,Blocked"` first.
 
 | Goal | Command |
 |---|---|
-| read one card | `python3 $CLI card 12 --events 5` |
-| create | `python3 $CLI create --column Todo --title "Fix X" --description "Why and what"` |
-| change the title | `python3 $CLI edit 12 --title "Better title"` |
-| change the body | `python3 $CLI edit 12 --description-file /tmp/body.md` |
-| move | `python3 $CLI move 12 "In Progress"` |
-| assign | `python3 $CLI assign 12 worker` |
-| split a card | `python3 $CLI break 12 --into "part one" "part two" --park Blocked` |
-| add a note | `python3 $CLI note 12 "What I did"` |
-| archive | `python3 $CLI archive 12` |
+| create | `python3 $CLI create --board "$BOARD" --column TODO --title "Fix X" --description "Why and what"` |
+| change the title | `python3 $CLI edit "$CARD" --title "Better title"` |
+| change the body | `python3 $CLI edit "$CARD" --description-file /tmp/body.md` |
+| move | `python3 $CLI move "$CARD" Completed --board "$BOARD"` |
+| assign | `python3 $CLI assign "$CARD" software-1` |
+| split a card | `python3 $CLI break "$CARD" --board "$BOARD" --into "part one" "part two" --park Blocked` |
+| add a note | `python3 $CLI note "$CARD" "What I did"` |
+| archive | `python3 $CLI archive "$CARD"` |
 
 `edit` changes only what you name; everything else on the card is preserved.
 
@@ -58,17 +73,16 @@ description, and notes the split on the parent. `--park Blocked` also moves the 
 When you already know the whole sequence, write it once:
 
 ```json
-[{"op": "create", "column": "Todo", "title": "Step 1", "description": "..."},
- {"op": "move", "id": 12, "column": "Done"},
- {"op": "edit", "id": 12, "description": "new body"},
- {"op": "note", "id": 12, "text": "checked"},
- {"op": "break", "id": 12, "into": ["a", "b"]}]
+[{"op": "create", "board": "scratch", "column": "TODO", "title": "Step 1", "description": "..."},
+ {"op": "create", "board": "scratch", "column": "TODO", "title": "Step 2", "assignee": "software-1"}]
 ```
 
+```sh
+python3 $CLI apply ops.json --board "$BOARD" --dry-run  # says what would happen, changes nothing
+python3 $CLI apply ops.json --board "$BOARD"            # runs it in order
 ```
-python3 $CLI apply ops.json --dry-run     # says what would happen, changes nothing
-python3 $CLI apply ops.json               # runs it in order
-```
+
+An op's own `"board"` wins over `--board`; otherwise the command default is resolved once per batch.
 
 Ops run in order and stop at the first refusal, naming which op failed and confirming that the ones
 before it were applied.
@@ -77,14 +91,15 @@ before it were applied.
 
 Every refusal names the fix. Read it and do that, instead of retrying:
 
-- `no column named 'Doing' on board 'main'. Columns: 'Todo', 'In Progress', 'Done'` → use one of those.
-- `the card changed since it was read (409)` → `card 12` again, then repeat the change.
-- `not found …` → `board main` to see what exists.
-- `cannot read the board token` → the token is regenerated when a stack is reseeded; do not guess it.
+- `this stack has 2 boards: Aquarium, Ecosystem. Name one: board.py board <slug>` → name a slug.
+- `no column named 'Doing' on board 'Ecosystem'` → use `TODO`, `Completed` or `Blocked`.
+- `the board refused as a conflict (409)` → `card "$CARD"` again, then repeat the change.
+- `not found …` → `board Ecosystem` to see what exists.
+- `cannot reach the board at …` → set `BOARD_URL=http://esprojects:59796/api/v1` in a plain shell.
 
 ## Rules
 
-- One command per intent; `board main` before you plan.
+- One command per intent; `board Ecosystem` (or your board's slug) before you plan.
 - Cards are archived, never deleted.
 - `--json` on any command prints the raw response.
 - `BOARD_ACTOR` names you in the card's history; the stack sets a default.
