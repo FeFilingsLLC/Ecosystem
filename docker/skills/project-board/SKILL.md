@@ -101,6 +101,29 @@ python3 $CLI apply ops.json --board "$BOARD" --dry-run  # says what would happen
 python3 $CLI apply ops.json --board "$BOARD"            # runs it in order
 ```
 
+### Retries: every create carries an Idempotency-Key
+
+`create` (and every `create` op, and each part of a `break`) always sends an `Idempotency-Key` header.
+The key is a hash of the board slug + column id + normalised title + actor, so the same logical create
+always derives the same key in any process. The board stores that key with the card it makes and, when
+the key comes back, returns the card it already made instead of making a second one.
+
+The consequence: **re-running the same ops file creates each card once and reports the cards that were
+already there** —
+
+```
+op 1 create 'Step 1': card 41
+op 1 create 'Step 1': card 41 (already existed)     <- the second run
+```
+
+`--dry-run` prints the key it would derive and still writes nothing.
+
+The trade, stated plainly: two genuinely DISTINCT cards with the SAME title, in the SAME column, by the
+SAME actor now collapse into one card. That is the price of retry safety. When you mean the second one,
+override the key — `--idempotency K` on `create`, or `"idempotency": "K"` on a create op — and an
+explicit key always wins over the derived one. Parts of a `break` are keyed by their position as well as
+their title, so equal part titles in one split stay separate cards.
+
 An op's own `"board"` wins over `--board`; otherwise the command default is resolved once per batch.
 `--dry-run` validates every op as the real run would (columns, cards, tier and named assignee); a
 passing rehearsal means the real run will not refuse for those reasons, though server-side failures
