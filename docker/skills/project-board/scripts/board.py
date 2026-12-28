@@ -783,10 +783,11 @@ def _apply_ops(ops, board, dry_run):
                 known = _column_card_ids(target, cid, cache, card_ids)
                 card = _create(target, cid, op.get("title"), op.get("description", ""),
                                assignee, op.get("due"), op.get("idempotency"), tier)
+                # Test membership BEFORE adding: the snapshot is "what the column held beforehand".
+                replay = card.get("id") in known
                 known.add(card.get("id"))
                 results.append("op %d create %r: card %s%s" % (
-                    index, op.get("title"), card.get("id"),
-                    " (already existed)" if card.get("id") in known else ""))
+                    index, op.get("title"), card.get("id"), " (already existed)" if replay else ""))
 
             elif kind == "move":
                 cid = _column_id(target, op.get("column"), cache["columns"])
@@ -846,7 +847,7 @@ def _apply_ops(ops, board, dry_run):
                                       card.get("assignedAgentId"), card.get("dueDate"),
                                       part=position)
                     card_id = created.get("id")
-                    replayed.append(card_id in known)
+                    replayed.append(card_id in known)  # same rule: test, then add
                     known.add(card_id)
                     made.append(card_id)
                 _note(int(op["id"]), "Split into %s" % ", ".join("#%s" % m for m in made))
