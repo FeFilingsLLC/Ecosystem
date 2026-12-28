@@ -9,7 +9,8 @@
     Its context window is a FALLBACK for providers that do not report one.
 
     The other two halves of the page this split out of are /proxyservers/route (which proxy each agent tries
-    first) and /proxyservers/settings (how the engine behaves when a run gets long).
+    first) and /proxyservers/settings (how the engine behaves when a run gets long, and the global system
+    prompt every run begins with).
 *@
 
 <PageTitle>Ecosystem Central — Proxy services</PageTitle>
@@ -31,7 +32,7 @@
     <NavLink href="/proxyservers/route" class="btn small ghost" style="text-decoration:none;margin-left:auto"
              title="Which proxy each agent tries first">agent routing</NavLink>
     <NavLink href="/proxyservers/settings" class="btn small ghost" style="text-decoration:none"
-             title="Deadlines, summarisation and the image cap">engine behaviour</NavLink>
+             title="Settings, deadlines, summarisation — and the global system prompt">engine behaviour</NavLink>
 </div>
 
 @if (_draft != null)

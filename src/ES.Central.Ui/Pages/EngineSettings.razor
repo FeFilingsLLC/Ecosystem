@@ -1,12 +1,22 @@
 @page "/proxyservers/settings"
 @inject IEngineSettingsHost Settings
+@inject IEngineGlobalPromptHost GlobalPrompt
 
 @*
-    How the engine behaves when a run gets long or a proxy stops answering — the third question that used to share
-    one page with the proxy catalogue and the agent chains.
+    How the engine behaves when a run gets long, what an agent may be handed, AND the global system prompt
+    every run begins with — the questions that used to share one page with the proxy catalogue and the agent
+    chains.
 
-    ⚠️ Only the nine keys described in EngineSettingCatalogue.All are written. Posting the whole bag back would let this
-    page erase a key it never showed.
+    ⚠️ TWO PANELS, TWO STORAGES, AND NEITHER WRITES THE OTHER'S. The settings form below writes only the nine
+    keys described in EngineSettingCatalogue.All through SaveAsync (posting the whole bag back would let this
+    page erase a key it never showed); the global prompt is its OWN panel that reads and writes through
+    IEngineGlobalPromptHost (#44). The prompt is a multi-line DOCUMENT with a default, a revert (#46) and a
+    provenance trail — not a free-text key in the bag, where the default would live in the console instead of
+    the engine and the revert would be "write this huge string into the key".
+
+    ⚠️ NO CAP ON THE PROMPT PANEL. The global prompt is uncapped (#41): there is no ceiling, no over-cap
+    warning while typing and no refusal line about sizes. The panel shows the size in BYTES and says it is
+    uncapped. The memory panel's cap machinery belongs to the memory file and is not reused here.
 *@
 
 <PageTitle>Ecosystem Central — Engine behaviour</PageTitle>
@@ -18,20 +28,25 @@
 <h1>Engine behaviour</h1>
 
 <p class="lede">
-    What happens when a run gets long, and what an agent may be handed. These are the engine's own settings; the
-    proxies and which agent uses which are on their own pages.
+    What happens when a run gets long, what an agent may be handed, and the global system prompt every run begins
+    with. These are the engine's own settings; the proxies and which agent uses which are on their own pages.
 </p>
 
 @if (_error != null) { <div class="notice bad">@_error</div> }
 @if (_message != null) { <div class="notice">@_message</div> }
 
+<div class="row" style="align-items:flex-start">
+
+@* ── The settings bag: nine one-line keys, written through SaveAsync. ─────────────────────────────── *@
 @if (!_loaded)
 {
     <p class="muted">@(_busy ? "Reading…" : "Nothing read.")</p>
 }
 else
 {
-    <div class="panel form">
+    <div class="panel form" id="engine-settings-form" style="flex:1;min-width:320px;margin:0">
+        <h2 style="margin-top:0">Settings</h2>
+
         @foreach (EngineSetting setting in EngineSettingCatalogue.All)
         {
             <div class="row" style="align-items:flex-start">
@@ -64,6 +79,96 @@ else
     </div>
 }
 
+@* ── The global system prompt: its own document, its own RPC, uncapped. ───────────────────────────── *@
+<div class="panel" id="global-prompt-panel" style="flex:1;min-width:340px;margin:0">
+    <h2 style="margin-top:0">Global system prompt</h2>
+
+    <p class="small muted" style="margin-top:0">
+        The text every run begins with, before the agent's own prompt and before the memory file. Stored on the
+        engine under a reserved name, so no agent can take it.
+    </p>
+
+    @if (_prompt == null)
+    {
+        <p class="small muted" role="status">
+            @(_promptBusy
+                ? "Reading the global system prompt…"
+                : string.IsNullOrWhiteSpace(_promptError)
+                    ? "The global system prompt has not been read."
+                    : "The global system prompt is unavailable. Reload before writing it.")
+        </p>
+    }
+    else
+    {
+        <div class="small" style="margin-bottom:6px">
+            <strong>In force: @GlobalPromptPanel.InForceLine(_prompt)</strong>
+            @if (_prompt.IsCustom)
+            {
+                <span class="mono muted"> (sha @GlobalPromptPanel.ShaShort(_prompt.Sha))</span>
+            }
+        </div>
+
+        <div class="small muted" style="margin-bottom:6px">
+            Default: @GlobalPromptPanel.DefaultLine(_prompt) —
+            @_prompt.DefaultBytes.ToString("N0") bytes.
+        </div>
+
+        <textarea class="prompt" aria-label="Global system prompt" @bind="_promptText" @bind:event="oninput"
+                  spellcheck="false"
+                  placeholder="The text every run begins with. Empty means no custom prompt."></textarea>
+
+        <div class="small" style="margin-top:6px">
+            <strong>@GlobalPromptPanel.ByteCount(_promptText).ToString("N0") bytes</strong> —
+            uncapped: no size refuses a save.
+        </div>
+
+        <div class="small muted" style="margin-top:4px">@GlobalPromptPanel.CostLine</div>
+        <div class="small muted" style="margin-top:4px">@GlobalPromptPanel.TimingLine</div>
+
+        @if (GlobalPromptPanel.ProvenanceLine(_prompt) != null)
+        {
+            <div class="small muted" style="margin-top:4px">@GlobalPromptPanel.ProvenanceLine(_prompt)</div>
+        }
+
+        @if (_prompt.History.Count > 0)
+        {
+            <details style="margin-top:6px">
+                <summary class="small">Recent writes (@_prompt.History.Count)</summary>
+                <ul class="small muted" style="margin-top:4px">
+                    @foreach (AgentMemoryWrite write in _prompt.History.TakeLast(5).Reverse())
+                    {
+                        <li>@write.At — @write.Actor — @write.Bytes.ToString("N0") bytes</li>
+                    }
+                </ul>
+            </details>
+        }
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_promptError))
+    {
+        <div class="notice bad" role="alert" style="margin-top:6px">@_promptError</div>
+    }
+    @if (!string.IsNullOrWhiteSpace(_promptMessage))
+    {
+        <div class="small saved" role="status" style="margin-top:6px">@_promptMessage</div>
+    }
+
+    <div class="row" style="margin-top:6px">
+        <button type="button" class="btn" @onclick="SavePromptAsync"
+                disabled="@(_prompt == null || _promptBusy)">
+            @(_promptBusy ? "Saving…" : "Save global prompt")
+        </button>
+        <button type="button" class="btn ghost" @onclick="LoadPromptAsync" disabled="@_promptBusy">Reload</button>
+        <span class="small muted">This saves only the global prompt, not the settings beside it.</span>
+    </div>
+
+    @* ⚠️ THE PLACE FOR "Revert to default" (#46). It belongs in this panel, beside Save — and it is NOT
+       built here: the revert is its own RPC call with its own confirm flow and its own actor on the trail,
+       and #46 decides that. Nothing on this page writes the default as text. *@
+</div>
+
+</div>
+
 @code {
     private readonly Dictionary<string, string> Value = new(StringComparer.OrdinalIgnoreCase);
     private bool _loaded;
@@ -71,7 +176,18 @@ else
     private string _error;
     private string _message;
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    // The panel's own state, kept apart from the settings bag on purpose: two storages, two writes.
+    private GlobalPromptState _prompt;
+    private string _promptText = string.Empty;
+    private bool _promptBusy;
+    private string _promptError;
+    private string _promptMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        await LoadPromptAsync();
+    }
 
     private async Task LoadAsync()
     {
@@ -123,6 +239,75 @@ else
             _busy = false;
         }
     }
+
+    private async Task LoadPromptAsync()
+    {
+        _promptBusy = true;
+        _promptError = null;
+
+        try
+        {
+            GlobalPromptState read = await GlobalPrompt.ReadAsync();
+
+            _prompt = read;
+
+            // ⚠️ The engine's text, not a copy the console keeps: when nothing is stored this is the default
+            // the engine composed for THIS machine, so an owner sees what every run actually begins with.
+            _promptText = read?.Text ?? string.Empty;
+        }
+        catch (Exception exc)
+        {
+            _promptError = "Could not read the global system prompt: " + Short(exc);
+        }
+        finally
+        {
+            _promptBusy = false;
+        }
+    }
+
+    private async Task SavePromptAsync()
+    {
+        if (_prompt == null || _promptBusy)
+            return;
+
+        string attemptedText = _promptText ?? string.Empty;
+
+        _promptBusy = true;
+        _promptError = null;
+        _promptMessage = null;
+
+        try
+        {
+            // ⚠️ The base sha the panel READ, never one re-derived from text somebody may have edited since —
+            // and, on an engine with nothing stored, the empty digest the write compares against rather than
+            // the sha of the composed default. See GlobalPromptPanel.BaseShaFor.
+            GlobalPromptState saved = await GlobalPrompt.WriteAsync(
+                GlobalPromptPanel.WriteRequest(_prompt, attemptedText));
+
+            _prompt = saved;
+
+            // Do not replace text typed while the write was in flight: the snapshot now describes the version
+            // that was saved, while the newer text remains visibly unsaved for the next write.
+            if (string.Equals(_promptText ?? string.Empty, attemptedText, StringComparison.Ordinal))
+                _promptText = saved?.Text ?? string.Empty;
+
+            _promptMessage = "Global prompt saved. It reaches new sessions only; a continued thread keeps the "
+                             + "preface it began with.";
+        }
+        catch (Exception exc)
+        {
+            // The engine's own refusal, one readable line — the panel does not re-word it and does not
+            // re-derive a second conflict rule of its own.
+            _promptError = GlobalPromptPanel.RefusalLine(exc.Message);
+            _promptMessage = null;
+        }
+        finally
+        {
+            _promptBusy = false;
+        }
+    }
+
+    private Task NotifyAsync() => InvokeAsync(StateHasChanged);
 
     private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
 }

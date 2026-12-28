@@ -218,5 +218,63 @@ namespace ES.Engine.UnitTests
         }
 
         #endregion
+
+        #region The digest a panel must send (card #45)
+
+        [Fact]
+        public void The_replys_sha_is_the_digest_of_the_text_in_force_not_of_the_stored_file()
+        {
+            /* ⚠️ THE TRAP A PANEL WALKS INTO, ASSERTED HERE ON THE ENGINE'S OWN CODE.
+             *
+             * BuildGlobalPromptReply hashes the text IN FORCE — the composed default when nothing is stored —
+             * while WriteGlobalPrompt checks a writer's base against `StoredGlobalPromptText()`, the FILE,
+             * which digests to AgentMemory.NO_MEMORY_SHA when there is none. On a fresh engine those two
+             * digests are NOT equal, so a console that echoes the reported sha back is refused on its very
+             * first save — the state every owner begins in.
+             *
+             * The fix belongs to the console (card #45 in ES.Central.Ui: GlobalPromptPanel.BaseShaFor sends
+             * the empty digest when nothing is custom) and NOT to the RPC, whose rule for a stored prompt is
+             * right; this test records the asymmetry so the console rule has something to point at. It is
+             * asserted against the pure functions only — no file, no box, no live store is read here.
+             */
+            EngineGlobalPromptDefaults.Composed def = Default(EngineGlobalPromptDefaults.BOX_DEFAULT);
+
+            var reply = ESEngineImpl.BuildGlobalPromptReply(def.Text, isCustom: false, def,
+                                                            new List<AgentMemoryProvenance>());
+
+            string fresh = AgentMemory.NO_MEMORY_SHA;      // the digest of the stored file: nothing is stored
+            string reported = reply.Sha;                   // the digest of the default now in force
+
+            Assert.Equal(AgentMemory.Sha256Hex(def.Text), reported);
+            Assert.NotEqual(fresh, reported);
+
+            // Echoing the reported sha is REFUSED: this is the first save a new panel would attempt.
+            Assert.False(ESEngineImpl.CheckGlobalPromptConflict(reported, fresh, 0, out string refusedEcho));
+            Assert.StartsWith("Refused:", refusedEcho);
+
+            // And the digest of what is actually stored goes through, which is what the panel sends.
+            Assert.True(ESEngineImpl.CheckGlobalPromptConflict(fresh, fresh, 0, out string accepted));
+            Assert.Null(accepted);
+
+            // ⚠️ The guard that keeps the console's rule safe: a reader who saw the DEFAULT (empty base) is
+            // still refused once somebody else has stored a prompt, because the file no longer digests to
+            // empty. The conflict rule is not weakened by sending an empty base.
+            string stored = AgentMemory.Sha256Hex(CUSTOM);
+
+            Assert.False(ESEngineImpl.CheckGlobalPromptConflict(fresh, stored, EngineMemory.ByteCount(CUSTOM),
+                                                               out string stolen));
+            Assert.StartsWith("Refused:", stolen);
+
+            // A custom prompt is compared digest for digest, so its own reported sha goes back unchanged.
+            var custom = ESEngineImpl.BuildGlobalPromptReply(CUSTOM, isCustom: true, def,
+                                                              new List<AgentMemoryProvenance>());
+
+            Assert.Equal(stored, custom.Sha);
+            Assert.True(ESEngineImpl.CheckGlobalPromptConflict(custom.Sha, stored,
+                                                              EngineMemory.ByteCount(CUSTOM), out string clean));
+            Assert.Null(clean);
+        }
+
+        #endregion
     }
 }
