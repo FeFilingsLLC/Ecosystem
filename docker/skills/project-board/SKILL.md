@@ -23,14 +23,28 @@ CLI=/rt/appData/skills/project-board/scripts/board.py
 python3 $CLI board Ecosystem
 ```
 
-Prints every column and card with ids (output abbreviated):
+Prints every column and card with ids and full titles (output abbreviated from a real run):
 
 ```
 board 'Ecosystem': 3 column(s), 39 card(s)
-[4] TODO (7 cards)
-[5] Completed (30 cards)
+
+[4] TODO (2 cards)
+    #63   (cto)          standard   Board CLI: show tier, category and engine in the one-call listing and stop clipping titles
+    #57   (cto)          standard   Cut a new tag (v0.1.21)
+...
+[5] Completed (35 cards)
+    #24   (unassigned)   -          QUESTION (no work until answered) - which connection generates images, and who may spend on one?
+...
 [6] Blocked (2 cards)
+    #52   (software-3)   standard   Project board UI: replace every glyph-only button with a labelled control and remove the glyph buttons
+    #55   (software-3)   standard   Project board UI: manage categories in the console (create, recolour, archive)
 ```
+
+Every card shows its tier, or `-` when no tier is set. An engine id appears only when it differs from
+the service's default engine; blank and default-engine cards add no engine text. Categories are shown
+as comma-joined names, never ids, and the category column disappears when no card has a resolved name.
+Use `python3 $CLI board Ecosystem --all` to include archived cards in their columns and mark them
+`(archived)`; `--json` uses the same archived-inclusive fetch.
 
 With no slug, exactly one non-archived board is selected automatically. If there are several, the CLI
 names them and refuses; this stack therefore needs `Aquarium` or `Ecosystem`. The same rule applies to

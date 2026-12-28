@@ -9,7 +9,7 @@ handles If-Match versions, and prints one line per object.
 Designed for a SMALL model: one command per intent, ids are plain numbers, columns may be named
 instead of numbered, and every refusal says what to do next rather than printing a status code.
 
-  board.py board [SLUG]              whole board in ONE call: columns, cards, counts
+  board.py board [SLUG] [--all]      whole board in one command: columns, cards, counts
   board.py columns [--board SLUG]
   board.py categories [--board SLUG] [--all]
   board.py category-create [--board SLUG] --name NAME [--colour COLOUR]
@@ -406,11 +406,60 @@ def _note(card_id, text):
 # ---------------------------------------------------------------- commands
 
 
+def _optional_get(path):
+    """Best-effort GET for listing metadata: an older service simply omits that metadata."""
+    try:
+        status, data = _call_raw("GET", path)
+        return data if status < 400 else None
+    except BoardError:
+        return None
+
+
+def _default_engine_id():
+    engines = _optional_get("/engines")
+    if isinstance(engines, list):
+        for engine in engines:
+            if isinstance(engine, dict) and engine.get("isDefault") is True:
+                engine_id = engine.get("id")
+                if engine_id is not None and str(engine_id).strip():
+                    return str(engine_id).strip()
+    return "default"
+
+
+def _category_names(slug):
+    """Resolve each card's category ids once; never expose an unresolved id in the listing."""
+    quoted = urllib.parse.quote(slug)
+    categories = _optional_get("/boards/%s/categories?includeArchived=true" % quoted)
+    category_map = _optional_get("/boards/%s/card-categories" % quoted)
+    if not isinstance(categories, list) or not isinstance(category_map, dict):
+        return {}
+
+    names = {}
+    for category in categories:
+        if not isinstance(category, dict) or category.get("id") is None:
+            continue
+        name = category.get("name")
+        if isinstance(name, str) and name:
+            names[str(category["id"])] = name
+
+    resolved = {}
+    for card_id, category_ids in category_map.items():
+        if not isinstance(category_ids, list):
+            continue
+        card_names = [names[str(category_id)] for category_id in category_ids
+                      if str(category_id) in names]
+        if card_names:
+            resolved[str(card_id)] = ", ".join(card_names)
+    return resolved
+
+
 def cmd_board(args):
     """The whole board in one command: the call a small model should never have to spell out."""
     slug = args.slug
+    quoted = urllib.parse.quote(slug)
     cols = _columns(slug)
-    cards = _call("GET", "/boards/%s/cards" % urllib.parse.quote(slug))
+    cards = _call("GET", "/boards/%s/cards?includeArchived=%s"
+                  % (quoted, "true" if args.all else "false"))
     if not isinstance(cards, list):
         raise BoardError("unexpected cards response for %r (%s)" % (slug, type(cards).__name__))
 
@@ -418,9 +467,25 @@ def cmd_board(args):
         print(json.dumps({"board": slug, "columns": cols, "cards": cards}, indent=2))
         return
 
+    default_engine = _default_engine_id()
+    categories = _category_names(slug)
+    rows = []
     by_column = {}
     for card in cards:
-        by_column.setdefault(card.get("columnId"), []).append(card)
+        engine_id = str(card.get("engineId") or "").strip()
+        engine = engine_id if engine_id and engine_id != default_engine else ""
+        assignee = "(%s)" % (card.get("assignedAgentId") or "unassigned")
+        row = (card, engine, categories.get(str(card.get("id")), ""), assignee)
+        rows.append(row)
+        by_column.setdefault(card.get("columnId"), []).append(row)
+
+    # Reserve a metadata column only when the board uses it, and align every title beneath the last one.
+    id_width = max([4] + [len(str(row[0].get("id"))) for row in rows])
+    assignee_width = max([14] + [len(row[3]) for row in rows])
+    tier_width = max([10] + [len(str(row[0].get("tier") or "-")) for row in rows])
+    engine_width = max([16] + [len(row[1]) for row in rows]) if any(row[1] for row in rows) else 0
+    category_width = (max([20] + [len(row[2]) for row in rows])
+                      if any(row[2] for row in rows) else 0)
 
     print("board %r: %d column(s), %d card(s)" % (slug, len(cols), len(cards)))
 
@@ -429,14 +494,23 @@ def cmd_board(args):
         print("")
         print("[%s] %s (%d card%s)" % (col.get("id"), col.get("name"), len(mine),
                                        "" if len(mine) == 1 else "s"))
-        for card in mine:
-            print("    #%-4s %-14s %s%s" % (
-                card.get("id"),
-                "(%s)" % (card.get("assignedAgentId") or "unassigned"),
-                (card.get("title") or "")[:100],
-                "" if not card.get("dueDate") else "  due " + str(card["dueDate"])))
+        for card, engine, category, assignee in mine:
+            metadata = "%-*s" % (tier_width, card.get("tier") or "-")
+            if engine_width:
+                metadata += " %-*s" % (engine_width, engine)
+            if category_width:
+                metadata += " %-*s" % (category_width, category)
+            archived = card.get("archivedAt") or card.get("archived")
+            print("    #%-*s %-*s %s %s%s%s" % (
+                id_width, card.get("id"),
+                assignee_width, assignee,
+                metadata,
+                card.get("title") or "",
+                "" if not card.get("dueDate") else "  due " + str(card["dueDate"]),
+                "  (archived)" if archived else ""))
 
-    stray = [c for c in cards if c.get("columnId") not in {col.get("id") for col in cols}]
+    stray = [row[0] for row in rows
+             if row[0].get("columnId") not in {col.get("id") for col in cols}]
     if stray:
         print("")
         print("cards in no column: %s" % ", ".join("#%s" % c.get("id") for c in stray))
@@ -1134,6 +1208,7 @@ def build_parser():
 
     p = add("board", "the WHOLE board in one call: columns, cards, counts", cmd_board)
     p.add_argument("slug", nargs="?")
+    p.add_argument("--all", action="store_true", help="include and mark archived cards")
 
     add("boards", "list the boards that exist", cmd_boards)
 
