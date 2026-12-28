@@ -288,7 +288,7 @@ class BoardCliTests(unittest.TestCase):
         self.responses["/boards/Ecosystem/cards"] = {"id": 41, "title": "x"}
         ops = [{
             "op": "create", "column": "TODO", "title": "x",
-            "tier": " STANDARD ", "assignee": "software-1",
+            "tier": " DESIGN ", "assignee": "software-1",
         }]
 
         rehearsal = self.run_apply(ops)
@@ -300,7 +300,7 @@ class BoardCliTests(unittest.TestCase):
         real = self.run_apply(ops, dry_run=False)
         self.assertIn("op 1 create 'x': card 41", real)
         body = self.request_body("POST")
-        self.assertEqual(body["tier"], "standard")
+        self.assertEqual(body["tier"], "design")
         self.assertEqual(body["assignedAgentId"], "software-1")
 
     def test_apply_create_category_ids_pass_dry_run_then_real_run(self):
