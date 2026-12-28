@@ -11,13 +11,17 @@ instead of numbered, and every refusal says what to do next rather than printing
 
   board.py board [SLUG]              whole board in ONE call: columns, cards, counts
   board.py columns [--board SLUG]
+  board.py categories [--board SLUG] [--all]
+  board.py category-create [--board SLUG] --name NAME [--colour COLOUR]
+  board.py category-edit ID [--board SLUG] [--name NAME] [--colour COLOUR]
+  board.py category-archive ID [--board SLUG] | category-restore ID [--board SLUG]
   board.py cards [--board SLUG] [--column NAME] [--assignee AGENT] [--overdue]
   board.py card ID [--events N]
   board.py create [--board SLUG] --column NAME (--title TITLE | --title-file FILE|-)
-                   [--description TEXT] [--assignee AGENT]
+                   [--description TEXT] [--assignee AGENT] [--category NAME|ID ...]
   board.py edit ID [--title TITLE | --title-file FILE|-]
                    [--description TEXT | --description-file FILE] [--due DATE]
-                   [--assignee AGENT]
+                   [--assignee AGENT] [--category NAME|ID ...]
   board.py move ID COLUMN [--position N]
   board.py note ID TEXT
   board.py assign ID AGENT
@@ -198,6 +202,78 @@ def _column_id(board, value, cache=None):
                      % (value, board, ", ".join("%r" % c.get("name") for c in cols)))
 
 
+def _categories(board, include_archived=False, cache=None):
+    """Return a board's categories, optionally reusing one apply batch's lookup."""
+    if cache is not None and board in cache:
+        categories = cache[board]
+        if categories is None:
+            raise BoardError("the category lookup for board %r is unavailable" % board)
+        return categories
+    path = "/boards/%s/categories" % urllib.parse.quote(board)
+    if include_archived:
+        path += "?includeArchived=true"
+    try:
+        data = _call("GET", path)
+        if not isinstance(data, list):
+            raise BoardError("unexpected categories response from %s (%s); expected a list"
+                             % (board, type(data).__name__))
+    except BoardError:
+        if cache is not None:
+            # Cache the failure too: one unavailable endpoint must not cause one GET per apply op.
+            cache[board] = None
+        raise
+    if cache is not None:
+        cache[board] = data
+    return data
+
+
+def _category_names(categories):
+    return ", ".join(repr(category.get("name")) for category in categories) or "(none)"
+
+
+def _category_id(board, value, cache=None):
+    """Resolve a category name case-insensitively, or validate a numeric id."""
+    text = str(value).strip()
+    if not text:
+        raise BoardError("category names and ids cannot be blank")
+    try:
+        categories = _categories(board, cache=cache)
+    except BoardError:
+        # Numeric ids still have a useful meaning when the vocabulary endpoint is unavailable. Names
+        # cannot be checked safely, so retain the id and let the board give its own refusal.
+        if text.isdigit():
+            return int(text)
+        raise
+    if text.isdigit():
+        category_id = int(text)
+        if any(category.get("id") == category_id for category in categories):
+            return category_id
+        raise BoardError("no category with id %d on board %r. Categories: %s"
+                         % (category_id, board, _category_names(categories)))
+    for category in categories:
+        if str(category.get("name", "")).lower() == text.lower():
+            return int(category["id"])
+    raise BoardError("no category named %r on board %r. Categories: %s"
+                     % (value, board, _category_names(categories)))
+
+
+def _category_ids(board, values, cache=None):
+    """Resolve a complete replacement set; an empty list deliberately clears it."""
+    if not isinstance(values, (list, tuple)):
+        raise BoardError("categories must be a list of category names or numeric ids")
+    ids = [_category_id(board, value, cache) for value in values]
+    if len(set(ids)) != len(ids):
+        raise BoardError("a card cannot carry the same category more than once")
+    return ids
+
+
+def _category_args(board, values):
+    """Translate repeatable CLI values, including the explicit 'none' clear."""
+    if len(values) == 1 and values[0].strip().lower() in ("", "none", "clear"):
+        values = []
+    return _category_ids(board, values)
+
+
 def _card(card_id):
     view = _call("GET", "/cards/%d" % card_id)
     if not isinstance(view, dict) or not isinstance(view.get("card"), dict):
@@ -222,17 +298,19 @@ def _patch(card_id, **changes):
 
 
 def _create(board, column_id, title, description="", assignee=None, due=None, idempotency=None,
-            tier=None):
+            tier=None, category_ids=None):
     body = {
         "columnId": column_id,
         "title": title,
         "description": description or "",
         "assignedAgentId": assignee,
         "dueDate": due,
-        "categoryIds": [],
     }
-    # ⚠️ Sent only when given: an absent key means "leave it alone" on edit, and on create it means the
-    # card is unlabelled — which is the behaviour every existing board keeps.
+    # Present and absent are different: [] clears, while an omitted key leaves categories alone.
+    if category_ids is not None:
+        body["categoryIds"] = category_ids
+    # ⚠️ Tier is sent only when given: an absent key leaves the card unlabelled on create and preserves
+    # the stored label on edit, matching the service's present-or-absent rule.
     if tier is not None:
         body["tier"] = tier.strip().lower() or None
     headers = {}
@@ -302,6 +380,65 @@ def cmd_columns(args):
         return
     for col in cols:
         print("%-4s | %-18s | position %s" % (col.get("id"), col.get("name"), col.get("position")))
+
+
+def cmd_categories(args):
+    categories = _categories(args.board, include_archived=args.all)
+    if args.json:
+        print(json.dumps(categories, indent=2))
+        return
+    if not categories:
+        print("no categories match")
+        return
+    for category in categories:
+        print("%-4s | %-24s | %-12s | v%-4s%s" % (
+            category.get("id"), category.get("name"), category.get("colour") or "-",
+            category.get("version"), "  (archived)" if category.get("archivedAt") else ""))
+
+
+def cmd_category_create(args):
+    result = _call("POST", "/boards/%s/categories" % urllib.parse.quote(args.board),
+                   {"name": args.name, "colour": args.colour})
+    print(json.dumps(result, indent=2) if args.json else
+          "created category %s %r" % (result.get("id"), result.get("name")))
+
+
+def _stored_category(board, category_id):
+    """Read the current row so PATCH/archive/restore send its optimistic-lock version."""
+    categories = _categories(board, include_archived=True)
+    for category in categories:
+        if category.get("id") == category_id:
+            return category
+    raise BoardError("no category with id %d on board %r. Run `board.py categories --board %s --all`."
+                     % (category_id, board, board))
+
+
+def cmd_category_edit(args):
+    if args.name is None and args.colour is None:
+        raise BoardError("nothing to change. Give at least one of --name or --colour.")
+    category = _stored_category(args.board, args.id)
+    body = {
+        "name": args.name if args.name is not None else category.get("name"),
+        "colour": args.colour if args.colour is not None else category.get("colour") or "",
+    }
+    result = _call("PATCH", "/categories/%d" % args.id, body,
+                   {"If-Match": str(category.get("version"))})
+    print(json.dumps(result, indent=2) if args.json else "edited category %d" % args.id)
+
+
+def _cmd_category_versioned(args, action):
+    category = _stored_category(args.board, args.id)
+    result = _call("POST", "/categories/%d/%s" % (args.id, action), {},
+                   {"If-Match": str(category.get("version"))})
+    print(json.dumps(result, indent=2) if args.json else "%s category %d" % (action + "d", args.id))
+
+
+def cmd_category_archive(args):
+    _cmd_category_versioned(args, "archive")
+
+
+def cmd_category_restore(args):
+    _cmd_category_versioned(args, "restore")
 
 
 def cmd_boards(args):
@@ -487,8 +624,10 @@ def cmd_create(args):
             raise BoardError("cannot read %s (%s)" % (args.description_file, exc))
 
     column_id = _column_id(args.board, args.column)
+    # Plain create keeps its historical empty set unless the caller explicitly names categories.
+    category_ids = (_category_args(args.board, args.category) if args.category is not None else [])
     result = _create(args.board, column_id, args.title, args.description, args.assignee, args.due,
-                     args.idempotency, getattr(args, "tier", None))
+                     args.idempotency, getattr(args, "tier", None), category_ids)
     print(json.dumps(result, indent=2) if args.json else
           "created card %s in column %r" % (result.get("id"), args.column))
 
@@ -497,9 +636,9 @@ def cmd_edit(args):
     args.title = _title_from_args(args)
     if not any([args.title is not None, args.description is not None,
                 args.description_file is not None, args.due is not None, args.assignee is not None,
-                getattr(args, "tier", None) is not None]):
+                getattr(args, "tier", None) is not None, args.category is not None]):
         raise BoardError("nothing to change. Give at least one of --title, --title-file, --description, "
-                         "--description-file, --due, --assignee, --tier.")
+                         "--description-file, --due, --assignee, --tier, --category.")
 
     changes = {}
 
@@ -530,6 +669,9 @@ def cmd_edit(args):
         # 'none'/'clear'/'' removes the label; anything else is validated by the board.
         text = args.tier.strip().lower()
         changes["tier"] = None if text in ("", "none", "clear") else text
+
+    if args.category is not None:
+        changes["categoryIds"] = _category_args(args.board, args.category)
 
     result = _patch(args.id, **changes)
     if args.json:
@@ -675,12 +817,23 @@ def _normalized_assignee(value, board, cache):
     return text
 
 
+def _apply_category_ids(op, board, cache):
+    """Return a replacement set, or None when this op does not mention categories."""
+    if "categoryIds" in op and "categories" in op:
+        raise BoardError("give categoryIds or categories, not both")
+    if "categoryIds" in op:
+        return _category_ids(board, op["categoryIds"], cache["categories"])
+    if "categories" in op:
+        return _category_ids(board, op["categories"], cache["categories"])
+    return None
+
+
 def _apply_ops(ops, board, dry_run):
     """Run a list of ops in order. Stops at the first refusal and says which op it was."""
     results = []
-    # Lazy, batch-local lookups: columns are board-specific; tier and roster lookups are cached per
-    # target as well so a batch never re-fetches them for every op and no state leaks between runs.
-    cache = {"columns": {}, "tiers": {}, "agents": {}}
+    # Lazy, batch-local lookups: columns, tiers, rosters and categories are cached per target so a
+    # batch never re-fetches them for every op and no state leaks between runs.
+    cache = {"columns": {}, "tiers": {}, "agents": {}, "categories": {}}
 
     for index, op in enumerate(ops, start=1):
         if not isinstance(op, dict) or "op" not in op:
@@ -696,11 +849,14 @@ def _apply_ops(ops, board, dry_run):
                 tier = _normalized_tier(op["tier"], target, cache) if "tier" in op else None
                 assignee = (_normalized_assignee(op.get("assignee"), target, cache)
                             if "assignee" in op else None)
+                # Apply create preserves the old unlabelled default; [] is an explicit clear.
+                category_ids = (_apply_category_ids(op, target, cache)
+                                if "categoryIds" in op or "categories" in op else [])
                 if dry_run:
                     results.append("op %d create %r: would create" % (index, op.get("title")))
                     continue
                 card = _create(target, cid, op.get("title"), op.get("description", ""),
-                               assignee, op.get("due"), op.get("idempotency"), tier)
+                               assignee, op.get("due"), op.get("idempotency"), tier, category_ids)
                 results.append("op %d create %r: card %s" % (index, op.get("title"), card.get("id")))
 
             elif kind == "move":
@@ -716,9 +872,12 @@ def _apply_ops(ops, board, dry_run):
             elif kind == "edit":
                 keys = ("title", "description", "dueDate", "assignedAgentId", "tier")
                 changes = {k: op[k] for k in keys if k in op}
+                category_ids = _apply_category_ids(op, target, cache)
+                if category_ids is not None:
+                    changes["categoryIds"] = category_ids
                 if not changes:
                     raise BoardError("edit needs at least one of title, description, dueDate, "
-                                     "assignedAgentId, tier")
+                                     "assignedAgentId, tier, categoryIds, categories")
                 if "assignedAgentId" in changes:
                     changes["assignedAgentId"] = _normalized_assignee(
                         changes["assignedAgentId"], target, cache)
@@ -746,6 +905,8 @@ def _apply_ops(ops, board, dry_run):
                 card, _ = _card(int(op["id"]))
                 cid = (_column_id(target, op.get("column"), cache["columns"])
                        if op.get("column") else int(card.get("columnId")))
+                tier = (_normalized_tier(op["tier"], target, cache)
+                        if "tier" in op else card.get("tier"))
                 if dry_run:
                     results.append("op %d break #%s: would split into %d" % (index, op.get("id"), len(parts)))
                     continue
@@ -753,7 +914,8 @@ def _apply_ops(ops, board, dry_run):
                 for title in parts:
                     made.append(_create(target, cid, title,
                                         "Part of card #%s: %s" % (op["id"], card.get("title") or ""),
-                                        card.get("assignedAgentId"), card.get("dueDate")).get("id"))
+                                        card.get("assignedAgentId"), card.get("dueDate"),
+                                        tier=tier).get("id"))
                 _note(int(op["id"]), "Split into %s" % ", ".join("#%s" % m for m in made))
                 results.append("op %d break #%s: %s" % (index, op.get("id"), ", ".join("#%s" % m for m in made)))
 
@@ -795,8 +957,15 @@ def cmd_apply(args):
         raise BoardError("expected a non-empty JSON list of ops.")
 
     board = args.board
-    if not board and any(isinstance(op, dict) and not op.get("board") and
-                         str(op.get("op", "")).lower() in ("create", "move", "break") for op in ops):
+
+    def needs_default(op):
+        if not isinstance(op, dict) or op.get("board"):
+            return False
+        kind = str(op.get("op", "")).lower()
+        return (kind in ("create", "move", "break") or
+                (kind == "edit" and ("categoryIds" in op or "categories" in op)))
+
+    if not board and any(needs_default(op) for op in ops):
         board = _resolve_board(None)
     _apply_ops(ops, board, args.dry_run)
 
@@ -880,6 +1049,29 @@ def build_parser():
     p = add("columns", "list a board's columns", cmd_columns)
     p.add_argument("--board", default=None)
 
+    p = add("categories", "list a board's categories", cmd_categories)
+    p.add_argument("--board", default=None)
+    p.add_argument("--all", action="store_true", help="include archived categories")
+
+    p = add("category-create", "create a board category", cmd_category_create)
+    p.add_argument("--board", default=None)
+    p.add_argument("--name", required=True)
+    p.add_argument("--colour", default="")
+
+    p = add("category-edit", "change a category's name or colour", cmd_category_edit)
+    p.add_argument("id", type=int)
+    p.add_argument("--board", default=None)
+    p.add_argument("--name")
+    p.add_argument("--colour")
+
+    p = add("category-archive", "archive an unused category", cmd_category_archive)
+    p.add_argument("id", type=int)
+    p.add_argument("--board", default=None)
+
+    p = add("category-restore", "restore an archived category", cmd_category_restore)
+    p.add_argument("id", type=int)
+    p.add_argument("--board", default=None)
+
     p = add("cards", "list cards (optionally filtered)", cmd_cards)
     p.add_argument("--board", default=None)
     p.add_argument("--column", help="column name or numeric id")
@@ -911,8 +1103,10 @@ def build_parser():
     p.add_argument("--tier", default=None,
                    help="how hard the card is to get right: mechanical | standard | design "
                         "(blank = unlabelled, which is what every card was before tiers)")
+    p.add_argument("--category", action="append", default=None, metavar="NAME|ID",
+                   help="category to assign; repeat for several, or use 'none' for no categories")
 
-    p = add("edit", "change a card's title, description, due date or assignee", cmd_edit)
+    p = add("edit", "change a card's fields or replace its categories", cmd_edit)
     p.add_argument("id", type=int)
     title = p.add_mutually_exclusive_group()
     title.add_argument("--title")
@@ -922,6 +1116,9 @@ def build_parser():
     p.add_argument("--due", help="YYYY-MM-DD, or 'none' to clear")
     p.add_argument("--assignee", help="agent id, or 'none' to clear")
     p.add_argument("--tier", help="mechanical | standard | design, or 'none' to clear")
+    p.add_argument("--board", default=None, help="board used to resolve category names and ids")
+    p.add_argument("--category", action="append", default=None, metavar="NAME|ID",
+                   help="replace categories; repeat for several, or use 'none' to clear")
 
     p = add("move", "move a card to a column", cmd_move)
     p.add_argument("id", type=int)
@@ -986,7 +1183,9 @@ def main():
         # after reading the ops, so an explicit per-op slug remains authoritative.
         if args.command == "board":
             args.slug = _resolve_board(args.slug)
-        elif hasattr(args, "board") and args.command != "apply":
+        elif (hasattr(args, "board") and args.command != "apply" and
+              not (args.command == "edit" and args.category is None)):
+            # A category-free edit is card-only and must not suddenly require a board listing.
             args.board = _resolve_board(args.board)
         args.func(args)
     except BoardError as exc:

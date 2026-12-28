@@ -68,13 +68,18 @@ python3 $CLI boards --json                 # --json works on every command
 
 For writes, set `BOARD` to your board and `CARD` to a card id returned by `create`. This stack's column
 names are `TODO`, `Completed` and `Blocked`; agent ids come from `agents` (for example `software-1`).
-Never practise writes on a live board: run `python3 $CLI new scratch --columns "TODO,Completed,Blocked"` first.
+The same default-board rule applies to `categories` and the `category-*` verbs. On `edit`, `--board` is
+used to resolve `--category`; a category-free edit remains card-only. Never practise writes on a live
+board: run `python3 $CLI new scratch --columns "TODO,Completed,Blocked"` first.
 The quoted commands below are for a plain shell, not the whitespace-splitting harness runner:
 
 | Goal | Command |
 |---|---|
 | create | `python3 $CLI create --board "$BOARD" --column TODO --title "Fix X" --description "Why and what"` |
+| create with categories | `python3 $CLI create --board "$BOARD" --column TODO --title "Fix X" --category Bug --category 2` |
 | change the title | `python3 $CLI edit "$CARD" --title "Better title"` |
+| replace categories | `python3 $CLI edit "$CARD" --board "$BOARD" --category Bug --category Docs` |
+| clear categories | `python3 $CLI edit "$CARD" --board "$BOARD" --category none` |
 | change the body | `python3 $CLI edit "$CARD" --description-file /tmp/body.md` |
 | move | `python3 $CLI move "$CARD" Completed --board "$BOARD"` |
 | assign | `python3 $CLI assign "$CARD" software-1` |
@@ -82,10 +87,33 @@ The quoted commands below are for a plain shell, not the whitespace-splitting ha
 | add a note | `python3 $CLI note "$CARD" "What I did"` |
 | archive | `python3 $CLI archive "$CARD"` |
 
-`edit` changes only what you name; everything else on the card is preserved.
+`edit` changes only what you name; everything else on the card is preserved. In particular, an edit that
+does not mention categories leaves the card's category set alone. Naming `--category` **replaces the
+whole set**, not just one entry; repeat the flag for several names or numeric ids. `--category none`
+(or `clear`) sends an empty set. Unknown names and ids are refused with the board's category names.
+Plain `create` keeps its original empty category set; `--category` opts into a set.
 
 `break` creates one card per part **in the same column**, links each back to the parent in its
-description, and notes the split on the parent. `--park Blocked` also moves the parent out of the way.
+description, and notes the split on the parent. Parts inherit the parent's tier unless `--tier` names
+another; apply `break` follows the same rule and accepts an optional `"tier"` override. `--park Blocked`
+also moves the parent out of the way.
+
+## Categories
+
+```sh
+python3 $CLI categories --board "$BOARD"           # live categories, one per line
+python3 $CLI categories --board "$BOARD" --all     # include archived
+python3 $CLI categories --board "$BOARD" --json
+python3 $CLI category-create --board "$BOARD" --name Bug --colour red
+python3 $CLI category-edit 1 --board "$BOARD" --name Defect --colour orange
+python3 $CLI category-archive 1 --board "$BOARD"
+python3 $CLI category-restore 1 --board "$BOARD"
+```
+
+`category-edit` sends both name and colour, preserving the stored value for the one not named. Edit,
+archive and restore first read the stored category (including archived rows) and send its current
+version in `If-Match`. The service refuses to archive a category still used by a live card; remove it
+from those cards first. Every verb supports `--json`.
 
 ## Several changes in one call
 
@@ -102,12 +130,26 @@ python3 $CLI apply ops.json --board "$BOARD"            # runs it in order
 ```
 
 An op's own `"board"` wins over `--board`; otherwise the command default is resolved once per batch.
-`--dry-run` validates every op as the real run would (columns, cards, tier and named assignee); a
-passing rehearsal means the real run will not refuse for those reasons, though server-side failures
-are still possible.
+`--dry-run` validates every op as the real run would (columns, cards, tier, named assignee and
+categories); a passing rehearsal means the real run will not refuse for those reasons, though
+server-side failures are still possible. Category lookups are cached per board for the batch.
 
 Ops run in order and stop at the first refusal, naming which op failed and confirming that the ones
 before it were applied.
+
+Create and edit accept either `"categoryIds": [1,2]` or names such as
+`"categories": ["Bug","Docs"]`; give one key, not both. Both replace the complete set, and `[]`
+clears it. **Present or absent matters:** an edit with neither key leaves the existing set alone,
+and unrelated title/tier edits re-send the stored ids so they are not wiped. Create without either
+key keeps the CLI's original empty-set default. Unknown ids or names are refused during `--dry-run`
+with the board's category names. Numeric ids can still be sent if the lookup endpoint is unavailable;
+name resolution cannot be guessed in that case.
+
+```json
+[{"op":"create","board":"scratch","column":"TODO","title":"Step 1","categories":["Bug","Docs"]},
+ {"op":"edit","id":58,"board":"scratch","tier":"design"},
+ {"op":"edit","id":58,"board":"scratch","categoryIds":[]}]
+```
 
 ## When a command refuses
 
