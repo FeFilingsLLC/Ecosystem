@@ -224,6 +224,11 @@ class BoardCliTests(unittest.TestCase):
         request = next(request for request in self.requests if request.get_method() == method)
         return json.loads(request.data.decode("utf-8"))
 
+    def request_bodies(self, method, path):
+        url = TEST_BOARD_URL + path
+        return [json.loads(request.data.decode("utf-8")) for request in self.requests
+                if request.get_method() == method and request.full_url == url]
+
     def run_apply(self, ops, dry_run=True):
         argv = ["apply", "-", "--board", "Ecosystem"]
         if dry_run:
@@ -244,6 +249,10 @@ class BoardCliTests(unittest.TestCase):
             "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
             "/tiers": {"vocabulary": ["mechanical", "standard", "design"], "tiers": {}},
             "/agents": {"available": True, "agents": ["software-1"]},
+            "/boards/Ecosystem/categories": [
+                {"id": 1, "boardId": 9, "name": "Bug", "colour": "red", "version": 3},
+                {"id": 2, "boardId": 9, "name": "Docs", "colour": "blue", "version": 4},
+            ],
             "/cards/7": {
                 "card": {"id": 7, "columnId": 4, "title": "Parent", "version": 2},
                 "categoryIds": [],
@@ -293,6 +302,87 @@ class BoardCliTests(unittest.TestCase):
         body = self.request_body("POST")
         self.assertEqual(body["tier"], "standard")
         self.assertEqual(body["assignedAgentId"], "software-1")
+
+    def test_apply_create_category_ids_pass_dry_run_then_real_run(self):
+        self.validation_responses()
+        self.responses["/boards/Ecosystem/cards"] = {"id": 42, "title": "x"}
+        ops = [{"op": "create", "column": "TODO", "title": "x", "categoryIds": [1, 2]}]
+
+        rehearsal = self.run_apply(ops)
+
+        self.assertIn("would create", rehearsal)
+        self.assertEqual(self.paths.count(TEST_BOARD_URL + "/boards/Ecosystem/categories"), 1)
+        self.assert_no_writes()
+
+        self.requests.clear()
+        self.paths.clear()
+        real = self.run_apply(ops, dry_run=False)
+
+        self.assertIn("card 42", real)
+        self.assertEqual(self.request_body("POST")["categoryIds"], [1, 2])
+
+    def test_apply_create_category_names_pass_dry_run_then_real_run_and_cache(self):
+        self.validation_responses()
+        self.responses["/boards/Ecosystem/cards"] = {"id": 43, "title": "x"}
+        ops = [
+            {"op": "create", "column": "TODO", "title": "One", "categories": ["Bug", "docs"]},
+            {"op": "create", "column": "TODO", "title": "Two", "categories": ["Docs"]},
+        ]
+
+        self.run_apply(ops)
+        self.assertEqual(self.paths.count(TEST_BOARD_URL + "/boards/Ecosystem/categories"), 1)
+        self.assert_no_writes()
+
+        self.requests.clear()
+        self.paths.clear()
+        self.run_apply(ops, dry_run=False)
+        bodies = self.request_bodies("POST", "/boards/Ecosystem/cards")
+        self.assertEqual([body["categoryIds"] for body in bodies], [[1, 2], [2]])
+        self.assertEqual(self.paths.count(TEST_BOARD_URL + "/boards/Ecosystem/categories"), 1)
+
+    def test_apply_dry_run_rejects_unknown_create_category_id_and_name(self):
+        cases = (
+            ({"categoryIds": [999]}, "no category with id 999"),
+            ({"categories": ["Missing"]}, "no category named 'Missing'"),
+        )
+        for category_op, message in cases:
+            with self.subTest(category_op=category_op):
+                self.validation_responses()
+                self.requests.clear()
+                self.paths.clear()
+                op = {"op": "create", "column": "TODO", "title": "x", **category_op}
+
+                stdout, stderr = self.run_apply_failure([op])
+
+                self.assertIn("op 1 create FAILED: " + message, stdout)
+                self.assertIn("'Bug', 'Docs'", stdout)
+                self.assertIn("stopped at op 1 of 1; nothing was applied.", stderr)
+                self.assert_no_writes()
+
+    def test_apply_dry_run_rejects_unknown_edit_category(self):
+        self.validation_responses()
+
+        stdout, _ = self.run_apply_failure([
+            {"op": "edit", "id": 7, "categories": ["Missing"]},
+        ])
+
+        self.assertIn("op 1 edit FAILED: no category named 'Missing'", stdout)
+        self.assertIn("'Bug', 'Docs'", stdout)
+        self.assert_no_writes()
+
+    def test_apply_category_lookup_failure_is_cached_without_a_traceback(self):
+        self.validation_responses()
+        self.responses["/boards/Ecosystem/categories"] = urllib.error.URLError("categories unavailable")
+        ops = [
+            {"op": "create", "column": "TODO", "title": "One", "categoryIds": [1]},
+            {"op": "create", "column": "TODO", "title": "Two", "categoryIds": [2]},
+        ]
+
+        stdout = self.run_apply(ops)
+
+        self.assertEqual(stdout.count("would create"), 2)
+        self.assertEqual(self.paths.count(TEST_BOARD_URL + "/boards/Ecosystem/categories"), 1)
+        self.assert_no_writes()
 
     def test_apply_dry_run_rejects_unknown_create_tier(self):
         self.validation_responses()
@@ -410,6 +500,65 @@ class BoardCliTests(unittest.TestCase):
         self.assertEqual(body["tier"], "design")
         self.assertEqual(body["assignedAgentId"], "software-1")
 
+    def card_patch_response(self, category_ids):
+        card_view = {
+            "card": {
+                "id": 7,
+                "columnId": 4,
+                "title": "Parent",
+                "description": "Keep this body",
+                "version": 2,
+                "tier": "standard",
+            },
+            "categoryIds": category_ids,
+        }
+
+        def response(request):
+            if request.get_method() == "PATCH":
+                return {"id": 7}
+            return card_view
+
+        return response
+
+    def test_apply_edit_category_ids_replaces_the_set(self):
+        self.validation_responses()
+        self.responses["/cards/7"] = self.card_patch_response([1])
+        ops = [{"op": "edit", "id": 7, "categoryIds": [2]}]
+
+        rehearsal = self.run_apply(ops)
+        self.assertIn("edit #7 (categoryIds): would edit", rehearsal)
+        self.assert_no_writes()
+
+        self.requests.clear()
+        self.paths.clear()
+        real = self.run_apply(ops, dry_run=False)
+
+        self.assertIn("edit #7 (categoryIds): ok", real)
+        self.assertEqual(self.request_body("PATCH")["categoryIds"], [2])
+
+    def test_apply_edit_category_names_replace_and_empty_list_clears(self):
+        cases = ((["Bug", "Docs"], [1, 2]), ([], []))
+        for categories, expected in cases:
+            with self.subTest(categories=categories):
+                self.validation_responses()
+                self.responses["/cards/7"] = self.card_patch_response([1])
+                self.requests.clear()
+                self.paths.clear()
+
+                self.run_apply([{"op": "edit", "id": 7, "categories": categories}], dry_run=False)
+
+                self.assertEqual(self.request_body("PATCH")["categoryIds"], expected)
+
+    def test_apply_tier_only_edit_resends_stored_category_ids(self):
+        self.validation_responses()
+        self.responses["/cards/7"] = self.card_patch_response([1, 2])
+
+        self.run_apply([{"op": "edit", "id": 7, "tier": "design"}], dry_run=False)
+
+        body = self.request_body("PATCH")
+        self.assertEqual(body["tier"], "design")
+        self.assertEqual(body["categoryIds"], [1, 2])
+
     def test_apply_dry_run_move_resolves_card_and_column(self):
         cases = (
             ({"op": "move", "id": 7, "column": "NoSuchColumn"}, "no column named"),
@@ -456,6 +605,46 @@ class BoardCliTests(unittest.TestCase):
                 self.assertIn("op 1 break FAILED: " + message, stdout)
                 self.assert_no_writes()
 
+    def test_apply_break_inherits_parent_tier_and_honours_explicit_override(self):
+        cases = ((None, "design"), ("mechanical", "mechanical"), ("none", None))
+        for override, expected in cases:
+            with self.subTest(override=override, expected=expected):
+                self.validation_responses()
+                card_view = self.responses["/cards/7"]
+                card_view["card"].update({"tier": "design", "description": "Parent body"})
+
+                def response(request):
+                    return {"id": 7} if request.get_method() == "POST" else card_view
+
+                self.responses["/cards/7"] = response
+                self.responses["/cards/7/notes"] = {"id": 90}
+                self.responses["/boards/Ecosystem/cards"] = {"id": 41}
+                self.requests.clear()
+                self.paths.clear()
+                op = {"op": "break", "id": 7, "into": ["one", "two"]}
+                if override is not None:
+                    op["tier"] = override
+
+                self.run_apply([op], dry_run=False)
+
+                bodies = self.request_bodies("POST", "/boards/Ecosystem/cards")
+                self.assertEqual(len(bodies), 2)
+                for body in bodies:
+                    if expected is None:
+                        self.assertNotIn("tier", body)
+                    else:
+                        self.assertEqual(body["tier"], expected)
+
+    def test_apply_break_dry_run_rejects_unknown_explicit_tier(self):
+        self.validation_responses()
+
+        stdout, _ = self.run_apply_failure([
+            {"op": "break", "id": 7, "into": ["one", "two"], "tier": "urgent"},
+        ])
+
+        self.assertIn("op 1 break FAILED: [urgent] is not a tier", stdout)
+        self.assert_no_writes()
+
     def test_apply_dry_run_still_rejects_unknown_op(self):
         stdout, stderr = self.run_apply_failure([{"op": "dance"}])
 
@@ -499,6 +688,90 @@ class BoardCliTests(unittest.TestCase):
         body = self.request_body("PATCH")
         self.assertEqual(body["title"], title)
         self.assertEqual(body["description"], "Keep this body")
+
+    def test_category_verbs_use_the_service_routes_and_versions(self):
+        category = {"id": 1, "boardId": 9, "name": "Bug", "colour": "red",
+                    "archivedAt": None, "version": 7}
+        cases = (
+            (["categories", "--board", "Ecosystem", "--all", "--json"],
+             "GET", "/boards/Ecosystem/categories?includeArchived=true", None, None),
+            (["category-create", "--board", "Ecosystem", "--name", "Bug", "--colour", "red"],
+             "POST", "/boards/Ecosystem/categories", {"name": "Bug", "colour": "red"}, None),
+            (["category-edit", "1", "--board", "Ecosystem", "--name", "Defect", "--colour", "orange"],
+             "PATCH", "/categories/1", {"name": "Defect", "colour": "orange"}, "7"),
+            (["category-archive", "1", "--board", "Ecosystem"],
+             "POST", "/categories/1/archive", {}, "7"),
+            (["category-restore", "1", "--board", "Ecosystem"],
+             "POST", "/categories/1/restore", {}, "7"),
+        )
+        for argv, method, path, body, version in cases:
+            with self.subTest(argv=argv):
+                self.responses = {
+                    "/boards/Ecosystem/categories": [category],
+                    "/boards/Ecosystem/categories?includeArchived=true": [category],
+                    path: [category] if method == "GET" else category,
+                }
+                self.requests.clear()
+                self.paths.clear()
+
+                self.run_success(argv)
+
+                request = next(request for request in self.requests
+                               if request.get_method() == method and
+                               request.full_url == TEST_BOARD_URL + path)
+                if body is not None:
+                    self.assertEqual(json.loads(request.data.decode("utf-8")), body)
+                if version is not None:
+                    self.assertEqual(request.get_header("If-match"), version)
+
+    def test_category_create_and_edit_parse_repeatable_category_flags(self):
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
+            "/boards/Ecosystem/categories": [
+                {"id": 1, "name": "Bug", "version": 3},
+                {"id": 2, "name": "Docs", "version": 4},
+            ],
+            "/boards/Ecosystem/cards": {"id": 59, "title": "x"},
+            "/cards/7": self.card_patch_response([1]),
+        })
+
+        self.run_success(["create", "--board", "Ecosystem", "--column", "TODO", "--title", "x",
+                          "--category", "Bug", "--category", "2"])
+        self.assertEqual(self.request_body("POST")["categoryIds"], [1, 2])
+
+        self.requests.clear()
+        self.paths.clear()
+        self.run_success(["edit", "7", "--board", "Ecosystem",
+                          "--category", "Docs", "--category", "1"])
+        self.assertEqual(self.request_body("PATCH")["categoryIds"], [2, 1])
+
+        self.requests.clear()
+        self.paths.clear()
+        self.run_success(["edit", "7", "--board", "Ecosystem", "--category", "none"])
+        self.assertEqual(self.request_body("PATCH")["categoryIds"], [])
+
+    def test_category_flag_refuses_an_unknown_name_with_the_vocabulary(self):
+        self.responses["/boards/Ecosystem/categories"] = [
+            {"id": 1, "name": "Bug"}, {"id": 2, "name": "Docs"},
+        ]
+
+        _, stderr = self.run_cli("edit", "7", "--board", "Ecosystem", "--category", "Missing")
+
+        self.assertIn("no category named 'Missing'", stderr)
+        self.assertIn("'Bug', 'Docs'", stderr)
+        self.assertNotIn("Traceback", stderr)
+        self.assert_no_writes()
+
+    def test_plain_create_keeps_the_empty_category_default(self):
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
+            "/boards/Ecosystem/cards": {"id": 59, "title": "x"},
+        })
+
+        self.run_success(["create", "--board", "Ecosystem", "--column", "TODO", "--title", "x"])
+
+        self.assertEqual(self.request_body("POST")["categoryIds"], [])
+        self.assertNotIn(TEST_BOARD_URL + "/boards/Ecosystem/categories", self.paths)
 
     def test_skill_documents_harness_stdin_without_quoting(self):
         skill = (REPO_ROOT / "docker/skills/project-board/SKILL.md").read_text(encoding="utf-8")
