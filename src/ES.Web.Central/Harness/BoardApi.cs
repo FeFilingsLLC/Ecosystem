@@ -130,10 +130,20 @@ namespace ES.Web.Central.Harness
 
         // ---------------------------------------------------------------- cards
 
-        public async Task<List<CardRow>> ListCardsAsync(string slug, bool includeArchived = false)
+        public async Task<List<CardRow>> ListCardsAsync(string slug, bool includeArchived = false,
+                                                        long? columnId = null, string assignedAgentId = null,
+                                                        long? categoryId = null, bool? overdue = null)
         {
+            // Unset filters stay out of the query string, so existing callers retain the old request.
+            var query = new List<string> { $"includeArchived={(includeArchived ? "true" : "false")}" };
+            if (columnId.HasValue) query.Add($"columnId={columnId.Value}");
+            if (!string.IsNullOrWhiteSpace(assignedAgentId))
+                query.Add($"assignedAgentId={Uri.EscapeDataString(assignedAgentId)}");
+            if (categoryId.HasValue) query.Add($"categoryId={categoryId.Value}");
+            if (overdue.HasValue) query.Add($"overdue={(overdue.Value ? "true" : "false")}");
+
             JsonElement root = await _endpoint.GetAsync(
-                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/cards?includeArchived={(includeArchived ? "true" : "false")}");
+                $"/api/v1/boards/{Uri.EscapeDataString(slug)}/cards?{string.Join("&", query)}");
             return Items(root).Select(Card).ToList();
         }
 

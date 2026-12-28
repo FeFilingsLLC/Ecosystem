@@ -354,6 +354,13 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
 /* Cards stack as tiles with an even gap between them, not as hairline-separated rows. */
 .col-cards { display: flex; flex-direction: column; gap: 8px; }
 
+/* Search and server-backed card filters are view state, not another board-action group. */
+.board-filter-bar { align-items: center; }
+.board-filter-bar .toolbar-group { flex-wrap: wrap; }
+.board-filter-bar input[type="search"] { min-width: 14rem; }
+.board-filter-count { white-space: nowrap; font-weight: 600; }
+.board-filter-empty { margin: 4px 0; padding: 10px; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
+
 .col-add { margin: 10px 0 0; gap: 6px; flex-wrap: nowrap; }
 .col-add input { flex: 1 1 auto; min-width: 0; }
 

@@ -1,4 +1,4 @@
-﻿@page "/board"
+@page "/board"
 @inject ICentralHost Host
 
 <PageTitle>Ecosystem Central — Project board</PageTitle>
@@ -434,6 +434,52 @@ else
             <BurnPanel BoardSlug="@_board.Slug" Columns="_columns.Select(g => g.Column).ToList()" OnChanged="ReloadAsync" />
         }
 
+        @* These controls change only this page's view. The burn panel above and the card-action model
+           continue to use the unfiltered column groups loaded for this board. *@
+        <div class="toolbar board-filter-bar" aria-label="Card view filters">
+            <div class="toolbar-group">
+                <span class="group-label">Filter cards</span>
+                <label class="lbl" for="board-card-search">Search</label>
+                <input id="board-card-search" type="search" value="@_filterSearch" @oninput="SearchCards"
+                       placeholder="title or description" title="Narrow cards by title or description"
+                       aria-label="Search cards by title or description" />
+
+                <label class="lbl" for="board-agent-filter">Agent</label>
+                <select id="board-agent-filter" value="@_filterAgent" @onchange="ChangeAgentFilterAsync"
+                        disabled="@_busy" title="Show only cards assigned to this agent"
+                        aria-label="Filter cards by agent">
+                    <option value="">All agents</option>
+                    @foreach (string agent in AgentOptions)
+                    {
+                        <option value="@agent">@agent</option>
+                    }
+                </select>
+
+                <label class="lbl" for="board-category-filter">Category</label>
+                <select id="board-category-filter" value="@_filterCategoryId" @onchange="ChangeCategoryFilterAsync"
+                        disabled="@_busy" title="Show only cards in this category"
+                        aria-label="Filter cards by category">
+                    <option value="">All categories</option>
+                    @foreach (CategoryRow category in _categories)
+                    {
+                        <option value="@category.Id">@category.Name</option>
+                    }
+                </select>
+
+                <label class="checkrow inline" title="Show only cards whose due date is before today">
+                    <input type="checkbox" checked="@_filterOverdue" @onchange="ChangeOverdueFilterAsync"
+                           disabled="@_busy" aria-label="Overdue only" /> overdue only
+                </label>
+
+                <button class="btn small ghost" @onclick="ClearFiltersAsync" disabled="@_busy"
+                        title="Clear all card view filters" aria-label="Clear card filters">Clear</button>
+            </div>
+            <span class="muted small board-filter-count" role="status" aria-live="polite">
+                showing @VisibleCardCount of @_allCards.Count cards
+            </span>
+            <span class="muted small">View filters only — cards and burn columns are not changed.</span>
+        </div>
+
         @if (_columns == null)
         {
             <p class="muted">Loading…</p>
@@ -448,6 +494,7 @@ else
             <div class="board-strip">
                 @foreach (ColumnGroup group in _columns)
                 {
+                    List<CardLine> visibleCards = VisibleCards(group);
                     <div class="panel board-col @(group.Column.Archived ? "muted" : "")">
                         @* The column header: name, count and the column's own controls, together at the
                            top of every column. The count is new — it says how much work the column holds
@@ -458,7 +505,7 @@ else
                                        @onchange="e => RenameColumnAsync(group.Column, e.Value?.ToString())"
                                        title="Rename this column (applies when you leave the field)" />
                                 <span class="pill off col-count"
-                                      title="How many cards this column holds">@group.Cards.Count @(group.Cards.Count == 1 ? "card" : "cards")</span>
+                                      title="Showing @visibleCards.Count of @group.Cards.Count cards in this column">@visibleCards.Count/@group.Cards.Count @(group.Cards.Count == 1 ? "card" : "cards")</span>
                             </div>
 
                             @* Order · archive · delete, smallest to largest consequence. ⚠️ Delete is offered
@@ -490,7 +537,13 @@ else
                         @* Each card is its own tile, stacked with an even gap — .col-cards spaces them and
                            .card-row in site.css draws the surface, so no hairline rows remain. *@
                         <div class="col-cards">
-                        @foreach (CardLine line in group.Cards)
+                        @if (visibleCards.Count == 0)
+                        {
+                            <p class="muted small board-filter-empty" role="status">
+                                @(group.Cards.Count == 0 ? "No cards in this column." : "No cards match the current view filters.")
+                            </p>
+                        }
+                        @foreach (CardLine line in visibleCards)
                         {
                             <div class="card-row @(line.Card.Archived ? "muted" : "")">
                                 <div class="card-line">
@@ -595,8 +648,22 @@ else
     private BoardRow _board;
     private long? _cardId;
     private List<ColumnGroup> _columns;
+    private List<CardRow> _allCards = new();
+    private List<CardRow> _serviceFilteredCards = new();
     private List<CategoryRow> _categories = new();
     private Dictionary<long, List<long>> _categoryMap = new();
+
+    // View state only. Server filters narrow the loaded set; search narrows it again in the browser.
+    private string _filterSearch = string.Empty;
+    private string _filterAgent = string.Empty;
+    private long? _filterCategoryId;
+    private bool _filterOverdue;
+    private IEnumerable<string> AgentOptions => _allCards
+        .Select(card => card.AssignedAgentId)
+        .Where(agent => !string.IsNullOrWhiteSpace(agent))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(agent => agent, StringComparer.OrdinalIgnoreCase);
+    private int VisibleCardCount => _columns?.Sum(group => VisibleCards(group).Count) ?? 0;
 
     private BoardTokenStatus _token;
     private string _tokenInput = string.Empty;
@@ -742,27 +809,34 @@ else
             using IBoardHost api = Open();
             if (api == null) return;
 
+            // Filter values belong to one board's view, never to the next board opened in this page.
+            if (_board == null || _board.Id != board.Id) ResetFilters();
+
             _board = board;
             _boardName = board.Name;
             // A board switch must never leave the previous board's category names or ids on its cards.
             _columns = null;
+            _allCards = new List<CardRow>();
+            _serviceFilteredCards = new List<CardRow>();
             _categories = new List<CategoryRow>();
             _categoryMap = new Dictionary<long, List<long>>();
 
             List<ColumnRow> columns = await api.ListColumnsAsync(board.Slug, _showArchived);
-            List<CardRow> cards = await api.ListCardsAsync(board.Slug, _showArchived);
+            _allCards = await api.ListCardsAsync(board.Slug, _showArchived);
+            _serviceFilteredCards = await ListServiceFilteredCardsAsync(api, board.Slug);
             // ONE board-level read of each: card tiles only look these cached values up.
             _categories = await api.ListCategoriesAsync(board.Slug);
             _categoryMap = await api.CategoryMapAsync(board.Slug);
 
             // Cards are a separate read from columns — the columns payload does NOT nest them — so the
-            // groups are built here rather than assumed present in the column JSON.
+            // groups are built here rather than assumed present in the column JSON. These groups always
+            // hold every loaded card: filters only choose which of their lines the view renders.
             _columns = columns
                 .Select((column, index) => new ColumnGroup(
                     column, index,
                     index > 0 ? columns[index - 1].Id : 0,
                     index < columns.Count - 1 ? columns[index + 1].Id : 0,
-                    cards.Where(c => c.ColumnId == column.Id)
+                    _allCards.Where(c => c.ColumnId == column.Id)
                          .Select((c, i) => new CardLine(c, i)).ToList()))
                 .ToList();
         }
@@ -780,9 +854,78 @@ else
     {
         _board = null;
         _columns = null;
+        _allCards = new List<CardRow>();
+        _serviceFilteredCards = new List<CardRow>();
         _categories = new List<CategoryRow>();
         _categoryMap = new Dictionary<long, List<long>>();
+        ResetFilters();
         await LoadBoardsAsync();
+    }
+
+    // ---------------------------------------------------------------- card view filters
+
+    private bool HasServerFilters => !string.IsNullOrWhiteSpace(_filterAgent)
+                                     || _filterCategoryId.HasValue || _filterOverdue;
+
+    private async Task<List<CardRow>> ListServiceFilteredCardsAsync(IBoardHost api, string slug)
+    {
+        if (!HasServerFilters) return _allCards;
+
+        return await api.ListCardsAsync(slug, _showArchived,
+            assignedAgentId: string.IsNullOrWhiteSpace(_filterAgent) ? null : _filterAgent,
+            categoryId: _filterCategoryId,
+            overdue: _filterOverdue ? true : null);
+    }
+
+    private List<CardLine> VisibleCards(ColumnGroup group)
+    {
+        var serviceIds = new HashSet<long>(_serviceFilteredCards
+            .Where(card => card.ColumnId == group.Column.Id)
+            .Select(card => card.Id));
+
+        return group.Cards.Where(line => serviceIds.Contains(line.Card.Id) && MatchesSearch(line.Card)).ToList();
+    }
+
+    private bool MatchesSearch(CardRow card)
+    {
+        if (string.IsNullOrWhiteSpace(_filterSearch)) return true;
+
+        return (card.Title?.Contains(_filterSearch, StringComparison.OrdinalIgnoreCase) ?? false)
+               || (card.Description?.Contains(_filterSearch, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    private void SearchCards(ChangeEventArgs args) => _filterSearch = args.Value?.ToString() ?? string.Empty;
+
+    private async Task ChangeAgentFilterAsync(ChangeEventArgs args)
+    {
+        _filterAgent = args.Value?.ToString() ?? string.Empty;
+        await OpenAsync(_board);
+    }
+
+    private async Task ChangeCategoryFilterAsync(ChangeEventArgs args)
+    {
+        _filterCategoryId = long.TryParse(args.Value?.ToString(), out long id) ? id : null;
+        await OpenAsync(_board);
+    }
+
+    private async Task ChangeOverdueFilterAsync(ChangeEventArgs args)
+    {
+        _filterOverdue = args.Value is bool on && on;
+        await OpenAsync(_board);
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        ResetFilters();
+        await OpenAsync(_board);
+    }
+
+    private void ResetFilters()
+    {
+        _filterSearch = string.Empty;
+        _filterAgent = string.Empty;
+        _filterCategoryId = null;
+        _filterOverdue = false;
     }
 
     // ---------------------------------------------------------------- card-face lookups
