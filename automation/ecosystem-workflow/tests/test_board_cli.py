@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import tempfile
 import unittest
 import urllib.error
 from unittest.mock import patch
@@ -26,9 +27,14 @@ TEST_BOARD_URL = "http://board.test/api/v1"
 class BoardCliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # BOARD_URL is read when the script is imported, so set it before loading the module.
+        # BOARD_URL and BOARD_TOKEN_FILE are read when the script is imported, so set them first.
         cls.previous_board_url = os.environ.get("BOARD_URL")
+        cls.previous_token_file = os.environ.get("BOARD_TOKEN_FILE")
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        token_file = Path(cls.temp_dir.name) / "token"
+        token_file.write_text("test-token", encoding="utf-8")
         os.environ["BOARD_URL"] = TEST_BOARD_URL
+        os.environ["BOARD_TOKEN_FILE"] = str(token_file)
         spec = importlib.util.spec_from_file_location("project_board_cli_under_test", BOARD_SCRIPT)
         cls.board = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.board)
@@ -39,6 +45,11 @@ class BoardCliTests(unittest.TestCase):
             os.environ.pop("BOARD_URL", None)
         else:
             os.environ["BOARD_URL"] = cls.previous_board_url
+        if cls.previous_token_file is None:
+            os.environ.pop("BOARD_TOKEN_FILE", None)
+        else:
+            os.environ["BOARD_TOKEN_FILE"] = cls.previous_token_file
+        cls.temp_dir.cleanup()
 
     def setUp(self):
         self.paths = []
