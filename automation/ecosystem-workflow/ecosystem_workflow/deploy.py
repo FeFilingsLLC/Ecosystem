@@ -23,6 +23,7 @@ from typing import Any
 from .config import WorkflowConfig
 
 _VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+_GATE_SERVICE = "nginx"
 _REQUIRED_CONTAINERS = (
     "ecosystem-escentral",
     "ecosystem-esengine",
@@ -233,6 +234,20 @@ def _compose(compose_dir: Path, tag: str, *args: str, timeout: int = 900) -> sub
     return result
 
 
+def _recreate_gate(compose_dir: Path, tag: str) -> subprocess.CompletedProcess[str]:
+    """Recreate the TLS gate so nginx re-resolves its sibling upstream addresses.
+
+    nginx resolves upstream hostnames once at startup. `up -d` recreates service
+    containers with new bridge addresses while the gate container stays untouched,
+    leaving 443 and 8444 pointed at dead addresses (502 Bad Gateway). The estate's
+    own docker/scripts/update.sh already force-recreates the gate for this reason;
+    the EC2 reconciler must do the same, including after a rollback.
+    """
+    return _compose(
+        compose_dir, tag, "up", "-d", "--no-deps", "--force-recreate", _GATE_SERVICE, timeout=300
+    )
+
+
 def _containers_healthy(timeout: int = 180) -> tuple[bool, str]:
     deadline = time.monotonic() + timeout
     last = ""
@@ -295,20 +310,34 @@ def deploy_release(config: WorkflowConfig, tag: str | None = None, dry_run: bool
     up = _compose(config.compose_dir, version, "up", "-d", "--remove-orphans")
     if up.returncode != 0:
         rollback = _compose(config.compose_dir, old_tag, "up", "-d", "--remove-orphans")
+        rollback_gate = _recreate_gate(config.compose_dir, old_tag)
         return DeployResult(
             action="up_failed",
             version=version,
             previous=current,
-            detail=((up.stderr or up.stdout).strip()[-300:] + " | rollback rc=" + str(rollback.returncode)),
+            detail=((up.stderr or up.stdout).strip()[-300:] + " | rollback rc=" + str(rollback.returncode)
+                    + " gate rc=" + str(rollback_gate.returncode)),
+        )
+    gate = _recreate_gate(config.compose_dir, version)
+    if gate.returncode != 0:
+        rollback = _compose(config.compose_dir, old_tag, "up", "-d", "--remove-orphans")
+        rollback_gate = _recreate_gate(config.compose_dir, old_tag)
+        return DeployResult(
+            action="gate_failed",
+            version=version,
+            previous=current,
+            detail=((gate.stderr or gate.stdout).strip()[-300:] + " | rollback rc=" + str(rollback.returncode)
+                    + " gate rc=" + str(rollback_gate.returncode)),
         )
     healthy, detail = _containers_healthy()
     if not healthy:
         rollback = _compose(config.compose_dir, old_tag, "up", "-d", "--remove-orphans")
+        rollback_gate = _recreate_gate(config.compose_dir, old_tag)
         return DeployResult(
             action="health_failed",
             version=version,
             previous=current,
-            detail=f"{detail} | rollback rc={rollback.returncode}",
+            detail=(f"{detail} | rollback rc={rollback.returncode} gate rc={rollback_gate.returncode}"),
         )
 
     _write_env_tag(env_path, version)
