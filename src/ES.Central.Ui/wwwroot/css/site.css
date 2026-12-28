@@ -404,6 +404,26 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
 
 .card-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+/* Card-face metadata follows the standalone board: a due date turns warning-coloured only when it is
+   overdue, and design is the loud tier. Both use the theme's warning tokens, including its pale themes. */
+.card-chips .card-due,
+.card-chips .card-tier {
+    font-size: 11px;
+    letter-spacing: .04em;
+    white-space: nowrap;
+}
+
+.card-chips .card-tier { text-transform: uppercase; letter-spacing: .1em; }
+
+/* A category keeps its own colour in every theme. White text needs a dark enough colour: the standalone
+   board uses white-on-colour too, and #8a8579 is the fallback when the category has no colour. */
+.card-chips .card-category {
+    color: #ffffff;
+    border-color: transparent;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, .35);
+    overflow-wrap: anywhere;
+}
+
 .card-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 
 .card-actions .group {

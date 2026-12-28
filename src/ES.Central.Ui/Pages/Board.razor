@@ -506,13 +506,31 @@ else
                                     }
                                 </div>
 
-                                @* Where the card will run and who it will run as — the two things the board's
-                                   own card shows as chips, so the console does not hide them. *@
+                                @* The standalone board's card face, without opening the card: when it is due,
+                                   who it runs as, its categories and tier, then a non-default engine. *@
                                 <div class="card-foot">
                                     <div class="card-chips">
+                                        @if (!string.IsNullOrWhiteSpace(line.Card.DueDate))
+                                        {
+                                            <span class="pill card-due @(IsOverdue(line.Card) ? "warn" : "")"
+                                                  title="@(IsOverdue(line.Card) ? "Overdue — due date is before today" : "Due date")">due @DueDatePrefix(line.Card.DueDate)</span>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(line.Card.AssignedAgentId))
                                         {
                                             <span class="pill off" title="Assigned agent">@line.Card.AssignedAgentId</span>
+                                        }
+                                        @foreach (CategoryRow category in CategoriesFor(line.Card.Id))
+                                        {
+                                            @if (!string.IsNullOrWhiteSpace(category.Name))
+                                            {
+                                                <span class="pill card-category" title="Category"
+                                                      style="background: @(string.IsNullOrWhiteSpace(category.Colour) ? "#8a8579" : category.Colour)">@category.Name</span>
+                                            }
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(line.Card.Tier))
+                                        {
+                                            <span class="pill card-tier @(line.Card.Tier == "design" ? "warn" : "")"
+                                                  title="Tier">@line.Card.Tier</span>
                                         }
                                         @if (!string.IsNullOrWhiteSpace(line.Card.EngineId) && line.Card.EngineId != "default")
                                         {
@@ -575,6 +593,8 @@ else
     private BoardRow _board;
     private long? _cardId;
     private List<ColumnGroup> _columns;
+    private List<CategoryRow> _categories = new();
+    private Dictionary<long, List<long>> _categoryMap = new();
 
     private BoardTokenStatus _token;
     private string _tokenInput = string.Empty;
@@ -722,9 +742,16 @@ else
 
             _board = board;
             _boardName = board.Name;
+            // A board switch must never leave the previous board's category names or ids on its cards.
+            _columns = null;
+            _categories = new List<CategoryRow>();
+            _categoryMap = new Dictionary<long, List<long>>();
 
             List<ColumnRow> columns = await api.ListColumnsAsync(board.Slug, _showArchived);
             List<CardRow> cards = await api.ListCardsAsync(board.Slug, _showArchived);
+            // ONE board-level read of each: card tiles only look these cached values up.
+            _categories = await api.ListCategoriesAsync(board.Slug);
+            _categoryMap = await api.CategoryMapAsync(board.Slug);
 
             // Cards are a separate read from columns — the columns payload does NOT nest them — so the
             // groups are built here rather than assumed present in the column JSON.
@@ -751,7 +778,31 @@ else
     {
         _board = null;
         _columns = null;
+        _categories = new List<CategoryRow>();
+        _categoryMap = new Dictionary<long, List<long>>();
         await LoadBoardsAsync();
+    }
+
+    // ---------------------------------------------------------------- card-face lookups
+
+    /// <summary>Only the date prefix is compared, ordinal and timezone-free, as on the standalone board.</summary>
+    private static string DueDatePrefix(string dueDate) =>
+        dueDate != null && dueDate.Length >= 10 ? dueDate.Substring(0, 10) : dueDate;
+
+    private static bool IsOverdue(CardRow card) =>
+        !card.Archived
+        && !string.IsNullOrWhiteSpace(card.DueDate)
+        && string.CompareOrdinal(DueDatePrefix(card.DueDate),
+                                 DateTime.UtcNow.ToString("yyyy-MM-dd")) < 0;
+
+    /// <summary>Map ids with no category, and categories with no name, produce no chip at all.</summary>
+    private IEnumerable<CategoryRow> CategoriesFor(long cardId)
+    {
+        if (_categoryMap == null || !_categoryMap.TryGetValue(cardId, out List<long> ids) || ids == null)
+            return Enumerable.Empty<CategoryRow>();
+
+        return ids.Select(id => _categories?.FirstOrDefault(category => category.Id == id))
+                  .Where(category => category != null);
     }
 
     // ---------------------------------------------------------------- boards
