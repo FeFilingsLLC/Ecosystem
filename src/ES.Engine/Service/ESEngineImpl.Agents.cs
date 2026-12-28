@@ -236,19 +236,35 @@ namespace ES.Engine.Service
         internal const int GLOBAL_PROMPT_MAX_BYTES = 0;
 
         /// <summary>
-        /// The placeholder system prompt every run starts from until the owner stores a custom one.
+        /// The DEFAULT system prompt every run starts from until the owner stores a custom one.
         ///
-        /// Card #47 owns the REAL wording; this is a short, certainly-true stand-in so the store has
-        /// something sensible to return when no file exists. It is the ONE place to replace: swapping
-        /// the words is editing this constant, not hunting for a string. (Deliberately no note inside
-        /// the prompt text itself — the text is instructions a model believes, and a comment there is
-        /// paid for on every run.)
+        /// ⚠️ THE WORDS ARE NOT HERE. Card #47 owns them and they live in ONE file,
+        /// <see cref="EngineGlobalPromptDefaults"/>: two defaults — one for a docker container, one for
+        /// a bare-metal box — with the box facts interpolated at the moment the prompt is built, and
+        /// the rule that picks between them. A wording change is a diff in that file and nothing else.
+        ///
+        /// ⚠️ THIS IS A PROPERTY, NOT A CONST, AND THAT IS THE POINT: the text cannot be a compiled
+        /// string, because every engine would then describe somebody else's box. It is composed from
+        /// this machine's facts each time it is asked for, so it states the machine the run is on.
+        ///
+        /// ⚠️ It is read at the START of a run and nowhere else (see
+        /// <see cref="ReadGlobalSystemPrompt"/>), so the bytes at the head of a thread do not change
+        /// under a prefix cache while that thread is running.
         /// </summary>
-        internal const string DEFAULT_GLOBAL_SYSTEM_PROMPT =
-            "You run inside the Ecosystem harness. The Ecosystem harness is an agent harness the owner "
-            + "runs on a box: it hosts the tools and the connections this agent is granted. A run is one "
-            + "thread of work, carried out with exactly the tools that agent was granted — nothing more. "
-            + "Follow the agent's own instructions and use only what the run provides.";
+        internal static string DEFAULT_GLOBAL_SYSTEM_PROMPT => DefaultGlobalSystemPrompt().Text;
+
+        /// <summary>
+        /// The default prompt AND how it was arrived at: the text, WHICH of the two defaults was
+        /// picked, the evidence for that choice, and the text's size in BYTES.
+        ///
+        /// ⚠️ The last three travel with the text rather than being re-derived by whoever wants to show
+        /// them (#44/#45). The prompt is uncapped, so its byte count is the only bound anyone will ever
+        /// see; and a detected choice nobody can inspect is indistinguishable from a guess.
+        ///
+        /// Never throws: a fact that cannot be read arrives as "unknown" and the text still builds.
+        /// </summary>
+        internal static EngineGlobalPromptDefaults.Composed DefaultGlobalSystemPrompt() =>
+            EngineGlobalPromptDefaults.Read();
 
         /// <summary>
         /// Where the global system prompt lives: the memory file named by <see cref="GLOBAL_PROMPT_ID"/>.
