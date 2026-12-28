@@ -13,8 +13,10 @@ instead of numbered, and every refusal says what to do next rather than printing
   board.py columns [--board SLUG]
   board.py cards [--board SLUG] [--column NAME] [--assignee AGENT] [--overdue]
   board.py card ID [--events N]
-  board.py create [--board SLUG] --column NAME --title TITLE [--description TEXT] [--assignee AGENT]
-  board.py edit ID [--title TITLE] [--description TEXT | --description-file FILE] [--due DATE]
+  board.py create [--board SLUG] --column NAME (--title TITLE | --title-file FILE|-)
+                   [--description TEXT] [--assignee AGENT]
+  board.py edit ID [--title TITLE | --title-file FILE|-]
+                   [--description TEXT | --description-file FILE] [--due DATE]
                    [--assignee AGENT]
   board.py move ID COLUMN [--position N]
   board.py note ID TEXT
@@ -55,6 +57,9 @@ TOKEN_FILE = os.environ.get("BOARD_TOKEN_FILE", "/rt/appData/projects/token")
 # `BOARD_ACTOR=x board.py …` arrives as a stray token and the command fails; without an actor the
 # history then records the fallback whatever agent really ran. ES_AGENT_ID is set by the engine for
 # every skill script (and is reserved, so a credential file cannot spoof it).
+# ⚠️ `run_skill_script` also whitespace-splits `args`: quotes are not shell syntax and cannot keep a
+# multi-word title in one token. Pass the title through stdin with `--title-file -` and the tool's
+# `input`, or send a JSON title through `apply -`; never try to quote it in `args`.
 DEFAULT_ACTOR = (os.environ.get("BOARD_ACTOR") or os.environ.get("ES_AGENT_ID") or "software-1").strip()
 
 
@@ -446,7 +451,24 @@ def cmd_agents(args):
         print(" - %s" % agent)
 
 
+def _title_from_args(args):
+    """Read a title literally from a file or stdin when argv cannot carry its spaces."""
+    if args.title is not None and args.title_file is not None:
+        raise BoardError("give --title or --title-file, not both.")
+    if args.title_file is None:
+        return args.title
+    if args.title_file == "-":
+        return sys.stdin.read()
+    try:
+        with open(args.title_file, encoding="utf-8") as handle:
+            return handle.read()
+    except OSError as exc:
+        raise BoardError("cannot read %s (%s)" % (args.title_file, exc))
+
+
 def cmd_create(args):
+    args.title = _title_from_args(args)
+
     # A brief longer than a paragraph belongs in a file: argv has limits, and a 300 KB description
     # pasted into a command line is how a launch fails with "argument list too long".
     if args.description_file:
@@ -464,10 +486,11 @@ def cmd_create(args):
 
 
 def cmd_edit(args):
+    args.title = _title_from_args(args)
     if not any([args.title is not None, args.description is not None,
                 args.description_file is not None, args.due is not None, args.assignee is not None,
                 getattr(args, "tier", None) is not None]):
-        raise BoardError("nothing to change. Give at least one of --title, --description, "
+        raise BoardError("nothing to change. Give at least one of --title, --title-file, --description, "
                          "--description-file, --due, --assignee, --tier.")
 
     changes = {}
@@ -804,7 +827,9 @@ def build_parser():
     p = add("create", "create a card", cmd_create)
     p.add_argument("--board", default=None)
     p.add_argument("--column", required=True)
-    p.add_argument("--title", required=True)
+    title = p.add_mutually_exclusive_group(required=True)
+    title.add_argument("--title")
+    title.add_argument("--title-file", help="read the title literally from a file, or - for stdin")
     p.add_argument("--description", default="")
     p.add_argument("--description-file", help="read the brief from a file (for long ones)")
     p.add_argument("--assignee", default=None)
@@ -816,7 +841,9 @@ def build_parser():
 
     p = add("edit", "change a card's title, description, due date or assignee", cmd_edit)
     p.add_argument("id", type=int)
-    p.add_argument("--title")
+    title = p.add_mutually_exclusive_group()
+    title.add_argument("--title")
+    title.add_argument("--title-file", help="read the title literally from a file, or - for stdin")
     p.add_argument("--description")
     p.add_argument("--description-file")
     p.add_argument("--due", help="YYYY-MM-DD, or 'none' to clear")

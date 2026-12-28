@@ -37,6 +37,24 @@ names them and refuses; this stack therefore needs `Aquarium` or `Ecosystem`. Th
 `--board` on `columns`, `cards`, `create`, `move`, `break`, `apply` and `delete-column`. An explicit slug
 is always used unchanged. `#58` is a card id; column names are used wherever a column is asked for.
 
+## Multi-word text from the harness
+
+The harness runner's `args` is **whitespace-split** and **cannot carry quoted spaces**: it honours no shell
+quoting. For example, `--title "Fix X"` arrives as separate tokens. Do not fight quoting: put the text in
+the tool's `input` and read it from stdin. These calls run verbatim from `run_skill_script`:
+
+```python
+run_skill_script(skill="project-board", script="board.py", args="create --board Ecosystem --column TODO --title-file -", input="Fix the multi-word title")
+run_skill_script(skill="project-board", script="board.py", args="edit 59 --title-file -", input="A better multi-word title")
+```
+
+`--title-file FILE` also reads a file literally; use `-` for stdin. Give `--title` or `--title-file`, not
+both. For batches, JSON strings preserve spaces without any argv quoting:
+
+```python
+run_skill_script(skill="project-board", script="board.py", args="apply -", input='[{"op":"create","board":"Ecosystem","column":"TODO","title":"Fix the multi-word title"}]')
+```
+
 ## Read and change
 
 ```sh
@@ -51,6 +69,7 @@ python3 $CLI boards --json                 # --json works on every command
 For writes, set `BOARD` to your board and `CARD` to a card id returned by `create`. This stack's column
 names are `TODO`, `Completed` and `Blocked`; agent ids come from `agents` (for example `software-1`).
 Never practise writes on a live board: run `python3 $CLI new scratch --columns "TODO,Completed,Blocked"` first.
+The quoted commands below are for a plain shell, not the whitespace-splitting harness runner:
 
 | Goal | Command |
 |---|---|

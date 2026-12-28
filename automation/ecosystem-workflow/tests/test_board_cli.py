@@ -42,11 +42,15 @@ class BoardCliTests(unittest.TestCase):
 
     def setUp(self):
         self.paths = []
+        self.requests = []
 
         def fake_urlopen(request, timeout):
+            self.requests.append(request)
             self.paths.append(request.full_url)
             path = request.full_url[len(TEST_BOARD_URL):]
             payload = self.responses[path]
+            if callable(payload):
+                payload = payload(request)
             if isinstance(payload, Exception):
                 raise payload
             return FakeResponse(payload)
@@ -203,6 +207,71 @@ class BoardCliTests(unittest.TestCase):
             self.board.main()
         self.assertEqual(created, {"board": "Aquarium", "column_id": 1, "title": "Scratch"})
         self.assertNotIn(TEST_BOARD_URL + "/boards", self.paths)
+
+    def run_success(self, argv, stdin=""):
+        """Run the argv a whitespace-splitting harness runner would build."""
+        stdout = io.StringIO()
+        with (
+            patch.object(self.board.sys, "argv", ["board.py", *argv]),
+            patch.object(self.board.sys, "stdin", io.StringIO(stdin)),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.board.main()
+        return stdout.getvalue()
+
+    def request_body(self, method):
+        request = next(request for request in self.requests if request.get_method() == method)
+        return json.loads(request.data.decode("utf-8"))
+
+    def test_create_title_stdin_survives_harness_whitespace_split(self):
+        title = "Fix the multi-word title"
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
+            "/boards/Ecosystem/cards": {"id": 59, "title": title},
+        })
+        argv = "create --board Ecosystem --column TODO --title-file -".split()
+
+        self.run_success(argv, title)
+
+        self.assertEqual(self.request_body("POST")["title"], title)
+
+    def test_edit_title_stdin_survives_harness_whitespace_split(self):
+        title = "A better multi-word title"
+
+        def card_response(request):
+            if request.get_method() == "PATCH":
+                return {"id": 59, "title": title}
+            return {
+                "card": {
+                    "id": 59,
+                    "title": "Old title",
+                    "description": "Keep this body",
+                    "version": 3,
+                },
+                "categoryIds": [],
+            }
+
+        self.responses["/cards/59"] = card_response
+        argv = "edit 59 --title-file -".split()
+
+        self.run_success(argv, title)
+
+        body = self.request_body("PATCH")
+        self.assertEqual(body["title"], title)
+        self.assertEqual(body["description"], "Keep this body")
+
+    def test_skill_documents_harness_stdin_without_quoting(self):
+        skill = (REPO_ROOT / "docker/skills/project-board/SKILL.md").read_text(encoding="utf-8")
+
+        self.assertIn("whitespace-split", skill)
+        self.assertIn("cannot carry quoted spaces", skill)
+        self.assertIn('run_skill_script(skill="project-board", script="board.py", '
+                      'args="create --board Ecosystem --column TODO --title-file -", '
+                      'input="Fix the multi-word title")', skill)
+        self.assertIn('run_skill_script(skill="project-board", script="board.py", '
+                      'args="edit 59 --title-file -", input="A better multi-word title")', skill)
+        self.assertIn('args="apply -"', skill)
 
 
 class FakeResponse:
