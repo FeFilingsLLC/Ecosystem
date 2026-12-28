@@ -107,6 +107,10 @@ services:
       # the owner has had to chmod it by hand on every deployment since — which is a deployment defect
       # disguised as a permission problem. The bootstrap and the seed both set ownership to 10001.
       - ${REPOS_PATH:-./repos}:/home/agent/repos:rw
+      # ⚠️ READ-WRITE too, for a different reason: `tools` is where an agent INSTALLS a toolchain (an SDK,
+      # a compiler), so a read-only mount makes every install fail at its last step. A checkout is working
+      # space — that is what `repos` is for; this is not. The bootstrap sets ownership to 10001.
+      - ${TOOLS_PATH:-./tools}:/home/agent/tools:rw
       # The optional toolchain (ripgrep, jq, node, JDK 21). Empty until somebody runs
       # `bootstrap-host.sh --with-repo-tools`; read-only here so the engine cannot rewrite its own tools.
       - engine-tools:/opt/tools:ro

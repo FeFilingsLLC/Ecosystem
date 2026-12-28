@@ -596,14 +596,44 @@ namespace ES.Engine.Service
                 return roots.Where(Directory.Exists).ToList();
             }
 
-            foreach (string fallback in new[]
-                     {
-                         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "repos"),
-                         "/tmp"
-                     })
+            // Order matters: callers take roots[0] as the default working directory (`TryResolveWorkingDirectory`)
+            // and generated images are written under it (`EngineImageGeneration`). That must stay `repos` — the
+            // checkout — so `tools` goes between the defaults rather than before them.
+            return ExistingRoots(
+                DefaultRootCandidates(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+                Directory.Exists);
+        }
+
+        /// <summary>
+        /// The roots an agent gets when TERMINALROOTS is not configured, IN ORDER.
+        ///
+        /// `repos` first because it is the default working directory and where a checkout lives;
+        /// `tools` after it, for installed toolchains — an SDK does not belong beside the tree agents clone,
+        /// worktree into and `git clean` through; `/tmp` last as scratch, which is wiped with the container.
+        /// Pure: nothing here touches the filesystem, so a test can assert the order.
+        /// </summary>
+        internal static List<string> DefaultRootCandidates(string home)
+        {
+            return new List<string>
             {
-                if (Directory.Exists(fallback))
-                    roots.Add(Path.GetFullPath(fallback));
+                Path.Combine(home, "repos"),
+                Path.Combine(home, "tools"),
+                "/tmp"
+            };
+        }
+
+        /// <summary>
+        /// Keep the candidates that actually exist, expanded to full paths. A directory nobody has created yet
+        /// is skipped rather than handed to an agent as a root it cannot enter.
+        /// </summary>
+        internal static List<string> ExistingRoots(List<string> candidates, Func<string, bool> directoryExists)
+        {
+            List<string> roots = new List<string>();
+
+            foreach (string candidate in candidates)
+            {
+                if (directoryExists(candidate))
+                    roots.Add(Path.GetFullPath(candidate));
             }
 
             return roots;
