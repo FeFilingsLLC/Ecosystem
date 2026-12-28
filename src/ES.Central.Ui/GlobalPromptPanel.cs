@@ -291,7 +291,7 @@ namespace ES.Central.Ui
         /// rather than an empty editor — "no custom prompt" is a default, never a blank box.
         /// </summary>
         public const string RevertDoneLine =
-            "Reverted: the custom prompt is gone and the engine's default is in force again. It reaches new "
+            "Reverted: the custom prompt is gone and the engine's default is in force again. It reaches NEW "
             + "sessions only; a continued thread keeps the preface it began with.";
 
         /// <summary>
