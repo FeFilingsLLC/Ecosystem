@@ -309,8 +309,8 @@ def _create(board, column_id, title, description="", assignee=None, due=None, id
     # Present and absent are different: [] clears, while an omitted key leaves categories alone.
     if category_ids is not None:
         body["categoryIds"] = category_ids
-    # ⚠️ Sent only when given: an absent key means "leave it alone" on edit, and on create it means the
-    # card is unlabelled — which is the behaviour every existing board keeps.
+    # ⚠️ Tier is sent only when given: an absent key leaves the card unlabelled on create and preserves
+    # the stored label on edit, matching the service's present-or-absent rule.
     if tier is not None:
         body["tier"] = tier.strip().lower() or None
     headers = {}
@@ -831,8 +831,8 @@ def _apply_category_ids(op, board, cache):
 def _apply_ops(ops, board, dry_run):
     """Run a list of ops in order. Stops at the first refusal and says which op it was."""
     results = []
-    # Lazy, batch-local lookups: columns are board-specific; tier and roster lookups are cached per
-    # target as well so a batch never re-fetches them for every op and no state leaks between runs.
+    # Lazy, batch-local lookups: columns, tiers, rosters and categories are cached per target so a
+    # batch never re-fetches them for every op and no state leaks between runs.
     cache = {"columns": {}, "tiers": {}, "agents": {}, "categories": {}}
 
     for index, op in enumerate(ops, start=1):

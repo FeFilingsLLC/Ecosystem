@@ -559,6 +559,16 @@ class BoardCliTests(unittest.TestCase):
         self.assertEqual(body["tier"], "design")
         self.assertEqual(body["categoryIds"], [1, 2])
 
+    def test_direct_title_edit_resends_stored_category_ids(self):
+        self.responses["/cards/7"] = self.card_patch_response([1, 2])
+
+        self.run_success(["edit", "7", "--title", "New title"])
+
+        body = self.request_body("PATCH")
+        self.assertEqual(body["title"], "New title")
+        self.assertEqual(body["categoryIds"], [1, 2])
+        self.assertNotIn(TEST_BOARD_URL + "/boards", self.paths)
+
     def test_apply_dry_run_move_resolves_card_and_column(self):
         cases = (
             ({"op": "move", "id": 7, "column": "NoSuchColumn"}, "no column named"),
@@ -693,6 +703,8 @@ class BoardCliTests(unittest.TestCase):
         category = {"id": 1, "boardId": 9, "name": "Bug", "colour": "red",
                     "archivedAt": None, "version": 7}
         cases = (
+            (["categories", "--board", "Ecosystem", "--json"],
+             "GET", "/boards/Ecosystem/categories", None, None),
             (["categories", "--board", "Ecosystem", "--all", "--json"],
              "GET", "/boards/Ecosystem/categories?includeArchived=true", None, None),
             (["category-create", "--board", "Ecosystem", "--name", "Bug", "--colour", "red"],
@@ -723,6 +735,8 @@ class BoardCliTests(unittest.TestCase):
                     self.assertEqual(json.loads(request.data.decode("utf-8")), body)
                 if version is not None:
                     self.assertEqual(request.get_header("If-match"), version)
+                    self.assertIn(TEST_BOARD_URL +
+                                  "/boards/Ecosystem/categories?includeArchived=true", self.paths)
 
     def test_category_create_and_edit_parse_repeatable_category_flags(self):
         self.responses.update({
@@ -762,6 +776,14 @@ class BoardCliTests(unittest.TestCase):
         self.assertNotIn("Traceback", stderr)
         self.assert_no_writes()
 
+    def test_create_helper_distinguishes_absent_categories_from_an_empty_set(self):
+        with patch.object(self.board, "_call", return_value={"id": 59}) as call:
+            self.board._create("Ecosystem", 4, "x")
+            self.assertNotIn("categoryIds", call.call_args.args[2])
+
+            self.board._create("Ecosystem", 4, "x", category_ids=[])
+            self.assertEqual(call.call_args.args[2]["categoryIds"], [])
+
     def test_plain_create_keeps_the_empty_category_default(self):
         self.responses.update({
             "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
@@ -786,6 +808,12 @@ class BoardCliTests(unittest.TestCase):
         self.assertIn('args="apply -"', skill)
         self.assertIn("`--dry-run` validates every op as the real run would", skill)
         self.assertIn("passing rehearsal means the real run will not refuse for those reasons", skill)
+        self.assertIn("an edit that\ndoes not mention categories leaves the card's category set alone", skill)
+        self.assertIn('"categories": ["Bug","Docs"]', skill)
+        for verb in ("categories", "category-create", "category-edit",
+                     "category-archive", "category-restore"):
+            self.assertIn(verb, skill)
+            self.assertIn(verb, self.board.build_parser().format_help())
 
 
 class FakeResponse:
