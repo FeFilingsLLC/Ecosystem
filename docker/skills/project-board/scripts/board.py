@@ -253,7 +253,9 @@ def _column_card_ids(board, column_id, cache, snapshots=None):
                         continue
                     if column_id is None or card.get("columnId") == column_id:
                         ids.add(int(card["id"]))
-        except BoardError:
+        except (BoardError, KeyError):
+            # KeyError is the harness's stand-in for an endpoint the test double does not serve; a
+            # transport failure is already a BoardError. Either way the snapshot is simply unknown.
             ids = set()
         seen[cache_key] = ids
     return seen[cache_key]
