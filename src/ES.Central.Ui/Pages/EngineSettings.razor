@@ -28,9 +28,8 @@
 <h1>Engine behaviour</h1>
 
 <p class="lede">
-    What happens when a run gets long, what an agent may be handed, and the global system prompt every run
-    begins with. These are the engine's own settings; the proxies and which agent uses which are on their own
-    pages.
+    What happens when a run gets long, what an agent may be handed, and the global system prompt every run begins
+    with. These are the engine's own settings; the proxies and which agent uses which are on their own pages.
 </p>
 
 @if (_error != null) { <div class="notice bad">@_error</div> }
@@ -307,6 +306,8 @@ else
             _promptBusy = false;
         }
     }
+
+    private Task NotifyAsync() => InvokeAsync(StateHasChanged);
 
     private static string Short(Exception exc) => (exc.GetType().Name + ": " + exc.Message).Split('\n')[0];
 }
