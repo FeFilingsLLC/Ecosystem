@@ -234,16 +234,22 @@ namespace ES.Engine.UnitTests
         }
 
         [Fact]
-        public void The_default_prompt_is_short_certainly_true_words()
+        public void The_default_prompt_is_measured_in_bytes_like_every_other_prompt()
         {
-            // Non-blank, measured in bytes like every other prompt cost, and SMALL — under 2000 bytes
-            // so nobody drops an essay in. The real wording is card #47; this is the placeholder.
+            // ⚠️ The default is no longer the ~330-byte placeholder this test was written against: card
+            // #47 replaced it with the real wording — two defaults, with this machine's facts
+            // interpolated — so the "under 2000 bytes" bound that pinned the PLACEHOLDER is gone on
+            // purpose, and the size rule now lives with the words, in
+            // EngineGlobalPromptDefaultsTests (which asserts the ~4096-TOKEN order of magnitude, in
+            // BYTES, and that no number that goes stale is quoted).
+            //
+            // What this test still owns, and what it is for: the default is non-blank, and its cost is
+            // measured by the estate's own BYTE count rather than by a second measurement.
             Assert.False(string.IsNullOrWhiteSpace(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT));
 
             int bytes = ESEngineImpl.GlobalSystemPromptBytes(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT);
 
             Assert.True(bytes > 0);
-            Assert.True(bytes < 2000, $"The default global prompt is {bytes} bytes — an essay is not a prompt.");
 
             // The byte count is the estate's measurement, not a second one.
             Assert.Equal(EngineMemory.ByteCount(ESEngineImpl.DEFAULT_GLOBAL_SYSTEM_PROMPT), bytes);
