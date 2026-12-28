@@ -503,6 +503,8 @@ textarea.prompt-input {
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 /* Both are a flat fill by design, so their shorthand resetting background-image is the intent. */
 .btn.ghost { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+/* The editor's main write is visually primary; archive and permanent delete stay secondary. */
+.btn.primary { background: var(--accent); color: var(--btn-text); }
 .btn.danger { background: linear-gradient(180deg, #e5484d, #c93a3f); }
 .btn.small { padding: 5px 9px; font-size: 12.5px; }
 
@@ -2486,6 +2488,11 @@ table.grid.tight td, table.grid.tight th { padding: 3px 8px; }
 
 .danger-strip .group-label { color: var(--bad, #b3261e); }
 .danger-strip p { margin: 6px 0 8px; }
+
+/* Card detail keeps its title, immediate column move and isolated permanent delete legible together. */
+.card-detail-title { margin: 8px 0 0; overflow-wrap: anywhere; }
+.card-detail-column, .card-detail-actions, .card-detail-delete .row { flex-wrap: wrap; }
+.card-detail-delete { margin-bottom: 12px; }
 
 /* ⚠️ .btn.danger ALREADY EXISTS higher up as a red FILL (line ~324) — so this block must not set a red
    text colour on it, which painted red on red and left the label unreadable. The fill keeps its own white

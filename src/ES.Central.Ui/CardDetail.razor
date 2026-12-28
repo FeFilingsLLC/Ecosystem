@@ -20,9 +20,15 @@
     {
         <span class="pill" title="The service's version of this card; every write states it so two editors cannot silently overwrite each other">v@(_detail.Card.Version)</span>
         @if (_detail.Card.Archived) { <span class="pill off">archived</span> }
+        else { <span class="pill">active</span> }
         <span class="muted small">in @_columnName</span>
     }
 </div>
+
+@if (_detail != null)
+{
+    <h3 class="card-detail-title">@_detail.Card.Title</h3>
+}
 
 @if (_detail == null)
 {
@@ -108,8 +114,24 @@ else
             </div>
         }
 
-        <div class="row" style="margin-top:10px">
-            <button class="btn" @onclick="SaveAsync" disabled="@_busy" title="Write these fields back to the board">@(_busy ? "Working…" : "Save card")</button>
+        <div class="row card-detail-column" style="margin-top:10px">
+            <label class="lbl" for="card-detail-column">Column</label>
+            <select id="card-detail-column" value="@_columnId"
+                    @onchange="MoveCardAsync" disabled="@(_busy || _detail.Card.Archived)"
+                    title="@(_detail.Card.Archived ? "Restore this card before moving it" : "Move immediately to the selected column; the card's current version is sent with the move")"
+                    aria-label="Move card to another column">
+                @foreach (ColumnRow column in _columns)
+                {
+                    <option value="@column.Id" disabled="@(column.Archived && column.Id != _detail.Card.ColumnId)">
+                        @column.Name@(column.Archived ? " (archived)" : string.Empty)
+                    </option>
+                }
+            </select>
+            <span class="muted small">@(_detail.Card.Archived ? "Archived card — restore it to move" : "Moves immediately and closes; Save field edits first.")</span>
+        </div>
+
+        <div class="row card-detail-actions" style="margin-top:10px">
+            <button class="btn primary" @onclick="SaveAsync" disabled="@_busy" title="Write these fields back to the board">@(_busy ? "Working…" : "Save card")</button>
             @if (_detail.Card.Archived)
             {
                 <button class="btn ghost" @onclick="() => SetArchivedAsync(false)" disabled="@_busy" title="Restore this card">Restore</button>
@@ -119,6 +141,35 @@ else
                 <button class="btn ghost" @onclick="() => SetArchivedAsync(true)" disabled="@_busy" title="Archive this card">Archive</button>
             }
         </div>
+    </div>
+
+    <div class="danger-strip card-detail-delete">
+        <span class="group-label">Delete card</span>
+        @if (_confirmingDelete)
+        {
+            <p><strong>Delete card #@CardId “@_detail.Card.Title”?</strong> — Its notes, links and attachment files go with it.
+                Archive hides the card instead and can be restored.</p>
+            <div class="row">
+                <label class="lbl" for="card-detail-delete-confirm">
+                    type <span class="mono">@CardId</span> to confirm
+                </label>
+                <input id="card-detail-delete-confirm" value="@_confirmText"
+                       @oninput="e => _confirmText = e.Value?.ToString() ?? string.Empty"
+                       size="24" placeholder="(this cannot be undone)"
+                       title="The delete is permanent. Typing the card id is what says you meant this one."
+                       disabled="@_busy" />
+                <button class="btn danger small" disabled="@(_busy || !ConfirmMatches)" @onclick="DeleteCardAsync">
+                    Delete permanently
+                </button>
+                <button class="btn ghost small" @onclick="CancelDelete" disabled="@_busy">Cancel</button>
+            </div>
+        }
+        else
+        {
+            <p>Permanently remove this card, its notes, links and attachment files. This cannot be undone.</p>
+            <button class="btn ghost danger small" @onclick="AskDeleteCard" disabled="@_busy"
+                    title="Delete this card permanently after typing its id">Delete card</button>
+        }
     </div>
 
     <div class="panel form">
@@ -311,6 +362,10 @@ else
     private string _linkKind = "kb";
     private string _linkTarget = string.Empty;
     private string _columnName = string.Empty;
+    private long _columnId;
+    private List<ColumnRow> _columns = new();
+    private bool _confirmingDelete;
+    private string _confirmText = string.Empty;
     private List<EventRow> _comments = new();
     private List<EventRow> _historyEvents = new();
 
@@ -353,6 +408,7 @@ else
 
             _detail = await api.GetCardAsync(CardId);
             SplitEvents();
+            SyncColumn();
 
             _title = _detail.Card.Title;
             _description = _detail.Card.Description ?? string.Empty;
@@ -368,9 +424,10 @@ else
             {
                 _categories = await api.ListCategoriesAsync(BoardSlug);
 
-                List<ColumnRow> columns = await api.ListColumnsAsync(BoardSlug, includeArchived: true);
-                _columnName = columns.FirstOrDefault(c => c.Id == _detail.Card.ColumnId)?.Name
-                              ?? $"column #{_detail.Card.ColumnId}";
+                // The header and picker share this one read; archived columns remain visible so the
+                // card's current column still has a label, but cannot be chosen as a destination.
+                _columns = await api.ListColumnsAsync(BoardSlug, includeArchived: true);
+                SyncColumn();
 
                 _engines = await api.ListEnginesAsync();
 
@@ -388,6 +445,12 @@ else
         {
             _busy = false;
         }
+    }
+
+    private void SyncColumn()
+    {
+        _columnId = _detail.Card.ColumnId;
+        _columnName = _columns.FirstOrDefault(c => c.Id == _columnId)?.Name ?? $"column #{_columnId}";
     }
 
     /// <summary>
@@ -468,6 +531,60 @@ else
             await ReloadAsync(api);
         });
 
+    /// <summary>
+    /// A column choice is a move, not part of Save card: it is written immediately with the card's
+    /// current version (BoardApi supplies If-Match), at the end of the target column. Field edits stay
+    /// unsaved and the picker says to Save first, rather than a move silently writing a second action.
+    /// </summary>
+    private async Task MoveCardAsync(ChangeEventArgs args)
+    {
+        if (_detail == null || _detail.Card.Archived
+            || !long.TryParse(args.Value?.ToString(), out long columnId)
+            || columnId == _detail.Card.ColumnId) return;
+
+        ColumnRow column = _columns.FirstOrDefault(c => c.Id == columnId);
+        if (column == null || column.Archived) return;
+
+        // RunAsync reports the service's own refusal and invokes OnChanged only after success.
+        // Closing is deliberately outside it: a refused move must leave this editor open. Reset the
+        // selection either way so the control never claims a column the service did not accept.
+        bool moved = await RunAsync("Move card", api => api.MoveCardAsync(_detail.Card, columnId, null));
+        SyncColumn();
+        if (moved) await CloseAsync();
+    }
+
+    private void AskDeleteCard()
+    {
+        _confirmingDelete = true;
+        _confirmText = string.Empty;
+        _error = null;
+        _message = null;
+    }
+
+    private void CancelDelete()
+    {
+        _confirmingDelete = false;
+        _confirmText = string.Empty;
+    }
+
+    // Mirror the board row: surrounding whitespace and letter case do not change the typed id.
+    private bool ConfirmMatches =>
+        _confirmingDelete
+        && string.Equals(_confirmText?.Trim(), CardId.ToString(CultureInfo.InvariantCulture),
+                         StringComparison.OrdinalIgnoreCase);
+
+    private async Task DeleteCardAsync()
+    {
+        if (_detail == null || !ConfirmMatches) return;
+
+        CardRow card = _detail.Card;
+        string confirm = card.Id.ToString(CultureInfo.InvariantCulture);
+
+        // Keep the confirmation open on failure so the service's refusal can be read and corrected.
+        if (await RunAsync("Delete card", api => api.DeleteCardAsync(card, confirm)))
+            await CloseAsync();
+    }
+
     private async Task AddNoteAsync()
     {
         if (string.IsNullOrWhiteSpace(_note)) return;
@@ -541,13 +658,14 @@ else
     {
         _detail = await api.GetCardAsync(CardId);
         SplitEvents();
+        SyncColumn();
         _title = _detail.Card.Title;
         _description = _detail.Card.Description ?? string.Empty;
         SetDue(_detail.Card.DueDate);
         _agentId = _detail.Card.AssignedAgentId ?? string.Empty;
     }
 
-    private async Task RunAsync(string what, Func<IBoardHost, Task> action)
+    private async Task<bool> RunAsync(string what, Func<IBoardHost, Task> action)
     {
         _busy = true;
         _error = null;
@@ -556,7 +674,7 @@ else
         try
         {
             using IBoardHost api = OpenBoard();
-            if (api == null) return;
+            if (api == null) return false;
 
             await action(api);
 
@@ -564,10 +682,14 @@ else
             if (_message == null) _message = $"{what}: done.";
 
             if (OnChanged.HasDelegate) await OnChanged.InvokeAsync();
+            return true;
         }
         catch (Exception exc)
         {
+            // Short keeps the host's refusal sentence (including its exception type) on the first line;
+            // it is not replaced with a generic delete/move failure.
             _error = $"{what} failed: {Short(exc)}";
+            return false;
         }
         finally
         {
