@@ -200,6 +200,12 @@ html { scrollbar-gutter: stable; }
     overflow-x: auto;
 }
 
+/* The ONE page that has to be wider than this cap is the board: a kanban strip of 320px columns
+   (5 × 320 + 4 × 16 = 1664px) cannot fit 1200px. The lift is scoped to a page that actually holds a
+   .board-strip, so every other page keeps its 1200px cap — and a browser without :has() simply keeps
+   the cap and scrolls the strip inside it, which is the same behaviour as before. */
+.content:has(.board-strip) { max-width: none; }
+
 /* Hidden navigation: the page gets the full width, and one small button brings it back. */
 .layout.nav-hidden .sidebar { display: none; }
 .layout.nav-hidden .content { max-width: none; }
@@ -300,12 +306,94 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
 
 .checkrow.inline { display: inline-flex; align-items: center; gap: 6px; }
 
+/* ---- the board: a kanban strip of columns, and a tile per card --------------------------------------
+   The board used to be a `display:flex; flex-wrap: wrap` row of panels with `flex: 1`, so five columns
+   wrapped into a ragged second row and each one stretched to whatever width was left. Now the strip
+   never wraps and each column is a fixed 320px: 5 × 320 + 4 × 16 = 1664px, which is why the strip
+   scrolls sideways instead of reflowing. ⚠️ A column must never be given `flex: 1` again. */
+.board-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 16px;
+    overflow-x: auto;
+    /* Room for the horizontal scrollbar so it does not sit on the last card tile. */
+    padding-bottom: 6px;
+}
+
+.panel.board-col {
+    flex: 0 0 320px;
+    width: 320px;
+    min-width: 320px;
+    max-width: 320px;
+    margin: 0;
+}
+
+/* The column header: name and count on one line, the column's controls under them — the same shape at
+   the top of every column, so "where am I, how much is here, how do I reorder it" is one glance. */
+.col-head { margin-bottom: 10px; }
+
+.col-head-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.col-head-line .col-name { flex: 1 1 auto; min-width: 0; }
+
+.col-count { flex: none; white-space: nowrap; }
+
+.col-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+/* Cards stack as tiles with an even gap between them, not as hairline-separated rows. */
+.col-cards { display: flex; flex-direction: column; gap: 8px; }
+
+.col-add { margin: 10px 0 0; gap: 6px; flex-wrap: nowrap; }
+.col-add input { flex: 1 1 auto; min-width: 0; }
+
 /* ---- a card inside a column ------------------------------------------------------------------------
-   Title on its own line, then a footer: chips on the left, actions on the right. The actions are two
-   groups — move (where the card goes) and card (archive/delete) — separated by a rule rather than a box,
-   because a bordered box per card on a column of twelve is noise. Buttons are a fixed minimum width so
-   the rows line up down the column instead of stepping in and out with the glyph's width. */
-.card-row { border-top: 1px solid var(--border); padding: 8px 0; }
+   Each card is its own TILE — bordered, rounded and on its own surface — because a column of twelve
+   flat rows with a 1px hairline between them reads as one long list, not as twelve work items. Inside
+   the tile: the title on its own line, then a footer with chips on the left and actions on the right.
+   The actions are two groups — move (where the card goes) and card (archive/delete) — separated by a
+   rule rather than a second box. Buttons keep a fixed minimum width so the rows line up down the
+   column instead of stepping in and out with the glyph's width. */
+.card-row {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 10px 9px;
+    background-color: var(--panel-2);
+    /* A tile must not be pushed wider than its 320px column by a long title. */
+    min-width: 0;
+}
+
+.card-row:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+
+/* The whole tile shows that focus has landed in it, and the title button itself carries the visible
+   ring — an outline, not a colour change, because a colour change alone is invisible to anyone who
+   cannot compare two shades. */
+.card-row:focus-within { border-color: var(--accent); }
+
+.card-row .card-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+}
+
+/* A long title wraps inside the 320px tile instead of clipping or widening the column. `.card-link`
+   has `white-space: normal` already; the tile narrows the line, so break-anywhere is what keeps a
+   single 60-character word (a path, a slug) inside the tile. */
+.card-row .card-link {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
 
 .card-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 

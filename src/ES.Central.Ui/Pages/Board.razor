@@ -438,41 +438,56 @@ else
         }
         else
         {
-            <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+            @* Kanban: ONE horizontally scrolling strip of fixed-width columns. The columns used to be
+               `flex: 1` panels inside a `flex-wrap: wrap` row, so a board of five wrapped into a ragged
+               second row and each column stretched to whatever width was left over. See .board-strip
+               and .panel.board-col in site.css — the wrap is gone and the width is fixed there, so
+               nothing here may set a flex or min-width inline again. *@
+            <div class="board-strip">
                 @foreach (ColumnGroup group in _columns)
                 {
-                    <div class="panel @(group.Column.Archived ? "muted" : "")" style="min-width:260px;flex:1">
-                        <div class="row" style="margin-bottom:8px">
-                            <input class="col-name" value="@group.Column.Name"
-                                   @onchange="e => RenameColumnAsync(group.Column, e.Value?.ToString())"
-                                   title="Rename this column (applies when you leave the field)" />
+                    <div class="panel board-col @(group.Column.Archived ? "muted" : "")">
+                        @* The column header: name, count and the column's own controls, together at the
+                           top of every column. The count is new — it says how much work the column holds
+                           without counting the tiles. *@
+                        <div class="col-head">
+                            <div class="col-head-line">
+                                <input class="col-name" value="@group.Column.Name"
+                                       @onchange="e => RenameColumnAsync(group.Column, e.Value?.ToString())"
+                                       title="Rename this column (applies when you leave the field)" />
+                                <span class="pill off col-count"
+                                      title="How many cards this column holds">@group.Cards.Count @(group.Cards.Count == 1 ? "card" : "cards")</span>
+                            </div>
+
+                            @* Order · archive · delete, smallest to largest consequence. ⚠️ Delete is offered
+                               only on a column the board will actually let go of — an empty one — because the
+                               service refuses the rest; a button that can only fail is a button that teaches
+                               people the UI is broken. *@
+                            <div class="col-controls">
+                                <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
+                                        title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">◀</button>
+                                <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
+                                        title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">▶</button>
+                                @if (group.Column.Archived)
+                                {
+                                    <button class="btn small ghost" disabled="@_busy" title="Restore this column"
+                                            @onclick="() => SetColumnArchivedAsync(group.Column, false)">restore</button>
+                                }
+                                else
+                                {
+                                    <span class="lbl small" style="margin-left:6px">column</span>
+                                    <button class="btn small ghost" disabled="@_busy" title="Archive this column (refused while it holds cards)"
+                                            @onclick="() => SetColumnArchivedAsync(group.Column, true)">archive</button>
+                                    <button class="btn small ghost" disabled="@(_busy || group.Cards.Count > 0)"
+                                            title="@(group.Cards.Count > 0 ? "Move or delete its cards first — a column is never emptied by deleting it" : "Delete this column permanently")"
+                                            @onclick="() => AskDeleteColumn(group.Column)">delete</button>
+                                }
+                            </div>
                         </div>
 
-                        @* Order · archive · delete, smallest to largest consequence. ⚠️ Delete is offered
-                           only on a column the board will actually let go of — an empty one — because the
-                           service refuses the rest; a button that can only fail is a button that teaches
-                           people the UI is broken. *@
-                        <div class="row" style="margin:0 0 8px;gap:4px">
-                            <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
-                                    title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">◀</button>
-                            <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
-                                    title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">▶</button>
-                            @if (group.Column.Archived)
-                            {
-                                <button class="btn small ghost" disabled="@_busy" title="Restore this column"
-                                        @onclick="() => SetColumnArchivedAsync(group.Column, false)">restore</button>
-                            }
-                            else
-                            {
-                                <span class="lbl small" style="margin-left:6px">column</span>
-                                <button class="btn small ghost" disabled="@_busy" title="Archive this column (refused while it holds cards)"
-                                        @onclick="() => SetColumnArchivedAsync(group.Column, true)">archive</button>
-                                <button class="btn small ghost" disabled="@(_busy || group.Cards.Count > 0)"
-                                        title="@(group.Cards.Count > 0 ? "Move or delete its cards first — a column is never emptied by deleting it" : "Delete this column permanently")"
-                                        @onclick="() => AskDeleteColumn(group.Column)">delete</button>
-                            }
-                        </div>
-
+                        @* Each card is its own tile, stacked with an even gap — .col-cards spaces them and
+                           .card-row in site.css draws the surface, so no hairline rows remain. *@
+                        <div class="col-cards">
                         @foreach (CardLine line in group.Cards)
                         {
                             <div class="card-row @(line.Card.Archived ? "muted" : "")">
@@ -536,8 +551,9 @@ else
                                 </div>
                             </div>
                         }
+                        </div>
 
-                        <div class="row" style="margin-top:10px">
+                        <div class="row col-add">
                             <input placeholder="new card" value="@Draft(group.Column.Id)"
                                    @onchange="e => SetDraft(group.Column.Id, e.Value?.ToString())"
                                    size="16" title="Title of a new card in this column" />
