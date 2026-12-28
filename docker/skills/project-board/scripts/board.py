@@ -43,6 +43,7 @@ Every command accepts --json (before or after the subcommand).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -221,8 +222,74 @@ def _patch(card_id, **changes):
     return _call("PATCH", "/cards/%d" % card_id, body, {"If-Match": str(card.get("version"))})
 
 
+def _normalised_title(title):
+    """The title as it participates in a derived idempotency key: whitespace-collapsed, case-folded.
+
+    Only used for the KEY, never for the card body — a create stores the title exactly as it was given.
+    """
+    return " ".join(str(title or "").split()).casefold()
+
+
+def _column_card_ids(board, column_id, cache, snapshots=None):
+    """The card ids the column already holds, remembered for the rest of the batch.
+
+    A create that comes back with an id already in this set is a REPLAY: the service recognised the
+    Idempotency-Key and handed back the card it made earlier. `apply` uses the set to say so out loud
+    instead of printing a card id as if it had just been created.
+
+    A failed snapshot is not fatal: it degrades to an empty set, which can only mean "report it as a
+    new card" — never the other way round, because hiding a real creation would be worse than the
+    silence this helper exists to remove.
+    """
+    seen = cache.setdefault("card_ids", snapshots if snapshots is not None else {})
+    cache_key = (board, column_id)
+    if cache_key not in seen:
+        ids = set()
+        try:
+            cards = _call("GET", "/boards/%s/cards" % urllib.parse.quote(board))
+            if isinstance(cards, list):
+                for card in cards:
+                    if not isinstance(card, dict) or card.get("id") is None:
+                        continue
+                    if column_id is None or card.get("columnId") == column_id:
+                        ids.add(int(card["id"]))
+        except BoardError:
+            ids = set()
+        seen[cache_key] = ids
+    return seen[cache_key]
+
+
+def _derive_idempotency_key(board, column_id, title, actor=None, part=None):
+    """A deterministic Idempotency-Key for one logical create.
+
+    Derived, not random: the same board + column + normalised title + actor always produce the same
+    key, in every process, so a batch that is retried after a crash makes its cards once instead of
+    twice. The board's service stores the key with the new card and returns the EXISTING card when it
+    has seen the key before, so the retry is free.
+
+    `part` is the sibling ordinal inside a `break`: two parts of one split can carry the SAME title, and
+    a key that ignored their position would collapse them into one card. Adding the ordinal keeps them
+    apart while staying stable across retries (the parts keep their order).
+
+    An explicit key always wins over this — see the `idempotency` argument of `_create`.
+    """
+    material = [
+        "board=%s" % (board or ""),
+        "column=%s" % (column_id if column_id is not None else ""),
+        "title=%s" % _normalised_title(title),
+        "actor=%s" % (actor or DEFAULT_ACTOR),
+    ]
+    if part is not None:
+        material.append("part=%s" % part)
+    return hashlib.sha256("\n".join(material).encode("utf-8")).hexdigest()
+
+
 def _create(board, column_id, title, description="", assignee=None, due=None, idempotency=None,
-            tier=None):
+            tier=None, part=None, actor=None):
+    """Create one card. `idempotency` OVERRIDES the derived key; without it a key is always sent.
+
+    `part` distinguishes sibling cards inside one `break` (see `_derive_idempotency_key`).
+    """
     body = {
         "columnId": column_id,
         "title": title,
@@ -235,9 +302,9 @@ def _create(board, column_id, title, description="", assignee=None, due=None, id
     # card is unlabelled — which is the behaviour every existing board keeps.
     if tier is not None:
         body["tier"] = tier.strip().lower() or None
-    headers = {}
-    if idempotency:
-        headers["Idempotency-Key"] = idempotency
+    # Every create carries a key: derived from what the create IS, unless the caller named one.
+    key = idempotency or _derive_idempotency_key(board, column_id, title, actor, part)
+    headers = {"Idempotency-Key": key}
     result = _call("POST", "/boards/%s/cards" % urllib.parse.quote(board), body, headers)
     if not isinstance(result, dict) or "id" not in result:
         raise BoardError("the board accepted the create but returned no card id: %r" % (result,))
@@ -596,13 +663,14 @@ def cmd_break(args):
     tier = args.tier if getattr(args, "tier", None) is not None else card.get("tier")
 
     created = []
-    for title in parts:
+    for position, title in enumerate(parts):
         result = _create(
             board, column_id, title,
             description="Part of card #%d: %s" % (args.id, card.get("title") or ""),
             assignee=card.get("assignedAgentId"),
             due=card.get("dueDate"),
             tier=tier,
+            part=position,
         )
         created.append(result.get("id"))
 
@@ -681,6 +749,10 @@ def _apply_ops(ops, board, dry_run):
     # Lazy, batch-local lookups: columns are board-specific; tier and roster lookups are cached per
     # target as well so a batch never re-fetches them for every op and no state leaks between runs.
     cache = {"columns": {}, "tiers": {}, "agents": {}}
+    # A per-board snapshot of the card ids a column held before this batch's first real create on it.
+    # Only populated for real runs; --dry-run must never issue this read (it is a GET, but a rehearsal
+    # is contracted to be free of board chatter about state it cannot see).
+    card_ids = {}
 
     for index, op in enumerate(ops, start=1):
         if not isinstance(op, dict) or "op" not in op:
@@ -697,11 +769,22 @@ def _apply_ops(ops, board, dry_run):
                 assignee = (_normalized_assignee(op.get("assignee"), target, cache)
                             if "assignee" in op else None)
                 if dry_run:
-                    results.append("op %d create %r: would create" % (index, op.get("title")))
+                    # Rehearsal writes nothing, but it can still say which key the real run would send.
+                    results.append(
+                        "op %d create %r: would create (idempotency-key %s)" % (
+                            index, op.get("title"),
+                            op.get("idempotency")
+                            or _derive_idempotency_key(target, cid, op.get("title"))))
                     continue
+                # Snapshot the column BEFORE the first real create on it, so a replayed batch can be
+                # told apart from a fresh one below.
+                known = _column_card_ids(target, cid, cache, card_ids)
                 card = _create(target, cid, op.get("title"), op.get("description", ""),
                                assignee, op.get("due"), op.get("idempotency"), tier)
-                results.append("op %d create %r: card %s" % (index, op.get("title"), card.get("id")))
+                known.add(card.get("id"))
+                results.append("op %d create %r: card %s%s" % (
+                    index, op.get("title"), card.get("id"),
+                    " (already existed)" if card.get("id") in known else ""))
 
             elif kind == "move":
                 cid = _column_id(target, op.get("column"), cache["columns"])
@@ -749,13 +832,26 @@ def _apply_ops(ops, board, dry_run):
                 if dry_run:
                     results.append("op %d break #%s: would split into %d" % (index, op.get("id"), len(parts)))
                     continue
+                # Each part is its own create, so each part carries its own derived key. `part=i` is
+                # folded into the key: two parts of one split may share a title, and the ordinal keeps
+                # them apart while remaining stable across retries (the part order never changes).
+                known = _column_card_ids(target, cid, cache, card_ids)
                 made = []
-                for title in parts:
-                    made.append(_create(target, cid, title,
-                                        "Part of card #%s: %s" % (op["id"], card.get("title") or ""),
-                                        card.get("assignedAgentId"), card.get("dueDate")).get("id"))
+                replayed = []
+                for position, title in enumerate(parts):
+                    created = _create(target, cid, title,
+                                      "Part of card #%s: %s" % (op["id"], card.get("title") or ""),
+                                      card.get("assignedAgentId"), card.get("dueDate"),
+                                      part=position)
+                    card_id = created.get("id")
+                    replayed.append(card_id in known)
+                    known.add(card_id)
+                    made.append(card_id)
                 _note(int(op["id"]), "Split into %s" % ", ".join("#%s" % m for m in made))
-                results.append("op %d break #%s: %s" % (index, op.get("id"), ", ".join("#%s" % m for m in made)))
+                results.append("op %d break #%s: %s%s" % (
+                    index, op.get("id"), ", ".join("#%s" % m for m in made),
+                    " (%s already existed)" % ", ".join(
+                        "#%s" % m for m, was in zip(made, replayed) if was) if any(replayed) else ""))
 
             else:
                 raise BoardError("unknown op %r at position %d. Ops are: create, move, edit, note, break."
