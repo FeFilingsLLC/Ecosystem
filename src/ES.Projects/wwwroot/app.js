@@ -429,14 +429,14 @@ function cardActions(card, column, siblings) {
   return el('div', { class: 'card-actions' },
     el('div', { class: 'group' },
       el('span', { class: 'g-label', text: 'move' }),
-      buttons({ disabled: !up, title: 'Move up within this column', text: '▲',
+      buttons({ disabled: !up, title: 'Move up within this column', text: 'Move up',
                 onclick: up ? move(column.id, Math.max(0, up.position - 1)) : null }),
-      buttons({ disabled: !down, title: 'Move down within this column', text: '▼',
+      buttons({ disabled: !down, title: 'Move down within this column', text: 'Move down',
                 onclick: down ? move(column.id, down.position + 1) : null }),
-      buttons({ disabled: columnIndex <= 0, title: 'Move to the previous column', text: '◀',
+      buttons({ disabled: columnIndex <= 0, title: 'Move to the previous column', text: 'Previous column',
                 onclick: columnIndex > 0 ? move(state.columns[columnIndex - 1].id, 0) : null }),
       buttons({ disabled: columnIndex < 0 || columnIndex >= state.columns.length - 1,
-                title: 'Move to the next column', text: '▶',
+                title: 'Move to the next column', text: 'Next column',
                 onclick: columnIndex < state.columns.length - 1 ? move(state.columns[columnIndex + 1].id, 0) : null })),
     el('div', { class: 'group' },
       el('span', { class: 'g-label', text: 'card' }),
@@ -613,7 +613,8 @@ function renderAttachments(attachments) {
       el('span', { class: 'kind' }, el('span', { class: 'mark clip' })),
       el('span', { class: 'target', text: `${attachment.filename} — ${attachment.mime}, ${humanBytes(attachment.size)}, sha256 ${attachment.sha256.slice(0, 12)}…` }),
       el('button', { class: 'btn ghost', text: 'download', onclick: () => downloadAttachment(attachment.id, attachment.filename) }),
-      el('button', { class: 'btn ghost', text: 'remove', onclick: async () => {
+      el('button', { class: 'btn ghost', text: 'Archive', 'aria-label': `Archive attachment ${attachment.filename}`,
+        title: `Archive attachment ${attachment.filename}`, onclick: async () => {
         await act(() => api('POST', `/attachments/${attachment.id}/archive`, {}));
         if (state.card) openCard(state.card.id);
       } })));
@@ -682,7 +683,8 @@ function renderLinks(links) {
         el('span', { class: 'mark chain' }),
         el('span', { text: link.kind })),
       el('span', { class: 'target', text: link.target }),
-      el('button', { class: 'btn ghost', text: 'remove', onclick: async () => {
+      el('button', { class: 'btn ghost', text: 'Archive', 'aria-label': `Archive link ${link.target}`,
+        title: `Archive link ${link.target}`, onclick: async () => {
         await act(() => api('POST', `/links/${link.id}/archive`, {}));
         if (state.card) openCard(state.card.id);
       } })));

@@ -80,7 +80,7 @@ else
             </label>
             @if (_board != null)
             {
-                <button class="btn small ghost" @onclick="BackToBoards" title="Back to the list of boards">◀ all boards</button>
+                <button class="btn small ghost" @onclick="BackToBoards" title="Back to the list of boards">All boards</button>
             }
         </div>
     </div>
@@ -193,7 +193,8 @@ else
                 @* ⚠️ The board's engine list is connection configuration, not board content: adding one writes
                    engines.json and the board reads it on the next call, so nothing here restarts anything. *@
                 <button class="btn small ghost" @onclick="ToggleEnginesAsync" disabled="@_busy"
-                        title="The engines this board may dispatch agents to">@(_enginesOpen ? "Hide engines ▴" : "Engines ▾")</button>
+                        title="The engines this board may dispatch agents to"
+                        aria-expanded="@(_enginesOpen ? "true" : "false")">@(_enginesOpen ? "Hide engines" : "Show engines")</button>
             </div>
 
             <div class="toolbar-group">
@@ -202,13 +203,14 @@ else
                    engine because this is the page that can show the model behind each agent id — and it is
                    stored beside engines.json on the board, which is what enforces it. *@
                 <button class="btn small ghost" @onclick="ToggleTiersAsync" disabled="@_busy"
-                        title="Which agents may do mechanical, standard and design work">@(_tiersOpen ? "Hide tiers ▴" : "Tiers ▾")</button>
+                        title="Which agents may do mechanical, standard and design work"
+                        aria-expanded="@(_tiersOpen ? "true" : "false")">@(_tiersOpen ? "Hide tiers" : "Show tiers")</button>
             </div>
 
             <div class="toolbar-group">
                 <span class="group-label">Add</span>
                 <input placeholder="new column" @bind="_newColumnName" size="14" title="A column for this board" />
-                <button class="btn small" @onclick="AddColumnAsync" disabled="@_busy" title="Add the column">+ column</button>
+                <button class="btn small" @onclick="AddColumnAsync" disabled="@_busy" title="Add the column">Add column</button>
             </div>
 
             <div class="toolbar-group danger">
@@ -465,9 +467,9 @@ else
                                people the UI is broken. *@
                             <div class="col-controls">
                                 <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
-                                        title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">◀</button>
+                                        title="Move this column left" @onclick="() => MoveColumnAsync(group, -1)">Move left</button>
                                 <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
-                                        title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">▶</button>
+                                        title="Move this column right" @onclick="() => MoveColumnAsync(group, 1)">Move right</button>
                                 @if (group.Column.Archived)
                                 {
                                     <button class="btn small ghost" disabled="@_busy" title="Restore this column"
@@ -539,19 +541,19 @@ else
                                     </div>
 
                                     @* Two groups, right-aligned: where the card GOES, and what happens to the
-                                       card itself. They used to be one run of six glyphs, so "move right" and
-                                       "delete" sat shoulder to shoulder. *@
+                                       card itself. Every move has a word label so it cannot be confused with
+                                       the adjacent archive and delete actions. *@
                                     <div class="card-actions">
                                         <div class="group">
                                             <span class="g-label">move</span>
                                             <button class="btn small ghost" disabled="@(_busy || line.Index == 0)"
-                                                    title="Move up within this column" @onclick="() => ReorderCardAsync(group, line, -1)">▲</button>
+                                                    title="Move up within this column" @onclick="() => ReorderCardAsync(group, line, -1)">Move up</button>
                                             <button class="btn small ghost" disabled="@(_busy || line.Index >= group.Cards.Count - 1)"
-                                                    title="Move down within this column" @onclick="() => ReorderCardAsync(group, line, 1)">▼</button>
+                                                    title="Move down within this column" @onclick="() => ReorderCardAsync(group, line, 1)">Move down</button>
                                             <button class="btn small ghost" disabled="@(_busy || group.Index == 0)"
-                                                    title="Move to the previous column" @onclick="() => MoveCardAsync(line.Card, group.PreviousId)">◀</button>
+                                                    title="Move to the previous column" @onclick="() => MoveCardAsync(line.Card, group.PreviousId)">Previous column</button>
                                             <button class="btn small ghost" disabled="@(_busy || group.Index >= _columns.Count - 1)"
-                                                    title="Move to the next column" @onclick="() => MoveCardAsync(line.Card, group.NextId)">▶</button>
+                                                    title="Move to the next column" @onclick="() => MoveCardAsync(line.Card, group.NextId)">Next column</button>
                                         </div>
 
                                         @if (!line.Card.Archived)
@@ -575,7 +577,7 @@ else
                             <input placeholder="new card" value="@Draft(group.Column.Id)"
                                    @onchange="e => SetDraft(group.Column.Id, e.Value?.ToString())"
                                    size="16" title="Title of a new card in this column" />
-                            <button class="btn small" @onclick="() => AddCardAsync(group.Column)" disabled="@_busy" title="Add the card">+</button>
+                            <button class="btn small" @onclick="() => AddCardAsync(group.Column)" disabled="@_busy" title="Add the card">Add card</button>
                         </div>
                     </div>
                 }

@@ -548,16 +548,16 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--oxide); out
 }
 
 /* ---- a card's actions inside a column --------------------------------------------------------------
-   Chips on the left, two labelled groups on the right: MOVE (where it sits) and CARD (archive/delete).
-   Small on purpose — a column of twelve cards does not need twelve big buttons, and the drag is still
-   there for anyone who prefers it. */
+   Two labelled groups: MOVE (where it sits) and CARD (archive/delete). Every button says what it does
+   in words, including the move actions. The groups wrap inside the narrow column, and dragging remains
+   available for anyone who prefers it. */
 .card .card-actions {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   margin-top: 0.5rem; padding-top: 0.4rem; border-top: 1px dashed var(--paper-line);
 }
 
 .card .card-actions .group {
-  display: flex; align-items: center; gap: 0.15rem; flex-wrap: nowrap; white-space: nowrap;
+  display: flex; align-items: center; gap: 0.15rem; flex-wrap: wrap;
   padding-left: 0.5rem; border-left: 1px solid var(--paper-line);
 }
 
@@ -570,7 +570,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--oxide); out
 }
 
 .card .card-actions button {
-  min-width: 1.45rem; padding: 0.1rem 0.3rem; font-size: 0.7rem; line-height: 1.2;
+  padding: 0.1rem 0.3rem; font-size: 0.7rem; line-height: 1.2; white-space: nowrap;
   background: rgba(255, 255, 255, 0.55); border: 1px solid var(--paper-line); border-radius: 3px;
   color: inherit; cursor: pointer;
 }

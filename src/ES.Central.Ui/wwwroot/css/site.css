@@ -362,8 +362,8 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
    flat rows with a 1px hairline between them reads as one long list, not as twelve work items. Inside
    the tile: the title on its own line, then a footer with chips on the left and actions on the right.
    The actions are two groups — move (where the card goes) and card (archive/delete) — separated by a
-   rule rather than a second box. Buttons keep a fixed minimum width so the rows line up down the
-   column instead of stepping in and out with the glyph's width. */
+   rule rather than a second box. Every control has a readable text label, including the move actions;
+   the groups wrap within the fixed-width column rather than relying on narrow glyph-only buttons. */
 .card-row {
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -429,9 +429,9 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
 .card-actions .group {
     display: flex; align-items: center; gap: 2px;
     padding-left: 8px; border-left: 1px solid var(--border);
-    /* A group wraps as a UNIT: a label left behind on the line above its own buttons is worse than
-       the group moving down a line. */
-    flex-wrap: nowrap; white-space: nowrap;
+    /* Labelled move buttons need more room than glyphs did. Keep each label intact, but let the
+       group wrap inside the fixed-width column instead of overflowing it. */
+    flex-wrap: wrap;
 }
 
 .card-actions .group:first-child { border-left: 0; padding-left: 0; }
@@ -440,7 +440,7 @@ h2 { font-size: 18px; margin: 30px 0 8px; }
     font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 3px;
 }
 
-.card-actions .btn { min-width: 24px; padding: 2px 5px; line-height: 1.1; font-size: 12px; }
+.card-actions .btn { padding: 2px 5px; line-height: 1.1; font-size: 12px; white-space: nowrap; }
 
 
 

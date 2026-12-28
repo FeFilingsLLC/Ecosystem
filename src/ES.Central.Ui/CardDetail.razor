@@ -14,7 +14,7 @@
 @if (_message != null) { <div class="notice">@_message</div> }
 
 <div class="row" style="align-items:baseline">
-    <button class="btn ghost" @onclick="CloseAsync" title="Back to the board">◀ board</button>
+    <button class="btn ghost" @onclick="CloseAsync" title="Back to the board">Back to board</button>
     <h2 style="margin:0">Card #@CardId</h2>
     @if (_detail != null)
     {
@@ -200,7 +200,7 @@ else
                             <td class="muted small">@Pretty(link.CreatedAt)</td>
                             <td class="actions">
                                 <button class="btn small ghost" @onclick="() => ArchiveLinkAsync(link)" disabled="@_busy"
-                                        title="Archive this link">✕</button>
+                                        title="Archive this link" aria-label="Archive link @link.Target">Archive</button>
                             </td>
                         </tr>
                     }
@@ -246,7 +246,8 @@ else
                             <td class="muted small">@attachment.UploadedBy · @Pretty(attachment.UploadedAt)</td>
                             <td class="actions">
                                 <button class="btn small ghost" @onclick="() => ArchiveAttachmentAsync(attachment)" disabled="@_busy"
-                                        title="Archive this attachment (the file stays on the board's disk)">✕</button>
+                                        title="Archive this attachment (the file stays on the board's disk)"
+                                        aria-label="Archive attachment @attachment.Filename">Archive</button>
                             </td>
                         </tr>
                     }
