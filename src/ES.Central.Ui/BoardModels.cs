@@ -34,5 +34,6 @@ namespace ES.Central.Ui
     /// <summary>An engine the board may call, as the console shows it.</summary>
     public sealed record BoardEngineRow(string Id, string Label, string Endpoint, bool IsDefault, bool Enabled);
 
-    public sealed record CategoryRow(long Id, string Name, string Colour);
+    /// <summary>Version and archive state are part of the row: every category write states the version it read.</summary>
+    public sealed record CategoryRow(long Id, string Name, string Colour, int Version, bool Archived);
 }

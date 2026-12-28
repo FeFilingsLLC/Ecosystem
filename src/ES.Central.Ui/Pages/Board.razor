@@ -1,4 +1,5 @@
 @page "/board"
+@using System.Text.RegularExpressions
 @inject ICentralHost Host
 
 <PageTitle>Ecosystem Central — Project board</PageTitle>
@@ -198,6 +199,14 @@ else
             </div>
 
             <div class="toolbar-group">
+                <span class="group-label">Categories</span>
+                <button class="btn small ghost" @onclick="ToggleCategories" disabled="@_busy"
+                        title="Create, recolour, archive and restore this board's categories"
+                        aria-expanded="@(_categoriesOpen ? "true" : "false")"
+                        aria-controls="board-categories-panel">@(_categoriesOpen ? "Hide categories" : "Manage categories")</button>
+            </div>
+
+            <div class="toolbar-group">
                 <span class="group-label">Tiers</span>
                 @* ⚠️ The tier map decides which agents may do which class of work. It is edited HERE and not on the
                    engine because this is the page that can show the model behind each agent id — and it is
@@ -221,6 +230,110 @@ else
                 </button>
             </div>
         </div>
+
+        @if (_categoriesOpen)
+        {
+            <div id="board-categories-panel" class="panel" style="margin:0 0 12px">
+                <div class="toolbar" style="margin:0 0 8px">
+                    <div class="toolbar-group">
+                        <span class="group-label">Card labels</span>
+                        <span class="muted small">
+                            Categories appear on card tiles and in the card editor. Archiving is reversible;
+                            the board refuses it while a live card still uses the category and names those cards.
+                        </span>
+                    </div>
+                </div>
+
+                @if (_categoryError != null)
+                {
+                    <div class="notice bad" role="alert">@_categoryError</div>
+                }
+
+                @if (_pendingCategoryArchive != null)
+                {
+                    <div class="panel category-archive-confirm" role="alert">
+                        <p style="margin:0 0 6px">
+                            <strong>Archive category “@_pendingCategoryArchive.Name”?</strong>
+                            It will disappear from the card editor. Cards that already carry it keep their assignments.
+                        </p>
+                        <div class="row" style="margin:0">
+                            <button class="btn small" @onclick="ConfirmArchiveCategoryAsync" disabled="@_busy">Archive category</button>
+                            <button class="btn small ghost" @onclick="CancelArchiveCategory" disabled="@_busy">Cancel</button>
+                        </div>
+                    </div>
+                }
+
+                @if (_categories.Count == 0)
+                {
+                    <p class="muted small" id="categories-empty">No categories on this board yet. Add the first one below.</p>
+                }
+                else
+                {
+                    <table class="grid" id="categories-list">
+                        <thead>
+                            <tr><th>Colour</th><th>Name</th><th>Used by</th><th>State</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (CategoryRow category in _categories)
+                            {
+                                <tr data-category-id="@category.Id">
+                                    <td>
+                                        <span class="category-swatch" style="background: @CategoryColour(category)"
+                                              title="@CategoryColour(category)" aria-label="Category colour @CategoryColour(category)"></span>
+                                        <span class="mono small">@CategoryColour(category)</span>
+                                    </td>
+                                    <td>@category.Name</td>
+                                    <td class="small">@CategoryUsage(category.Id) live card(s)</td>
+                                    <td>
+                                        @if (category.Archived)
+                                        {
+                                            <span class="pill off">archived</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="pill ok">active</span>
+                                        }
+                                    </td>
+                                    <td class="actions">
+                                        <button class="btn small ghost" @onclick="() => StartEditCategory(category)"
+                                                disabled="@_busy" aria-label="Edit category @category.Name">Edit</button>
+                                        @if (category.Archived)
+                                        {
+                                            <button class="btn small ghost" @onclick="() => SetCategoryArchivedAsync(category, false)"
+                                                    disabled="@_busy" aria-label="Restore category @category.Name">Restore</button>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn small ghost" @onclick="() => AskArchiveCategory(category)"
+                                                    disabled="@_busy" aria-label="Archive category @category.Name">Archive</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+
+                <div class="toolbar category-editor" style="margin-bottom:0">
+                    <div class="toolbar-group">
+                        <span class="group-label">@(_editingCategoryId.HasValue ? "Edit category" : "New category")</span>
+                        <label class="lbl" for="category-name">Name</label>
+                        <input id="category-name" @bind="_categoryName" size="20" placeholder="name"
+                               title="A non-blank category name" disabled="@_busy" />
+                        <label class="lbl" for="category-colour">Colour</label>
+                        <input id="category-colour" @bind="_categoryColour" size="9" placeholder="#8a6d3b"
+                               title="A six-digit hex colour such as #8a6d3b" disabled="@_busy" />
+                        <button class="btn small" @onclick="SaveCategoryAsync" disabled="@_busy">
+                            @(_editingCategoryId.HasValue ? "Save category" : "Add category")
+                        </button>
+                        @if (_editingCategoryId.HasValue)
+                        {
+                            <button class="btn small ghost" @onclick="CancelEditCategory" disabled="@_busy">Cancel edit</button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
 
         @if (_enginesOpen)
         {
@@ -460,7 +573,7 @@ else
                         disabled="@_busy" title="Show only cards in this category"
                         aria-label="Filter cards by category">
                     <option value="">All categories</option>
-                    @foreach (CategoryRow category in _categories)
+                    @foreach (CategoryRow category in _categories.Where(category => !category.Archived))
                     {
                         <option value="@category.Id">@category.Name</option>
                     }
@@ -811,6 +924,12 @@ else
 
             // Filter values belong to one board's view, never to the next board opened in this page.
             if (_board == null || _board.Id != board.Id) ResetFilters();
+            if (_board == null || _board.Id != board.Id)
+            {
+                // Ids are only unique within the service, so another board must never inherit this editor.
+                CancelEditCategory();
+                CancelArchiveCategory();
+            }
 
             _board = board;
             _boardName = board.Name;
@@ -825,7 +944,8 @@ else
             _allCards = await api.ListCardsAsync(board.Slug, _showArchived);
             _serviceFilteredCards = await ListServiceFilteredCardsAsync(api, board.Slug);
             // ONE board-level read of each: card tiles only look these cached values up.
-            _categories = await api.ListCategoriesAsync(board.Slug);
+            // The management panel needs archived rows too; card faces and the editor filter them below.
+            _categories = await api.ListCategoriesAsync(board.Slug, includeArchived: true);
             _categoryMap = await api.CategoryMapAsync(board.Slug);
 
             // Cards are a separate read from columns — the columns payload does NOT nest them — so the
@@ -859,6 +979,8 @@ else
         _categories = new List<CategoryRow>();
         _categoryMap = new Dictionary<long, List<long>>();
         ResetFilters();
+        CancelEditCategory();
+        CancelArchiveCategory();
         await LoadBoardsAsync();
     }
 
@@ -946,7 +1068,7 @@ else
         if (_categoryMap == null || !_categoryMap.TryGetValue(cardId, out List<long> ids) || ids == null)
             return Enumerable.Empty<CategoryRow>();
 
-        return ids.Select(id => _categories?.FirstOrDefault(category => category.Id == id))
+        return ids.Select(id => _categories?.FirstOrDefault(category => category.Id == id && !category.Archived))
                   .Where(category => category != null);
     }
 
@@ -1072,6 +1194,159 @@ else
         // page that keeps rendering it is a page that lies.
         if (pending.Kind == "board") await BackToBoards();
         else await OpenAsync(_board);
+    }
+
+    // ---------------------------------------------------------------- categories
+
+    private static readonly Regex HexColour = new("^#[0-9a-fA-F]{6}$", RegexOptions.CultureInvariant);
+    private bool _categoriesOpen;
+    private long? _editingCategoryId;
+    private string _categoryName = string.Empty;
+    private string _categoryColour = "#8a6d3b";
+    private string _categoryError;
+    private CategoryRow _pendingCategoryArchive;
+
+    private void ToggleCategories()
+    {
+        _categoriesOpen = !_categoriesOpen;
+        _categoryError = null;
+
+        if (!_categoriesOpen)
+        {
+            CancelEditCategory();
+            CancelArchiveCategory();
+        }
+    }
+
+    /// <summary>Only validated hex reaches an inline style; older service rows fall back to the board grey.</summary>
+    private static string CategoryColour(CategoryRow category) =>
+        IsValidHexColour(category.Colour) ? category.Colour.Trim() : "#8a8579";
+
+    private static bool IsValidHexColour(string colour) =>
+        !string.IsNullOrWhiteSpace(colour) && HexColour.IsMatch(colour.Trim());
+
+    private int CategoryUsage(long categoryId) =>
+        _allCards.Count(card => !card.Archived
+            && _categoryMap.TryGetValue(card.Id, out List<long> ids)
+            && ids != null && ids.Contains(categoryId));
+
+    private void StartEditCategory(CategoryRow category)
+    {
+        _editingCategoryId = category.Id;
+        _categoryName = category.Name;
+        _categoryColour = CategoryColour(category);
+        _categoryError = null;
+        _pendingCategoryArchive = null;
+    }
+
+    private void CancelEditCategory()
+    {
+        _editingCategoryId = null;
+        _categoryName = string.Empty;
+        _categoryColour = "#8a6d3b";
+        _categoryError = null;
+    }
+
+    private string ValidateCategory()
+    {
+        if (string.IsNullOrWhiteSpace(_categoryName))
+            return "A category needs a non-blank name.";
+
+        if (!IsValidHexColour(_categoryColour))
+            return "The colour must be a six-digit hex value, for example #8a6d3b.";
+
+        return null;
+    }
+
+    private async Task SaveCategoryAsync()
+    {
+        _categoryError = ValidateCategory();
+        if (_categoryError != null || _board == null) return;
+
+        string name = _categoryName.Trim();
+        string colour = _categoryColour.Trim();
+        CategoryRow editing = _editingCategoryId.HasValue
+            ? _categories.FirstOrDefault(category => category.Id == _editingCategoryId.Value)
+            : null;
+
+        if (_editingCategoryId.HasValue && editing == null)
+        {
+            _categoryError = "That category is no longer on this board. Refresh and try again.";
+            return;
+        }
+
+        bool updated = editing != null;
+        bool saved = await RunCategoryAsync(updated ? "Save category" : "Add category", api => updated
+            ? api.UpdateCategoryAsync(editing, name, colour)
+            : api.CreateCategoryAsync(_board.Slug, name, colour));
+
+        if (!saved) return;
+
+        CancelEditCategory();
+        await OpenAsync(_board);
+    }
+
+    private void AskArchiveCategory(CategoryRow category)
+    {
+        _pendingCategoryArchive = category;
+        _categoryError = null;
+    }
+
+    private void CancelArchiveCategory() => _pendingCategoryArchive = null;
+
+    private async Task ConfirmArchiveCategoryAsync()
+    {
+        if (_pendingCategoryArchive != null)
+            await SetCategoryArchivedAsync(_pendingCategoryArchive, true);
+    }
+
+    private async Task SetCategoryArchivedAsync(CategoryRow category, bool archive)
+    {
+        // Every archive path passes through the visible confirmation; restore is immediately reversible.
+        if (archive && _pendingCategoryArchive?.Id != category.Id)
+        {
+            AskArchiveCategory(category);
+            return;
+        }
+
+        bool saved = await RunCategoryAsync(archive ? "Archive category" : "Restore category",
+            api => api.SetCategoryArchivedAsync(category, archive));
+
+        // A refusal leaves the confirmation and its service sentence visible so the person can act on it.
+        if (!saved) return;
+
+        _pendingCategoryArchive = null;
+        if (_editingCategoryId == category.Id) CancelEditCategory();
+        if (_filterCategoryId == category.Id) _filterCategoryId = null;
+        await OpenAsync(_board);
+    }
+
+    /// <summary>Category failures belong to this panel; in particular, keep the service's in-use refusal intact.</summary>
+    private async Task<bool> RunCategoryAsync(string what, Func<IBoardHost, Task> action)
+    {
+        _busy = true;
+        _categoryError = null;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            using IBoardHost api = Open();
+            if (api == null) return false;
+
+            await action(api);
+            _message = $"{what}: done.";
+            return true;
+        }
+        catch (Exception exc)
+        {
+            _categoryError = $"{what} failed: {Short(exc)}";
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     // ---------------------------------------------------------------- engines
