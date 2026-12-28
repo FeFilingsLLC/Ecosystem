@@ -794,6 +794,113 @@ class BoardCliTests(unittest.TestCase):
 
         self.assertEqual(self.request_body("POST")["categoryIds"], [])
         self.assertNotIn(TEST_BOARD_URL + "/boards/Ecosystem/categories", self.paths)
+    # ---------------------------------------------------------------- idempotency (card #62)
+
+    def request_headers(self, method):
+        return [request for request in self.requests if request.get_method() == method]
+
+    def create_responses(self):
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}, {"id": 5, "name": "Completed"}],
+            "/boards/Ecosystem/cards": {"id": 60, "title": "placeholder"},
+        })
+
+    def test_create_sends_a_derived_idempotency_key_and_is_stable(self):
+        self.create_responses()
+        argv = "create --board Ecosystem --column TODO --title x".split()
+
+        self.run_success(argv)
+        self.run_success(argv)
+
+        keys = [request.get_header("Idempotency-key") for request in self.request_headers("POST")]
+        self.assertEqual(len(keys), 2)
+        self.assertTrue(all(key and len(key) == 64 for key in keys), keys)
+        self.assertEqual(keys[0], keys[1], "the same logical create must derive the same key")
+
+    def test_a_different_title_column_or_actor_derives_a_different_key(self):
+        self.create_responses()
+        base = self.board._derive_idempotency_key("Ecosystem", 4, "Fix X")
+
+        self.assertNotEqual(base, self.board._derive_idempotency_key("Ecosystem", 4, "Fix Y"))
+        self.assertNotEqual(base, self.board._derive_idempotency_key("Ecosystem", 5, "Fix X"))
+        self.assertNotEqual(base, self.board._derive_idempotency_key("Ecosystem", 4, "Fix X", "software-2"))
+
+    def test_an_explicit_idempotency_key_wins_on_create(self):
+        self.create_responses()
+
+        self.run_success("create --board Ecosystem --column TODO --title x --idempotency K".split())
+
+        self.assertEqual(self.request_headers("POST")[0].get_header("Idempotency-key"), "K")
+
+    def test_an_explicit_idempotency_key_wins_in_an_apply_op(self):
+        self.validation_responses()
+        self.responses["/boards/Ecosystem/cards"] = {"id": 41, "title": "x"}
+
+        self.run_apply([{"op": "create", "column": "TODO", "title": "x", "idempotency": "K"}],
+                       dry_run=False)
+
+        self.assertEqual(self.request_headers("POST")[0].get_header("Idempotency-key"), "K")
+
+    def test_a_replayed_ops_file_reports_the_existing_card(self):
+        self.validation_responses()
+        # First run: the column is empty and the POST makes card 41. Second run: the same card is
+        # returned (what the service does for a known key) and the column now holds 41.
+        # The create POST and the column snapshot share the same path, so the fake answers the GET
+        # with the ids the column held and the POST with the card the service makes.
+        snapshots = {"GET": lambda: [], "POST": lambda: {"id": 41, "title": "x"}}
+
+        def cards(request):
+            return snapshots[request.get_method()]()
+
+        self.responses["/boards/Ecosystem/cards"] = cards
+        ops = [{"op": "create", "column": "TODO", "title": "x"}]
+
+        first = self.run_apply(ops, dry_run=False)
+        self.assertIn("op 1 create 'x': card 41\n", first)
+        self.assertNotIn("already existed", first)
+        first_keys = [r.get_header("Idempotency-key") for r in self.request_headers("POST")]
+
+        self.requests.clear()
+        self.paths.clear()
+        snapshots["GET"] = lambda: [{"id": 41, "columnId": 4}]
+        second = self.run_apply(ops, dry_run=False)
+        self.assertIn("op 1 create 'x': card 41 (already existed)", second)
+        second_keys = [r.get_header("Idempotency-key") for r in self.request_headers("POST")]
+
+        self.assertEqual(len(first_keys), 1)
+        self.assertEqual(first_keys, second_keys, "the replay must carry the same key")
+
+    def test_dry_run_prints_the_key_it_would_derive_and_writes_nothing(self):
+        self.validation_responses()
+
+        rehearsal = self.run_apply([{"op": "create", "column": "TODO", "title": "x"}], dry_run=True)
+        key = self.board._derive_idempotency_key("Ecosystem", 4, "x")
+
+        self.assertIn("would create (idempotency-key %s)" % key, rehearsal)
+        self.assert_no_writes()
+
+    def test_break_children_carry_keys_and_equal_titles_do_not_collapse(self):
+        self.responses.update({
+            "/boards/Ecosystem/columns": [{"id": 4, "name": "TODO"}],
+            "/boards/Ecosystem/cards": [{"id": 70, "columnId": 4}],
+            "/cards/7": {"card": {"id": 7, "columnId": 4, "title": "Parent", "version": 2},
+                         "categoryIds": []},
+            "/cards/7/notes": {"id": 1},
+        })
+        made = iter([{"id": 71}, {"id": 72}, {"id": 73}])
+
+        def create_child(request):
+            return next(made)
+
+        self.responses["/boards/Ecosystem/cards"] = create_child
+        self.responses["/cards/7/notes"] = {"id": 1}
+
+        out = self.run_success("break 7 --board Ecosystem --into same same other".split())
+
+        keys = [r.get_header("Idempotency-key") for r in self.request_headers("POST")
+                if r.get_header("Idempotency-key")]
+        self.assertEqual(len(keys), 3, out)
+        self.assertEqual(len(set(keys)), 3, "two parts with the same title must still be two cards")
 
     def test_skill_documents_harness_stdin_without_quoting(self):
         skill = (REPO_ROOT / "docker/skills/project-board/SKILL.md").read_text(encoding="utf-8")
