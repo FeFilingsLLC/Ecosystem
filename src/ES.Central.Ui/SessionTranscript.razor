@@ -88,12 +88,16 @@
             int shownTurn = turn.Turn > 0 ? turn.Turn : 1;
             bool isLastTurn = turn == Tree.Turns[Tree.Turns.Count - 1];
 
-            // The key is the turn NUMBER, not a position or object identity: Engine.razor calls
+            // The key is the turn's RAW number, not a position or object identity: Engine.razor calls
             // SessionTree.Build(_live) afresh on every streamed event, so the TranscriptTurn objects are new
             // each time while the turn they name is the same one the reader last clicked. Numbered keys survive
             // that rebuild, which is the whole point of keeping the state outside the markup.
-            string key = SessionTranscriptCollapse.KeyOf(shownTurn);
-            bool collapsed = SessionTranscriptCollapse.IsCollapsed(_decisions, isLastTurn, shownTurn);
+            // ⚠️ RAW, NOT shownTurn: a pre-numbered (legacy) thread keeps its turn at 0 while a resumed session
+            // appends Turn = 1 events, and both label themselves "Turn 1" above. Keying on the displayed number
+            // would hand those two different turns one dictionary key and one body id — one click would flip
+            // both and the document would carry a duplicate id.
+            string key = SessionTranscriptCollapse.KeyOf(turn.Turn);
+            bool collapsed = SessionTranscriptCollapse.IsCollapsed(_decisions, isLastTurn, turn.Turn);
 
             // The head id is derived from the same rule as the body's — it cannot drift from what aria-controls
             // points at, because both come from one call.
