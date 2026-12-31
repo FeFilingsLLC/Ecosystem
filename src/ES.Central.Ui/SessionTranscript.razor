@@ -8,8 +8,18 @@
     steps, not in one shared tail after the newest turn. Each turn renders as its own bordered section —
     prompt/startup lines, steps, then turn-ending lines — in the order the engine wrote them.
 
-    Disclosure defaults: the LAST step is open (it is the one being read), earlier steps are closed, model
-    output and tool results are closed with a preview and an arrow. *@
+    Disclosure defaults: the LAST turn is open (it is the one being read), earlier turns are closed; within an
+    open turn the LAST step is open, earlier steps are closed, model output and tool results are closed with a
+    preview and an arrow. Turns can be folded shut as a whole so a long thread does not scroll forever (issue #103).
+
+    ⚠️ THE TURN COLLAPSE IS NOT <details open>. A bound attribute is re-emitted on every re-render, which
+    silently re-opens a turn the user just closed — the lesson KbTree.razor:4-6 records for the KB tree, and
+    it bites here concretely because Sessions.razor's 3-second timer re-renders the page while a run is live.
+    So each turn's decision is recorded in the @code block below as a keyed dictionary of rules that live in
+    SessionTranscriptCollapse.cs (RoutineGroupCollapse.cs keeps the same rule for routine groups), the head is
+    drawn OUTSIDE the hidden body so a folded turn still says its number and step count, and
+    aria-expanded is passed as a STRING (a bool would go through Razor's boolean-attribute overload and render
+    the state as either no value or nothing at all — see Routines.razor:176-178). *@
 
 @if (Tree != null)
 {
@@ -21,6 +31,15 @@
                             padding: .65rem .8rem; margin: .85rem 0; background: var(--panel); }
         .transcript .turn-head { display: flex; gap: .6rem; align-items: baseline; font-weight: 600;
                                  margin-bottom: .35rem; }
+
+        /* The turn's own open/close control: the whole head is the button, so clicking anywhere on "Turn N —
+           4 steps" folds the group. font: inherit is required — a button does not take the document font. */
+        .transcript .turn-toggle { display: flex; gap: .6rem; align-items: baseline; padding: 0; border: none;
+                                   border-radius: 4px; background: transparent; color: inherit; text-align: left;
+                                   cursor: pointer; font: inherit; }
+        .transcript .turn-toggle:hover { background: var(--panel-2); }
+        .transcript .turn-chevron { flex: none; width: .7rem; font-size: .8rem; color: var(--muted); }
+        .transcript .turn-body[hidden] { display: none; }
 
         .transcript details { margin: .3rem 0; }
         .transcript summary { cursor: pointer; list-style: none; display: flex; gap: .5rem; align-items: baseline; }
@@ -69,136 +88,160 @@
             int shownTurn = turn.Turn > 0 ? turn.Turn : 1;
             bool isLastTurn = turn == Tree.Turns[Tree.Turns.Count - 1];
 
+            // The key is the turn NUMBER, not a position or object identity: Engine.razor calls
+            // SessionTree.Build(_live) afresh on every streamed event, so the TranscriptTurn objects are new
+            // each time while the turn they name is the same one the reader last clicked. Numbered keys survive
+            // that rebuild, which is the whole point of keeping the state outside the markup.
+            string key = SessionTranscriptCollapse.KeyOf(shownTurn);
+            bool collapsed = SessionTranscriptCollapse.IsCollapsed(_decisions, isLastTurn, shownTurn);
+
+            // The head id is derived from the same rule as the body's — it cannot drift from what aria-controls
+            // points at, because both come from one call.
+            string bodyId = SessionTranscriptCollapse.BodyIdOf(key);
+
             <section class="turn">
                 <div class="turn-head">
-                    <span>Turn @shownTurn</span>
+                    @* ⚠️ The head sits OUTSIDE the collapsed branch, so a folded turn still announces its
+                       number and step count. The body id below is the one aria-controls points at. *@
+                    <button type="button" class="turn-toggle"
+                            aria-expanded="@(collapsed ? "false" : "true")"
+                            aria-controls="@bodyId"
+                            title="@(collapsed ? "Show" : "Hide") this turn's steps"
+                            @onclick="() => Toggle(key, !collapsed)">
+                        <span class="turn-chevron" aria-hidden="true">@(collapsed ? "▸" : "▾")</span>
+                        <span>Turn @shownTurn</span>
+                    </button>
                     @if (turn.Steps.Count > 0)
                     {
                         <span class="muted small">@(turn.Steps.Count == 1 ? "1 step" : $"{turn.Steps.Count} steps")</span>
                     }
                 </div>
 
-                @foreach (ThreadLine line in turn.Before)
-                {
-                    <div class="tl @line.Role">
-                        <span class="pill @line.Role">@line.Role</span>
-                        <span class="tl-text">@MarkdownText.Preview(line.Text, 200)</span>
-                    </div>
-                }
+                <div class="turn-body" id="@bodyId" hidden="@(!collapsed ? null : "")">
 
-                @foreach (StepNode step in turn.Steps)
-                {
-                    bool isLast = isLastTurn && step == turn.Steps[turn.Steps.Count - 1];
-
-                    <details class="step" open="@(isLast ? "open" : null)">
-                        <summary class="step-head">
-                            <span class="caret"></span>
-                            <span>
-                                @if (step.Step <= 0)
-                                {
-                                    @("Run (no step numbers)")
-                                }
-                                else
-                                {
-                                    @($"Step {step.Step}")
-                                }
-                            </span>
-                            <span class="muted small">@StepSummary(step)</span>
-                        </summary>
-
-                        <div class="step-body">
-                            @foreach (string model in step.Model)
-                            {
-                                <details class="model">
-                                    <summary>
-                                        <span class="caret"></span>
-                                        <span class="muted small">model</span>
-                                        <span class="preview">@MarkdownText.Preview(model)</span>
-                                    </summary>
-                                    <div class="md">@((MarkupString)MarkdownText.ToHtml(model))</div>
-                                </details>
-                            }
-
-                            @foreach (ToolNode tool in step.Tools)
-                            {
-                                <details class="tool">
-                                    <summary class="tool-head">
-                                        <span class="caret"></span>
-                                        <span class="tool-name mono">@tool.Name</span>
-                                        @if (tool.HasResult)
-                                        {
-                                            <span class="pill @(tool.ResultOk ? "ok" : "bad")">@(tool.ResultOk ? "ok" : "failed")</span>
-                                        }
-                                        else
-                                        {
-                                            <span class="pill bad">no result</span>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(tool.CallProse))
-                                        {
-                                            <span class="preview">@MarkdownText.Preview(tool.CallProse, 80)</span>
-                                        }
-                                    </summary>
-
-                                    <div class="tool-body">
-                                        @if (!string.IsNullOrWhiteSpace(tool.CallJson))
-                                        {
-                                            <div class="label">call</div>
-                                            <pre class="mono">@SessionTree.PrettyJson(tool.CallJson)</pre>
-                                        }
-
-                                        @if (tool.HasResult)
-                                        {
-                                            <div class="label">result</div>
-                                            <div class="mono small">@tool.ResultState</div>
-
-                                            <details class="out">
-                                                <summary>
-                                                    <span class="caret"></span>
-                                                    <span class="preview">@MarkdownText.Preview(tool.ResultMessage)</span>
-                                                </summary>
-                                                <pre class="mono">@tool.ResultMessage</pre>
-                                            </details>
-                                        }
-                                    </div>
-                                </details>
-                            }
-
-                            @foreach (string note in step.Notes)
-                            {
-                                <div class="note"><span class="label">note</span> @note</div>
-                            }
-                        </div>
-                    </details>
-                }
-
-                @foreach (ThreadLine line in turn.After)
-                {
-                    @if (IsModel(line.Role))
-                    {
-                        // ⚠️ The run's FINAL ANSWER is a thread-level model line, and rendering it as a preview put raw
-                        // markdown syntax on the page (a table arriving as "| Step | Command | ... |"). It gets the same
-                        // treatment as model prose inside a step: folded, with a preview and the markdown behind it.
-                        <details class="model thread">
-                            <summary>
-                                <span class="caret"></span>
-                                <span class="muted small">@line.Role</span>
-                                <span class="preview">@MarkdownText.Preview(line.Text)</span>
-                            </summary>
-                            @* ⚠️ THE MarkupString GOES BETWEEN THE TAGS. `<div class="md" @((MarkupString)html)>` reads to Razor as an
-                               ATTRIBUTE expression, not as content — the HTML is computed and thrown away, and the div renders
-                               empty. That is how a rendered table turned into a row of pipes: the pipes were the plain-text
-                               preview, and the block that should have held the table was blank. *@
-                            <div class="md">@((MarkupString)MarkdownText.ToHtml(line.Text))</div>
-                        </details>
-                    }
-                    else
+                    @foreach (ThreadLine line in turn.Before)
                     {
                         <div class="tl @line.Role">
                             <span class="pill @line.Role">@line.Role</span>
                             <span class="tl-text">@MarkdownText.Preview(line.Text, 200)</span>
                         </div>
                     }
-                }
+
+                    @foreach (StepNode step in turn.Steps)
+                    {
+                        bool isLast = isLastTurn && step == turn.Steps[turn.Steps.Count - 1];
+
+                        <details class="step" open="@(isLast ? "open" : null)">
+                            <summary class="step-head">
+                                <span class="caret"></span>
+                                <span>
+                                    @if (step.Step <= 0)
+                                    {
+                                        @("Run (no step numbers)")
+                                    }
+                                    else
+                                    {
+                                        @($"Step {step.Step}")
+                                    }
+                                </span>
+                                <span class="muted small">@StepSummary(step)</span>
+                            </summary>
+
+                            <div class="step-body">
+                                @foreach (string model in step.Model)
+                                {
+                                    <details class="model">
+                                        <summary>
+                                            <span class="caret"></span>
+                                            <span class="muted small">model</span>
+                                            <span class="preview">@MarkdownText.Preview(model)</span>
+                                        </summary>
+                                        <div class="md">@((MarkupString)MarkdownText.ToHtml(model))</div>
+                                    </details>
+                                }
+
+                                @foreach (ToolNode tool in step.Tools)
+                                {
+                                    <details class="tool">
+                                        <summary class="tool-head">
+                                            <span class="caret"></span>
+                                            <span class="tool-name mono">@tool.Name</span>
+                                            @if (tool.HasResult)
+                                            {
+                                                <span class="pill @(tool.ResultOk ? "ok" : "bad")">@(tool.ResultOk ? "ok" : "failed")</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="pill bad">no result</span>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(tool.CallProse))
+                                            {
+                                                <span class="preview">@MarkdownText.Preview(tool.CallProse, 80)</span>
+                                            }
+                                        </summary>
+
+                                        <div class="tool-body">
+                                            @if (!string.IsNullOrWhiteSpace(tool.CallJson))
+                                            {
+                                                <div class="label">call</div>
+                                                <pre class="mono">@SessionTree.PrettyJson(tool.CallJson)</pre>
+                                            }
+
+                                            @if (tool.HasResult)
+                                            {
+                                                <div class="label">result</div>
+                                                <div class="mono small">@tool.ResultState</div>
+
+                                                <details class="out">
+                                                    <summary>
+                                                        <span class="caret"></span>
+                                                        <span class="preview">@MarkdownText.Preview(tool.ResultMessage)</span>
+                                                    </summary>
+                                                    <pre class="mono">@tool.ResultMessage</pre>
+                                                </details>
+                                            }
+                                        </div>
+                                    </details>
+                                }
+
+                                @foreach (string note in step.Notes)
+                                {
+                                    <div class="note"><span class="label">note</span> @note</div>
+                                }
+                            </div>
+                        </details>
+                    }
+
+                    @foreach (ThreadLine line in turn.After)
+                    {
+                        @if (IsModel(line.Role))
+                        {
+                            // ⚠️ The run's FINAL ANSWER is a thread-level model line, and rendering it as a preview put raw
+                            // markdown syntax on the page (a table arriving as "| Step | Command | ... |"). It gets the same
+                            // treatment as model prose inside a step: folded, with a preview and the markdown behind it.
+                            <details class="model thread">
+                                <summary>
+                                    <span class="caret"></span>
+                                    <span class="muted small">@line.Role</span>
+                                    <span class="preview">@MarkdownText.Preview(line.Text)</span>
+                                </summary>
+                                @* ⚠️ THE MarkupString GOES BETWEEN THE TAGS. `<div class="md" @((MarkupString)html)>` reads to Razor as an
+                                   ATTRIBUTE expression, not as content — the HTML is computed and thrown away, and the div renders
+                                   empty. That is how a rendered table turned into a row of pipes: the pipes were the plain-text
+                                   preview, and the block that should have held the table was blank. *@
+                                <div class="md">@((MarkupString)MarkdownText.ToHtml(line.Text))</div>
+                            </details>
+                        }
+                        else
+                        {
+                            <div class="tl @line.Role">
+                                <span class="pill @line.Role">@line.Role</span>
+                                <span class="tl-text">@MarkdownText.Preview(line.Text, 200)</span>
+                            </div>
+                        }
+                    }
+                </div>
+
             </section>
         }
     </div>
@@ -207,6 +250,29 @@
 @code {
     /// <summary>The tree to render. Built by <see cref="SessionTree"/> from either the stored log or the live stream.</summary>
     [Parameter] public Transcript Tree { get; set; }
+
+    /// <summary>
+    /// The turns the reader has clicked, each mapped to the state they asked for. Empty means every turn takes
+    /// the default — newest turn open, earlier ones closed. Kept HERE rather than on a bound <c>&lt;details
+    /// open&gt;</c>: a re-render re-emits a bound attribute and silently re-opens what the user just folded,
+    /// and Sessions.razor's 3-second timer re-renders this page continuously while a run is live. Same rule as
+    /// RoutineGroupCollapse.cs and KbTree.razor:4-6. Keyed by turn NUMBER rather than by the TranscriptTurn
+    /// object the click happened on, because Engine.razor builds a fresh tree from the live stream on every
+    /// streamed event — the objects are new each time, the turn they name is not.
+    /// </summary>
+    private readonly Dictionary<string, bool> _decisions = new();
+
+    /// <summary>
+    /// Record what the reader asked for on one turn, then redraw. <paramref name="collapsed"/> is the state they
+    /// switched TO, which the caller knows (it is the head being clicked) — re-deriving it here would need the
+    /// tree and its per-turn default, and could disagree with what was on screen.
+    /// </summary>
+    private void Toggle(string key, bool collapsed)
+    {
+        SessionTranscriptCollapse.Decide(_decisions, key, collapsed);
+
+        StateHasChanged();
+    }
 
     static string StepSummary(StepNode step)
     {
