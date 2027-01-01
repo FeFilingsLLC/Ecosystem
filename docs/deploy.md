@@ -172,6 +172,18 @@ container, so the first recreate loses it once. `docker compose up -d --force-re
 the new `./console` mount and the list persists from then on — re-add your connections on `/services` that
 one time.
 
+The reconciler runs the same one-off root `chown` for that directory before `up`, as it does for tools,
+but a host updated with plain `docker compose up` has nothing to create `./console`, and Docker creates a
+missing bind-mount source as `root:root` while the console runs as `10001:10001` — the write fails, the
+console only logs it, and the list still does not persist. On such a host, run the ownership step
+yourself from the compose directory, substituting `CONSOLE_PATH` for `./console` when set, then recreate
+the console:
+
+```bash
+sudo chown 10001:10001 ./console
+docker compose up -d --force-recreate escentral
+```
+
 ## Installing from a bundle (no registry)
 
 The release page for a tagged version carries two files: `ecosystem-<version>-prod.zip` (every image, plus
