@@ -151,11 +151,23 @@
         if (port == 0)
             port = ServiceKinds.DefaultPort(kind);
 
+        // A hand-added board row needs a token-secret NAME before it exists: the Board page stores a pasted
+        // bearer token at ~/.secrets/harness/<TokenSecret>.token and refuses to when it is blank. The KB
+        // kind is spoken to without a token by design, so its rows keep the empty default. See
+        // BoardTokenSecrets for the slug/collision rule.
+        string secret = null;
+        if (kind == ServiceKind.ProjectBoard)
+        {
+            secret = BoardTokenSecrets.For(label,
+                Host.Services(ServiceKind.ProjectBoard).Select(s => s.TokenSecret));
+        }
+
         ConsoleService candidate = new ConsoleService
         {
             Label = label,
             Host = host,
             Port = port,
+            TokenSecret = secret ?? string.Empty,
             Note = _addNote.TryGetValue(kind, out string note) ? note?.Trim() : string.Empty
         };
 
@@ -172,7 +184,12 @@
 
         Host.Add(kind, candidate);
         _addLabel[kind] = _addHost[kind] = _addNote[kind] = string.Empty;
-        _message = $"added {label} to {ServiceKinds.Title(kind)} ({probe.Detail})";
+
+        // Say WHICH file the pasted token will land in, so the operator can find it later. Only boards
+        // carry a secret here; every other kind keeps the plain sentence.
+        _message = secret != null
+            ? $"added {label} to {ServiceKinds.Title(kind)} ({probe.Detail}) — token file .secrets/harness/{secret}.token"
+            : $"added {label} to {ServiceKinds.Title(kind)} ({probe.Detail})";
         _messageIsError = false;
     }
 }
