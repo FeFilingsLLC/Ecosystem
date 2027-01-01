@@ -120,6 +120,21 @@ tar xzf ecoscratch-update-2026.11.6.tar.gz
 ./ecoscratch-update-2026.11.6/update.sh --rollback --install /path/to/install # undo it
 ```
 
+Windows runs the same update through `update.ps1`, the twin of `update.sh` — same three verbs and the same
+order of work. Extract the archive first, then in PowerShell, as the user who runs Docker Desktop (**not**
+elevated — `docker compose` is a per-user plugin and elevation is what makes it "disappear"):
+
+```powershell
+.\ecoscratch-update-2026.11.6\update.ps1 -Check    -Install C:\Ecosystem   # what would change
+.\ecoscratch-update-2026.11.6\update.ps1 -Import   -Install C:\Ecosystem   # do it
+.\ecoscratch-update-2026.11.6\update.ps1 -Rollback -Install C:\Ecosystem   # undo it
+```
+
+Both scripts ship in the same update archive, side by side at its root, and a fresh bundle carries them under
+`scripts/`. `-Install` is optional in both cases: run the script from the installation directory (the one
+holding `docker-compose.yml`) instead, and it uses the current directory. `-Force` exists for parity with
+`--force`; it does not skip the archive checksum verification.
+
 `--import` loads **only** the images whose ID differs from what is installed, replaces **only**
 `docker-compose.yml`, `nginx/` and `scripts/`, and recreates **only** the services that changed. Each
 file it replaces is kept beside itself as `.bak-<timestamp>`. Loaded images are retagged to the image

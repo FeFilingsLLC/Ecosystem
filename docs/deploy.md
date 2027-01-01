@@ -176,6 +176,18 @@ which is the smaller download if the host has a route.
 
 `SHA256SUMS` is published beside both artifacts; check it before running anything from the archive.
 
+**On a Windows host** the update archive carries `update.ps1` beside `update.sh` — the same three verbs, the
+same order of work. Extract it and run it in PowerShell as the user who runs Docker Desktop, not elevated:
+
+```powershell
+.\ecosystem-update-0.1.0\update.ps1 -Check    -Install C:\Ecosystem
+.\ecosystem-update-0.1.0\update.ps1 -Import   -Install C:\Ecosystem
+.\ecosystem-update-0.1.0\update.ps1 -Rollback -Install C:\Ecosystem
+```
+
+A fresh bundle carries the same scripts under `scripts/`. The full description of an update — what is
+replaced, what is backed up, and what is never touched — is in [`docker/README.md`](../docker/README.md).
+
 ## 7. Roll back
 
 ```bash

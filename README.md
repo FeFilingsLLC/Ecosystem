@@ -45,6 +45,7 @@ enough to install and run, not sketches.
 | | |
 |---|---|
 | Installing | [`docs/deploy.md`](docs/deploy.md) — the runbook: install directory, secrets, TLS, first start, update, rollback. Debian packages: [`/packages`](https://fefilings.com/packages). |
+| Updating | [`docker/README.md`](docker/README.md) — the update archive runs `update.sh` on Linux and its twin `update.ps1` on Windows: check, import, rollback. |
 | Requirements | [`REQUIREMENTS.md`](REQUIREMENTS.md) — what the product must be, as numbered requirements |
 | Design docs | [`docs/tiered-deployment.md`](docs/tiered-deployment.md) — company / team / workstation tiers |
 | Layout | `src/` (the .NET projects and solution), `docker/` (images, compose, gate), `packaging/` (Debian), `docs/` |
