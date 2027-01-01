@@ -12,8 +12,9 @@
 #   --install /path/to/install
 #
 # WHAT IS NEVER TOUCHED, in any mode:
-#   state/  secrets/  kb/  config/  repos/  tls/  .env   — your tokens, API keys, corpus, agent and
-#   routine records, and the certificate belong to the box, not to the release.
+#   state/  secrets/  kb/  config/  repos/  tls/  console/  .env   — your tokens, API keys, corpus, agent
+#   and routine records, the console's connection list, and the certificate belong to the box, not to the
+#   release.
 #
 # WHAT THIS RELEASE OWNS and will replace (each one backed up beside itself as .bak-<timestamp>):
 #   docker-compose.yml, nginx/, scripts/

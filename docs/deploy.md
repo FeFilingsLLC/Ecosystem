@@ -22,12 +22,17 @@ rationale is in [tiered-deployment.md](tiered-deployment.md).
 ├── secrets/               ← credentials. NEVER in git, never in .env
 ├── repos/                 ← engine checkouts, owned by 10001:10001
 ├── tools/                 ← engine-installed toolchains, owned by 10001:10001
+├── console/               ← the console's own state: its connection list, theme, nav, credential notes
 ├── kb/                    ← the knowledge base corpus (a git working copy is recommended)
 └── tls/                   ← the gate's certificate and htpasswd
 ```
 
 `state/` and `kb/` are the deployment. Back them up as a pair: the KB's index and the engine's SQLite
 reference each other, and restoring one without the other gives you a stack that starts and misleads.
+
+`console/` is the console's alone and is **not** `state/`: the console is a client of the engine, not the
+engine, and one state directory has one writer. It is where the list of harnesses you have connected lives
+(`console_services.json`), which is why it is a host mount at all. Add it to the backup.
 
 ## 1. Get the files
 
@@ -36,7 +41,7 @@ mkdir -p /opt/ecosystem && cd /opt/ecosystem
 base=https://raw.githubusercontent.com/FeFilingsLLC/Ecosystem/main
 curl -fsSLO --create-dirs $base/docker/docker-compose.yml
 curl -fsSL  $base/docker/.env.example -o .env
-mkdir -p state config secrets repos tools kb tls nginx
+mkdir -p state config secrets repos tools kb console tls nginx
 curl -fsSL $base/docker/nginx/ecoscratch.conf -o nginx/ecoscratch.conf
 ```
 
@@ -44,11 +49,12 @@ Edit `.env`. Pin `TAG` to a version — `latest` moves when a tag is cut, and a 
 watch should not change underneath you. `REPOS_PATH` and `TOOLS_PATH` can point the engine's writable
 roots elsewhere; their defaults are `./repos` and `./tools`.
 
-The engine runs as `10001:10001` and needs to write both roots. Create them with that ownership before
-the first start (the bundle's `bootstrap-host.sh` does this automatically):
+The engine runs as `10001:10001` and needs to write both roots; so does the console, for its own
+directory. Create them with that ownership before the first start (the bundle's `bootstrap-host.sh`
+does this automatically):
 
 ```bash
-sudo chown 10001:10001 repos tools
+sudo chown 10001:10001 repos tools console
 ```
 
 Do not let Docker create a missing bind-mount source for you: it creates the host directory as root,
@@ -160,6 +166,11 @@ docker compose up -d --force-recreate esengine
 
 The same command repairs an installation updated with plain `docker compose up`, which does not run the
 EC2 reconciler's preparation step.
+
+⚠️ **Upgrading a stack that has run before:** the console's connection list used to live inside the
+container, so the first recreate loses it once. `docker compose up -d --force-recreate escentral` picks up
+the new `./console` mount and the list persists from then on — re-add your connections on `/services` that
+one time.
 
 ## Installing from a bundle (no registry)
 

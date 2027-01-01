@@ -45,7 +45,7 @@ docker compose version | ForEach-Object { Write-Host "   $_" }
 
 # ---------------------------------------------------------------- directories
 Step 'directories'
-foreach ($d in 'state', 'config', 'secrets', 'tls', 'repos', 'kb') {
+foreach ($d in 'state', 'config', 'secrets', 'tls', 'repos', 'kb', 'console') {
     New-Item -ItemType Directory -Force -Path (Join-Path $Root $d) | Out-Null
 }
 

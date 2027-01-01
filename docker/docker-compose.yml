@@ -214,6 +214,13 @@ services:
       # (~/.secrets/harness/<TokenSecret>.token), and the Board page can now write it — so this mount
       # is rw. Without it the Board page reported a token it could never have.
       - ./secrets:/home/agent/.secrets
+      # ⚠️ The console's OWN directory, not ./state, for two reasons. (1) This service overrides the
+      # x-service volumes list above, so ./state is NOT mounted here: the operator's connection list was
+      # written into the container layer and lost on every recreate. (2) The header rule above is ONE
+      # STATE DIRECTORY, ONE ENGINE — a second writer into ./state is what breaks it. A DIRECTORY and not
+      # the single file: Save() writes console_services.json.tmp and renames it over the real name, and a
+      # rename cannot cross a single-file bind mount. The bootstrap creates it owned by 10001:10001.
+      - ${CONSOLE_PATH:-./console}:/home/agent/console:rw
     environment:
       ASPNETCORE_URLS: http://0.0.0.0:8099
       Harness__EngineHost: esengine
@@ -228,6 +235,13 @@ services:
       # Same reason: the knowledge base is a sibling service, not something on loopback.
       Harness__KbHost: eskb
       Harness__KbPort: "8711"
+      # Everything the console owns on disk, in the one directory mounted above. Each has a default of
+      # its own under /rt/appData — which this service does NOT mount, so left unset they would land in
+      # the container layer and be lost with it, exactly as the connection list was.
+      HARNESS_SERVICES_FILE: /home/agent/console/console_services.json
+      HARNESS_NAV_FILE: /home/agent/console/console_nav.txt
+      HARNESS_THEME_FILE: /home/agent/console/console_theme.txt
+      HARNESS_CREDENTIALS_FILE: /home/agent/console/console_credentials.json
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8099"]
       interval: 15s

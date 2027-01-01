@@ -13,8 +13,9 @@
     Run it AS THE USER WHO RUNS DOCKER. With Docker Desktop that is simply the logged-in user; do not run it
     elevated. Run it from the installation directory (the one holding docker-compose.yml) or pass -Install.
 
-    ! WHAT IS NEVER TOUCHED, in any mode: state\ secrets\ kb\ config\ repos\ tls\ .env - tokens, API keys,
-    corpus, agent and routine records, and the certificate belong to the box, not to the release.
+    ! WHAT IS NEVER TOUCHED, in any mode: state\ secrets\ kb\ config\ repos\ tls\ console\ .env - tokens,
+    API keys, corpus, agent and routine records, the console's connection list, and the certificate belong
+    to the box, not to the release.
 
     ! WHAT THIS RELEASE OWNS and will replace (each backed up beside itself as .bak-<timestamp>):
     docker-compose.yml, nginx\, scripts\.
@@ -147,17 +148,34 @@ if ($env:TAG)           { $InstallTag = $env:TAG }
 function Get-InstallImage([string] $service) { "$InstallRegistry/ecosystem-$service`:$InstallTag" }
 
 $Compose = $null
+# ! 'Continue' for the length of the probe, restored straight after: `*> $null` redirects stderr, and under
+# this script's 'Stop' preference Windows PowerShell 5.1 raises a terminating NativeCommandError for any
+# line a native command writes there - so a working `docker compose` that printed a warning would be
+# skipped as if it did not exist. Same defect as Invoke-Compose; see the note there.
+$previousErrorAction = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 foreach ($candidate in @(@('docker', 'compose'), @('docker-compose'))) {
     try { & $candidate[0] @($candidate[1..($candidate.Length - 1)]) version *> $null }
     catch { continue }
     if ($LASTEXITCODE -eq 0) { $Compose = $candidate; break }
 }
+$ErrorActionPreference = $previousErrorAction
 if (-not $Compose) {
     Die "no working 'docker compose' (tried 'docker compose' and 'docker-compose'). Run this as the user who owns the Docker daemon - elevation is NOT needed, and the compose plugin is normally installed for the user."
 }
 
 function Invoke-Compose {
     param([string[]] $Arguments, [switch] $AllowFailure)
+
+    # ! The script's $ErrorActionPreference is 'Stop' (top of file), and on Windows PowerShell 5.1 a NATIVE
+    # command that writes to stderr raises a TERMINATING NativeCommandError as soon as its stderr is
+    # redirected - which 2>&1 on the next line does. `docker compose up` writes its progress there
+    # ("Container ecosystem-seed  Recreate"), so the import aborted on the very lines that said it was
+    # working. 'Continue' for the length of this one call: the assignment is LOCAL to this function (it
+    # does not leak to the caller), the lines still land in $output - that is what 2>&1 is for - and
+    # success is still decided by $LASTEXITCODE below, never by how the command printed. PowerShell 7
+    # assumes UTF-8 and never had this defect; 5.1 is the one Windows ships.
+    $ErrorActionPreference = 'Continue'
 
     $output = & $Compose[0] @($Compose[1..($Compose.Length - 1)]) @Arguments 2>&1
     $code = $LASTEXITCODE
@@ -171,9 +189,26 @@ function Invoke-Compose {
 
 $ConfigFiles = @('docker-compose.yml', 'nginx', 'scripts')
 
+# ---------------------------------------------------------------- native calls that must not throw
+# ! See the note in Invoke-Compose: on Windows PowerShell 5.1 a REDIRECTED stderr from a native command
+# becomes an error record, and this script's 'Stop' preference makes that terminating. Every docker call
+# below is redirected in some way, so each one runs under a local 'Continue' - and decides by exit code.
+function Invoke-DockerQuiet {
+    # A docker call whose output and stderr are thrown away: the exit code is the whole answer.
+    param([string[]] $Arguments)
+
+    $ErrorActionPreference = 'Continue'
+
+    & docker @Arguments *> $null
+
+    return $LASTEXITCODE
+}
+
 # ---------------------------------------------------------------- the two IDs that matter
 function Get-ContainerId([string] $service) {
     # The container this installation runs for a compose SERVICE, if any.
+    $ErrorActionPreference = 'Continue'
+
     $id = docker ps -a `
             --filter "label=com.docker.compose.service=$service" `
             --filter "label=com.docker.compose.project.working_dir=$Install" `
@@ -186,6 +221,8 @@ function Get-CurrentId([string] $service) {
     # ! What the container is RUNNING, not what the tag happens to point at. A rebuilt image on the same host
     # moves the tag without recreating anything, and comparing tags then reports "unchanged" for the one thing
     # that actually needs recreating. The container's image ID is the honest answer.
+    $ErrorActionPreference = 'Continue'
+
     $container = Get-ContainerId $service
 
     if ($container) {
@@ -446,34 +483,29 @@ function Invoke-Import {
         $running = Get-CurrentId $service
 
         if ($running) {
-            docker tag $running "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" | Out-Null
-            if ($LASTEXITCODE -ne 0) { Die "cannot tag $service" }
+            if ((Invoke-DockerQuiet -Arguments @('tag', $running, "$BUNDLE_REGISTRY/ecosystem-$service`:rollback")) -ne 0) { Die "cannot tag $service" }
         }
         else {
-            docker image rm "$BUNDLE_REGISTRY/ecosystem-$service`:rollback" *> $null
+            Invoke-DockerQuiet -Arguments @('image', 'rm', "$BUNDLE_REGISTRY/ecosystem-$service`:rollback") | Out-Null
         }
     }
 
     Step "loading images: $($toLoad -join ' ')"
     foreach ($service in $toLoad) {
-        docker load -i (Join-Path $Here "images/$service.tar.gz") *> $null
-        if ($LASTEXITCODE -ne 0) { Die "cannot load $service" }
+        if ((Invoke-DockerQuiet -Arguments @('load', '-i', (Join-Path $Here "images/$service.tar.gz"))) -ne 0) { Die "cannot load $service" }
 
         # The archive carries its images under the RELEASE tag; retag to both the release tag and the
         # locator this installation's .env resolves, so compose actually recreates from the new image.
         $releasedTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$($Release['RELEASE'])"
 
-        docker image inspect $releasedTag *> $null
-        if ($LASTEXITCODE -ne 0) { Die "loaded $service but $releasedTag is missing" }
+        if ((Invoke-DockerQuiet -Arguments @('image', 'inspect', $releasedTag)) -ne 0) { Die "loaded $service but $releasedTag is missing" }
 
         $prodTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
-        docker tag $releasedTag $prodTag | Out-Null
-        if ($LASTEXITCODE -ne 0) { Die "cannot retag $service" }
+        if ((Invoke-DockerQuiet -Arguments @('tag', $releasedTag, $prodTag)) -ne 0) { Die "cannot retag $service" }
 
         $locator = Get-InstallImage $service
         if ($locator -ne $prodTag) {
-            docker tag $releasedTag $locator | Out-Null
-            if ($LASTEXITCODE -ne 0) { Die "cannot retag $service for the installation" }
+            if ((Invoke-DockerQuiet -Arguments @('tag', $releasedTag, $locator)) -ne 0) { Die "cannot retag $service for the installation" }
         }
 
         Note "$service loaded"
@@ -535,17 +567,14 @@ function Invoke-Rollback([string] $reason = 'requested') {
     foreach ($service in (($state['SERVICES_LOADED']) -split '\s+' | Where-Object { $_ })) {
         $rollbackImage = "$BUNDLE_REGISTRY/ecosystem-$service`:rollback"
 
-        docker image inspect $rollbackImage *> $null
-        if ($LASTEXITCODE -eq 0) {
+        if ((Invoke-DockerQuiet -Arguments @('image', 'inspect', $rollbackImage)) -eq 0) {
             $locator = "$rollbackRegistry/ecosystem-$service`:$rollbackTag"
             $prodTag = "$BUNDLE_REGISTRY/ecosystem-$service`:$BUNDLE_TAG"
 
-            docker tag $rollbackImage $locator | Out-Null
-            if ($LASTEXITCODE -ne 0) { Die "cannot restore $service" }
+            if ((Invoke-DockerQuiet -Arguments @('tag', $rollbackImage, $locator)) -ne 0) { Die "cannot restore $service" }
 
             if ($prodTag -ne $locator) {
-                docker tag $rollbackImage $prodTag | Out-Null
-                if ($LASTEXITCODE -ne 0) { Die "cannot restore $service" }
+                if ((Invoke-DockerQuiet -Arguments @('tag', $rollbackImage, $prodTag)) -ne 0) { Die "cannot restore $service" }
             }
 
             $restored += $service

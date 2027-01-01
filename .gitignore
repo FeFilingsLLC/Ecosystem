@@ -25,6 +25,9 @@ tls/
 kb/
 repos/
 config/*.cfg
+# The console's own directory: its connection list, theme, nav and credential notes. Deployment state,
+# not source — see docker/docker-compose.yml (escentral mounts it at /home/agent/console).
+console/
 
 # A compose file that carries a real environment belongs to the operator
 .env

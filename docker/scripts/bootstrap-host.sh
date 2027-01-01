@@ -68,7 +68,7 @@ docker version --format '   client {{.Client.Version}} / server {{.Server.Versio
 docker compose version | sed 's/^/   /'
 
 echo "== directories"
-mkdir -p state config secrets tls repos tools kb
+mkdir -p state config secrets tls repos tools kb console
 [ -f config/LinuxRegistry.cfg ] || cp seed/reg/LinuxRegistry.cfg config/LinuxRegistry.cfg
 if [ ! -f secrets/llm_connection_cache.cfg ]; then
     cp seed/llm_connection_cache.example.cfg secrets/llm_connection_cache.cfg
@@ -110,7 +110,9 @@ echo "== ownership"
 # the person who ran the bootstrap, every write fails and it looks like a policy, not a permission.
 # `tools` is in this list for the same reason: the containers run as uid 10001, a fresh bind mount
 # arrives root-owned, and an agent installing into its own tools directory would fail on permissions.
-sudo -n chown -R 10001:10001 state secrets config kb repos tools 2>/dev/null || true
+# `console` likewise: it is the console container's own writable directory (its connection list), and the
+# container runs as 10001:10001.
+sudo -n chown -R 10001:10001 state secrets config kb repos tools console 2>/dev/null || true
 # chmod as root too: after the chown the directory belongs to 10001, so the
 # invoking user can no longer change its mode ("Operation not permitted").
 sudo -n chmod 700 secrets 2>/dev/null || chmod 700 secrets 2>/dev/null || true
