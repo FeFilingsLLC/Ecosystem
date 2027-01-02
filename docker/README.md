@@ -92,6 +92,13 @@ console has a Skills page.
 `./state` — agents, skills, sessions, the board database, the corpus. Created empty on first start,
 never overwritten afterwards. Back it up by copying it. `docker compose down` does not touch it.
 
+`./console` — the console's own directory: the list of harnesses you have connected
+(`console_services.json`), the theme, the hidden-nav flag and the credential fingerprints. It is
+deliberately NOT `state/` — the console is a client of the engine, not the engine, and the state
+directory has one writer. Bind-mounted into the console container alone, so it survives a recreate
+(and `docker compose down`); back it up beside `state/` and `kb/`. Point it elsewhere with
+`CONSOLE_PATH` in `.env`.
+
 ## Making a bundle
 
 ```bash
@@ -142,8 +149,9 @@ locator the installation's `.env` resolves (`REGISTRY`/`TAG`) as well as the rel
 actually recreates from them without editing `.env`. If a service does not come up healthy it puts the
 previous images and config back on its own and says so.
 
-**Never touched, in any mode:** `state/`, `secrets/`, `kb/`, `config/`, `repos/`, `tls/`, `.env`.
-Your tokens, API keys, corpus, agent and routine records, and the certificate belong to the box.
+**Never touched, in any mode:** `state/`, `secrets/`, `kb/`, `config/`, `repos/`, `tls/`, `console/`,
+`.env`. Your tokens, API keys, corpus, agent and routine records, the console's connection list and the
+certificate belong to the box.
 
 `RELEASE-NOTES.md` inside the archive says what changed and what to verify afterwards.
 

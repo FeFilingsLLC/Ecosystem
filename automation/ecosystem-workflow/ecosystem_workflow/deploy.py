@@ -234,19 +234,32 @@ def _compose(compose_dir: Path, tag: str, *args: str, timeout: int = 900) -> sub
     return result
 
 
-def _prepare_tools_root(compose_dir: Path, tag: str) -> str:
-    """Make the engine's tools bind mount writable without host-root privileges.
+def _prepare_mount_root(
+    compose_dir: Path,
+    tag: str,
+    service: str,
+    mount_path: str,
+    display: str,
+    host_path: str,
+    env_var: str,
+    consequence: str,
+) -> str:
+    """Make a service's bind mount writable without host-root privileges.
 
     The reconciler runs as ubuntu, which cannot chown a directory Docker created
     as root. Docker access is already required for the deploy, so use a one-off
-    root container with the engine's own tools mount. Overriding the entrypoint
-    ensures the engine service itself never starts; --no-deps also keeps the seed
-    and other services out of this repair. The chown is deliberately not
-    recursive: existing toolchains keep their ownership.
+    root container with that service's own mount. Overriding the entrypoint
+    ensures the service itself never starts; --no-deps also keeps the seed and
+    other services out of this repair. The chown is deliberately not recursive:
+    existing toolchains keep their ownership.
+
+    `mount_path` is the path INSIDE the container, not the host directory: the
+    compose file maps ${TOOLS_PATH:-./tools} and ${CONSOLE_PATH:-./console} onto
+    fixed container paths, so the repair needs no knowledge of the host override.
 
     Return an actionable warning instead of raising. A rootless Docker daemon or
     a root-squashing filesystem may refuse the chown; that must not roll back an
-    otherwise healthy release, but the operator needs to know ~/tools is not ready.
+    otherwise healthy release, but the operator needs to know the mount is not ready.
     """
     try:
         repaired = _compose(
@@ -259,9 +272,9 @@ def _prepare_tools_root(compose_dir: Path, tag: str) -> str:
             "0:0",
             "--entrypoint",
             "/usr/bin/chown",
-            "esengine",
+            service,
             "10001:10001",
-            "/home/agent/tools",
+            mount_path,
             timeout=300,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -271,10 +284,44 @@ def _prepare_tools_root(compose_dir: Path, tag: str) -> str:
             return ""
         error = (repaired.stderr or repaired.stdout).strip()[-300:]
     return (
-        "WARNING: ~/tools could not be made owned by 10001:10001; agents cannot install there until "
-        "the operator runs 'sudo chown 10001:10001 ./tools' from the compose directory "
-        "(substitute TOOLS_PATH when set) and recreates esengine"
+        f"WARNING: {display} could not be made owned by 10001:10001; {consequence} "
+        f"the operator runs 'sudo chown 10001:10001 {host_path}' from the compose directory "
+        f"(substitute {env_var} when set) and recreates {service}"
         + (f": {error}" if error else "")
+    )
+
+
+def _prepare_tools_root(compose_dir: Path, tag: str) -> str:
+    """Repair the engine's tools mount; see _prepare_mount_root."""
+    return _prepare_mount_root(
+        compose_dir,
+        tag,
+        "esengine",
+        "/home/agent/tools",
+        "~/tools",
+        "./tools",
+        "TOOLS_PATH",
+        "agents cannot install there until",
+    )
+
+
+def _prepare_console_root(compose_dir: Path, tag: str) -> str:
+    """Repair the console's own state mount; see _prepare_mount_root.
+
+    An upgrade hits this the same way tools does: nothing has created the host
+    ./console directory yet, so Docker creates it as root:root while escentral
+    runs as 10001:10001. ConsoleService.Save() then fails with an access-denied
+    it only logs, and the connection list still does not persist.
+    """
+    return _prepare_mount_root(
+        compose_dir,
+        tag,
+        "escentral",
+        "/home/agent/console",
+        "~/console",
+        "./console",
+        "CONSOLE_PATH",
+        "the console cannot save its connection list until",
     )
 
 
@@ -351,7 +398,14 @@ def deploy_release(config: WorkflowConfig, tag: str | None = None, dry_run: bool
     pull = _compose(config.compose_dir, version, "pull")
     if pull.returncode != 0:
         return DeployResult(action="pull_failed", version=version, previous=current, detail=(pull.stderr or pull.stdout).strip()[-500:])
-    tools_warning = _prepare_tools_root(config.compose_dir, version)
+    mount_warnings = [
+        warning
+        for warning in (
+            _prepare_tools_root(config.compose_dir, version),
+            _prepare_console_root(config.compose_dir, version),
+        )
+        if warning
+    ]
     up = _compose(config.compose_dir, version, "up", "-d", "--remove-orphans")
     if up.returncode != 0:
         rollback = _compose(config.compose_dir, old_tag, "up", "-d", "--remove-orphans")
@@ -390,6 +444,6 @@ def deploy_release(config: WorkflowConfig, tag: str | None = None, dry_run: bool
     config.release_file.write_text(f"{version}\n", encoding="utf-8")
     note = _mark_deployed(config, version)
     result_detail = f"{detail}; {note}"
-    if tools_warning:
-        result_detail += f"; {tools_warning}"
+    if mount_warnings:
+        result_detail += "; " + "; ".join(mount_warnings)
     return DeployResult(action="deployed", version=version, previous=current, detail=result_detail)

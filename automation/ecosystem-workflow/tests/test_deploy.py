@@ -97,6 +97,10 @@ class DeployGateRecreationTests(DeployTestCase):
                     "0.1.20", "run", "--rm", "--no-deps", "--user", "0:0",
                     "--entrypoint", "/usr/bin/chown", "esengine", "10001:10001", "/home/agent/tools",
                 ),
+                (
+                    "0.1.20", "run", "--rm", "--no-deps", "--user", "0:0",
+                    "--entrypoint", "/usr/bin/chown", "escentral", "10001:10001", "/home/agent/console",
+                ),
                 ("0.1.20", "up", "-d", "--remove-orphans"),
                 ("0.1.20", "up", "-d", "--no-deps", "--force-recreate", "nginx"),
             ],
@@ -154,6 +158,61 @@ class DeployToolsRootTests(DeployTestCase):
         self.assertEqual(result.action, "deployed")
         self.assertIn("WARNING: ~/tools", result.detail)
         self.assertIn("timed out", result.detail)
+
+
+class DeployConsoleRootTests(DeployTestCase):
+    def test_console_root_success_stays_silent(self):
+        calls = []
+
+        def fake_compose(compose_dir, tag, *args, timeout=900):
+            calls.append((tag,) + args)
+            return _FakeCompose()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._deploy(self._config(tmp), fake_compose)
+
+        self.assertEqual(result.action, "deployed")
+        self.assertNotIn("WARNING", result.detail)
+        self.assertIn(
+            (
+                "0.1.20", "run", "--rm", "--no-deps", "--user", "0:0",
+                "--entrypoint", "/usr/bin/chown", "escentral", "10001:10001", "/home/agent/console",
+            ),
+            calls,
+        )
+
+    def test_console_root_failure_warns_without_stopping_the_deploy(self):
+        calls = []
+
+        def fake_compose(compose_dir, tag, *args, timeout=900):
+            calls.append((tag,) + args)
+            if args and args[0] == "run" and "escentral" in args:
+                return _FakeCompose(returncode=1, stderr="chown: Operation not permitted")
+            return _FakeCompose()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._deploy(self._config(tmp), fake_compose)
+
+        self.assertEqual(result.action, "deployed")
+        self.assertIn(("0.1.20", "up", "-d", "--remove-orphans"), calls)
+        self.assertIn("WARNING: ~/console could not be made owned by 10001:10001", result.detail)
+        self.assertIn("sudo chown 10001:10001 ./console", result.detail)
+        self.assertIn("chown: Operation not permitted", result.detail)
+        self.assertNotIn("WARNING: ~/tools", result.detail)
+
+    def test_console_root_timeout_warns_without_stopping_the_deploy(self):
+        def fake_compose(compose_dir, tag, *args, timeout=900):
+            if args and args[0] == "run" and "escentral" in args:
+                raise subprocess.TimeoutExpired(["docker", "compose", "run"], timeout)
+            return _FakeCompose()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._deploy(self._config(tmp), fake_compose)
+
+        self.assertEqual(result.action, "deployed")
+        self.assertIn("WARNING: ~/console", result.detail)
+        self.assertIn("timed out", result.detail)
+        self.assertNotIn("WARNING: ~/tools", result.detail)
 
 
 if __name__ == "__main__":
